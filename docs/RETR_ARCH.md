@@ -33,8 +33,8 @@
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Frontend (React 18 + TypeScript + Zustand + TanStack Virtual)             │
-│  • StartPage, Carbon / Index / Obsidian / System, Logo D1–D6              │
-│  • Режим 1: Agent Focus (ProjectsSidebar + AgentView + FloatingHud)        │
+│  • StartPage, Carbon / Index / Obsidian / System, значок (auto/палитры)    │
+│  • Режим 1: Agent Focus (ProjectsSidebar + AgentView + AgentSubagentsPanel)│
 │  • Режим 2: ITE Workbench (Files/Scenes + Virtualized Table + Inline Diff  │
 │             + Ctrl+K + Right Chat/Inspector + BibleDrawer)                 │
 │  • OnboardingWizard, SettingsDrawer, ConfirmDialog, Toasts                 │
@@ -201,13 +201,14 @@
 ## 8. Интерфейс
 
 - **Первый запуск.** До открытия проекта `StartPage` показывает выбор папки, подключения, оформление и недавние проекты. Мастер CLI вызывается вручную из настроек.
-- **Оформление.** Carbon по умолчанию и Index заменяют Graphite и Paper. Старые значения `graphite` и `light` читаются без миграции. Системная тема переключается между Carbon и Index. Доступны также Obsidian, две плотности интерфейса и расцветки значка D1–D6. Анимации отключаются параметром `ui_animations` или системным предпочтением уменьшенного движения.
-- **Подключения.** В `SettingsDrawer` общая сводка и отдельные фильтры API, локальных серверов и CLI. Если выбран CLI, запомненный API не отмечается активным. Формы новых подключений хранят несохранённые значения до закрытия настроек. Удаление требует подтверждения.
-- **Единая кастомная шапка (`TitleBar`, `decorations: false`):** бренд и режим слева, проект и выбор `tl/<lang>` по центру, контекстные кнопки (`Sync`, `QA`), индикатор `FloatingHud`, `Настройки` и кнопки окна справа.
-- **Режим 1 — Agent Focus (по умолчанию):** `ProjectsSidebar` (проекты, мульти-сессии, дочерние чаты субагентов и сгруппированные батч-задачи) + `AgentView` (стриминговый чат с Markdown + DOMPurify, сворачиваемыми шагами рассуждения/инструментов, слэш-меню `/`, редактированием/перезапуском сообщений с `RewindStagedDialog`, единым `ModelPickerPopover`) + `FloatingHud`.
-- **Режим 2 — ITE Workbench (`Ctrl+Shift+E`):** навигатор файлов/сцен/QA + виртуализированная таблица (`EntryRowItem`) с AST-ремарками, inline-чипами тегов, inline diff (`✓ Draft` / `✓✓ Approve` / `✕` + переключатель вариантов `1/N` + бейдж `stale`), сохранным черновиком в Zustand, inline `Ctrl+K` и сворачиваемой правой панелью `Chat / Inspector` (`Ctrl+L`).
-- **Глобальные горячие клавиши (`e.code`, работают в любой раскладке):** `Ctrl+Shift+E` (Agent ↔ Workbench), `Ctrl+S` (Sync в `tl/`), `Ctrl+B` (Библия), `Ctrl+L` (правая панель чата в Workbench), `Ctrl+K` (inline-правка в Workbench), `Ctrl+,` (Настройки).
-- **Системные диалоги:** `OnboardingWizard`, `SettingsDrawer`, `BibleDrawer`, `ConfirmDialog` (обновления и защита от выхода при `dirty_files > 0` или активных задачах), `Toasts`.
+- **Оформление.** Carbon по умолчанию и Index заменяют Graphite и Paper. Старые значения `graphite` и `light` читаются без миграции. Системная тема переключается между Carbon и Index. Доступны также Obsidian, две плотности интерфейса и три варианта значка приложения (`carbon` / `index` / `obsidian` + `auto` по теме; старые `d1`–`d6` трактуются как `auto`). Анимации отключаются параметром `ui_animations` или системным предпочтением уменьшенного движения.
+- **Подключения.** В `SettingsDrawer` общая сводка и отдельные фильтры API, локальных серверов и CLI. Активен ровно один источник (`active_harness_id` или `active_endpoint_id`). Формы новых подключений хранят несохранённые значения до закрытия настроек. Удаление подключения или сохранённого API-ключа требует подтверждения.
+- **Единая кастомная шапка (`TitleBar`, `decorations: false`):** сворачивание левой панели, кликабельный `Wordmark` (возврат на `StartPage` без закрытия проекта), переключатель режимов `Agent / Workbench`, название проекта при свёрнутой панели, кнопки `Библия`, `Sync` (со счётчиком dirty-файлов), условный бейдж обновления, `Настройки` и кнопки окна справа. Legacy `FloatingHud` и дублирующие индикаторы в шапке не используются.
+- **Режим 1 — Agent Focus (по умолчанию):** `ProjectsSidebar` (проекты, мульти-сессии, дочерние чаты субагентов, строка «Субагенты» и сгруппированные батч-задачи) + `AgentView` (стриминговый чат с Markdown + DOMPurify, сворачиваемыми шагами рассуждения/инструментов, слэш-меню `/`, редактированием/перезапуском сообщений с `RewindStagedDialog`, компактным `ModelPickerPopover` и поповером контекста/квот) + выдвижная панель `AgentSubagentsPanel`.
+- **Режим 2 — ITE Workbench (`Ctrl+Shift+E`):** навигатор файлов/сцен/QA/истории + виртуализированная таблица (`EntryRowItem`) с AST-ремарками, inline-чипами тегов, inline diff (`✓ Draft` / `✓✓ Approve` / `✕` + переключатель вариантов `1/N` + бейдж `stale`), сохранным черновиком в Zustand, inline `Ctrl+K` и сворачиваемой правой панелью `Chat / Inspector / Субагенты` (`Ctrl+L`).
+- **Обновления:** двухканальный Tauri v2 updater (`release` из `main` и `nightly` из `dev` через rolling-релиз `nightly`) с выбором канала в `Настройки → О приложении`, `UpdateModal` и пропуском конкретной версии.
+- **Глобальные горячие клавиши (`e.code`, работают в любой раскладке):** `Ctrl+Shift+E` (Agent ↔ Workbench), `Ctrl+S` (Sync в `tl/`), `Ctrl+B` (Библия), `Ctrl+L` (правая панель в Workbench), `Ctrl+K` (inline-правка в Workbench), `Ctrl+,` (Настройки).
+- **Системные диалоги:** `OnboardingWizard`, `SettingsDrawer`, `BibleDrawer`, `BatchModal`, `QuotasModal`, `UpdateModal`, `RewindStagedDialog`, `ConfirmDialog` (защита от выхода при `dirty_files > 0`, несохранённых черновиках или активных задачах), `Toasts`.
 
 ---
 
