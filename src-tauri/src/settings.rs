@@ -280,6 +280,11 @@ impl SettingsStore {
                     {
                         parsed.onboarding_completed = true;
                     }
+                    // Инвариант: активен ровно один источник. CLI-харнесс имеет приоритет
+                    // над устаревшим active_endpoint_id из старых версий настроек.
+                    if parsed.active_harness_id.is_some() {
+                        parsed.active_endpoint_id = None;
+                    }
                     parsed
                 }
                 None => Self::migrate_legacy().unwrap_or_default(),
@@ -358,8 +363,18 @@ impl SettingsStore {
         let mut current =
             serde_json::to_value(&self.settings).map_err(|e| AppError::Internal(e.to_string()))?;
         merge_value(&mut current, patch);
-        let next: Settings = serde_json::from_value(current)
+        let mut next: Settings = serde_json::from_value(current)
             .map_err(|e| AppError::Validation(format!("invalid settings patch: {e}")))?;
+        // Инвариант: активен ровно один источник (API Endpoint или CLI Harness).
+        let harness_changed = next.active_harness_id != self.settings.active_harness_id;
+        let endpoint_changed = next.active_endpoint_id != self.settings.active_endpoint_id;
+        if harness_changed && next.active_harness_id.is_some() {
+            next.active_endpoint_id = None;
+        } else if endpoint_changed && next.active_endpoint_id.is_some() {
+            next.active_harness_id = None;
+        } else if next.active_harness_id.is_some() {
+            next.active_endpoint_id = None;
+        }
         Self::save_to(self.path.as_deref(), &next)?;
         self.settings = next;
         Ok(&self.settings)
@@ -557,6 +572,53 @@ mod tests {
             Some("gpt-5.3-codex")
         );
         assert_eq!(s2.subagent_fast_slot.reasoning, Some(Reasoning::Medium));
+    }
+
+    #[test]
+    fn switching_active_source_keeps_exactly_one_active() {
+        let mut store = SettingsStore {
+            settings: Settings::default(),
+            path: None,
+        };
+        let s1 = store
+            .patch(serde_json::json!({ "active_endpoint_id": "mock-local" }))
+            .unwrap()
+            .clone();
+        assert_eq!(s1.active_endpoint_id.as_deref(), Some("mock-local"));
+        assert_eq!(s1.active_harness_id, None);
+
+        let s2 = store
+            .patch(serde_json::json!({ "active_harness_id": "opencode" }))
+            .unwrap()
+            .clone();
+        assert_eq!(s2.active_harness_id.as_deref(), Some("opencode"));
+        assert_eq!(s2.active_endpoint_id, None);
+
+        let s3 = store
+            .patch(serde_json::json!({ "active_endpoint_id": "mock-local" }))
+            .unwrap()
+            .clone();
+        assert_eq!(s3.active_endpoint_id.as_deref(), Some("mock-local"));
+        assert_eq!(s3.active_harness_id, None);
+    }
+
+    #[test]
+    fn legacy_settings_with_both_sources_keep_harness_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "rpyedit-settings-active-src-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"schema_version":4,"active_endpoint_id":"mock-local","active_harness_id":"opencode"}"#,
+        )
+        .unwrap();
+        let store = SettingsStore::load(Some(dir.clone()));
+        let s = store.get();
+        assert_eq!(s.active_harness_id.as_deref(), Some("opencode"));
+        assert_eq!(s.active_endpoint_id, None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

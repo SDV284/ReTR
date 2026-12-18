@@ -2910,4 +2910,81 @@ translate russian scene_b_c3d4e5f6:
 
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    #[tokio::test]
+    async fn builtin_driver_rejects_empty_sse_response_without_saving_assistant_bubble() {
+        let dir = std::env::temp_dir().join(format!("retr-agent-empty-sse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tl_dir = dir.join("game/tl/russian");
+        std::fs::create_dir_all(&tl_dir).unwrap();
+        std::fs::write(
+            tl_dir.join("script.rpy"),
+            "translate russian start_1:\n    # s \"Hello\"\n    s \"\"\n",
+        )
+        .unwrap();
+        let db_path = dir.join(".retr/project.db");
+        let session_id = {
+            let mut db = ProjectDb::open(&db_path).unwrap();
+            db.import_tl_dir(&tl_dir, None).unwrap();
+            db.create_chat_session(
+                "Chat",
+                "main",
+                None,
+                None,
+                None,
+                Some("builtin_api"),
+                None,
+                None,
+            )
+            .unwrap()
+            .id
+        };
+
+        let empty_sse =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\ndata: [DONE]\n\n".to_string();
+        let (url, _) = spawn_scripted_openai_server(vec![empty_sse]).await;
+        let ep = ApiEndpoint {
+            id: "mock".into(),
+            name: "Mock".into(),
+            protocol: ApiProtocol::OpenAiCompat,
+            base_url: url,
+            default_model: "test-m".into(),
+            reasoning: Reasoning::Auto,
+            max_concurrency: 1,
+            request_delay_ms: 0,
+            context_limit: None,
+        };
+        let mcp = Arc::new(McpService::from_db_path(db_path.clone()));
+        let (tx, mut rx) = mpsc::channel(32);
+        let res = BuiltinApiDriver::run_chat_turn(
+            &db_path,
+            mcp,
+            ep,
+            None,
+            None,
+            session_id,
+            "Привет".into(),
+            Vec::new(),
+            tx,
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(res.is_err(), "empty SSE must be treated as an error");
+        let mut saw_blocked = false;
+        while let Ok(ev) = rx.try_recv() {
+            if let AgentEvent::Error { code, .. } = ev {
+                if code == "E_BLOCKED" {
+                    saw_blocked = true;
+                }
+            }
+        }
+        assert!(saw_blocked, "empty response error must use E_BLOCKED");
+
+        let db = ProjectDb::open(&db_path).unwrap();
+        let msgs = db.list_chat_messages(session_id).unwrap();
+        assert_eq!(msgs.len(), 1, "empty assistant bubble must not be saved");
+        assert_eq!(msgs[0].role, "user");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

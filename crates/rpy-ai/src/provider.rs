@@ -299,6 +299,12 @@ pub fn classify_transport_error(err: reqwest::Error) -> AiError {
     if err.is_timeout() {
         return AiError::Network(format!("request timed out ({err})"));
     }
+    if err.is_builder() {
+        return AiError::Other(format!("invalid request URL or parameters ({err})"));
+    }
+    if err.is_connect() {
+        return AiError::Network(format!("failed to connect to server ({err})"));
+    }
     classify_http_error(err.status().map(|s| s.as_u16()), &err.to_string())
 }
 

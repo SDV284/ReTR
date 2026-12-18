@@ -2327,13 +2327,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     try {
       const res = await api.retrHarnessSetActive(id);
       const activeH = res.harnesses.find((h) => h.id === res.active_harness_id) ?? null;
-      const source = activeH ??
-        get().endpoints.find((e) => e.id === get().activeEndpointId) ??
+      // Инвариант: выбор CLI снимает активность API Endpoint без лишнего IPC-запроса.
+      const nextEndpointId = id !== null ? null : get().activeEndpointId;
+      const source =
+        activeH ??
+        get().endpoints.find((e) => e.id === nextEndpointId) ??
         get().endpoints[0];
       set((s) => ({
         harnesses: res.harnesses,
         harnessPresets: res.presets?.length ? res.presets : s.harnessPresets,
         activeHarnessId: res.active_harness_id,
+        activeEndpointId: nextEndpointId,
         selectedModel: source?.default_model ?? "",
         selectedReasoning: source?.reasoning ?? "auto",
       }));
@@ -3275,7 +3279,15 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       set((s) => {
         const next = { ...s.streamingBySession };
         delete next[sid];
-        return { streamingBySession: next };
+        return {
+          streamingBySession: next,
+          sessions: s.sessions.map((sess) => {
+            if (sess.id !== sid) return sess;
+            if (sess.kind === "subagent") return { ...sess, status: "cancelled" };
+            if (sess.status === "running") return { ...sess, status: "idle" };
+            return sess;
+          }),
+        };
       });
       await get().loadSessions();
     } catch (e) {

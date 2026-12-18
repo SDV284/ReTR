@@ -8,6 +8,8 @@ import {
   protocolShortLabel,
 } from "../../utils/endpointModels";
 import { IconCheck, IconTrash } from "../common/Icons";
+import { localizeProbeError } from "../../utils/errors";
+import i18n from "../../i18n";
 import { SettingIcon, confirmRemoval } from "./controls";
 function fmtCtx(limit: number | undefined | null): string | null {
   if (!limit || limit <= 0) return null;
@@ -329,7 +331,11 @@ export function ApiConnections({ manage, local }: { manage: boolean; local: bool
             </button>
           </div>
 
-          {probeError && <div className="ep-status-err">{probeError}</div>}
+          {probeError && (
+            <div className="ep-status-err" title={probeError} data-testid="endpoint-probe-error">
+              {localizeProbeError(probeError, i18n.language === "ru" ? "ru" : "en")}
+            </div>
+          )}
           {!probeError && probeCount !== null && (
             <div className="ep-status-ok">
               ✓ Загружено моделей с API: {probeCount}. Выберите нужную в списке выше.
@@ -475,8 +481,12 @@ export function ApiConnections({ manage, local }: { manage: boolean; local: bool
                 </div>
               )}
               {loadErr && (
-                <div className="ep-status-err" data-testid={`endpoint-models-err-${ep.id}`}>
-                  {loadErr}
+                <div
+                  className="ep-status-err"
+                  data-testid={`endpoint-models-err-${ep.id}`}
+                  title={loadErr}
+                >
+                  {localizeProbeError(loadErr, i18n.language === "ru" ? "ru" : "en")}
                 </div>
               )}
 

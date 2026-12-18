@@ -480,11 +480,15 @@ pub async fn retr_endpoint_upsert(
         } else {
             list.push(endpoint.clone());
         }
-        let active = store
-            .get()
-            .active_endpoint_id
-            .clone()
-            .unwrap_or_else(|| endpoint.id.clone());
+        let active = if store.get().active_harness_id.is_some() {
+            None
+        } else {
+            store
+                .get()
+                .active_endpoint_id
+                .clone()
+                .or_else(|| Some(endpoint.id.clone()))
+        };
         store.patch(serde_json::json!({
             "api_endpoints": list,
             "active_endpoint_id": active,
@@ -773,7 +777,13 @@ pub async fn retr_harness_set_active(
     }
     let (saved, active) = {
         let mut store = lock(&state.settings);
-        store.patch(serde_json::json!({ "active_harness_id": id }))?;
+        let patch = if id.is_some() {
+            // Активен ровно один источник: выбор CLI снимает активность API Endpoint.
+            serde_json::json!({ "active_harness_id": id, "active_endpoint_id": null })
+        } else {
+            serde_json::json!({ "active_harness_id": id })
+        };
+        store.patch(patch)?;
         let s = store.get();
         (s.external_harnesses.clone(), s.active_harness_id.clone())
     };
@@ -1773,6 +1783,60 @@ fn build_subagent_trigger<R: Runtime>(
     })
 }
 
+/// Общая логика отмены чат-сессии/субагента: отменяет активный токен (если есть),
+/// немедленно синхронизирует статус в БД (в т.ч. для «зависших» `running` без токена)
+/// и эмитит `SubagentCancelled` для субагентов.
+fn cancel_session_state<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    ctx: &ActiveProjectContext,
+    session_id: i64,
+    require_subagent: bool,
+) -> Result<(bool, String, String), String> {
+    let db = ProjectDb::open(&ctx.db_path).map_err(|e| e.to_string())?;
+    let sess = db.get_chat_session(session_id).map_err(|e| e.to_string())?;
+    if require_subagent && sess.kind != "subagent" {
+        return Err(format!(
+            "cancel_subagent can only cancel sessions with kind=\"subagent\" (session #{session_id} has kind=\"{}\")",
+            sess.kind
+        ));
+    }
+
+    let cancel_key = (db_scope_key(&ctx.db_path), session_id);
+    let was_running = if let Some(tok) = lock(&state.chat_cancels).remove(&cancel_key) {
+        tok.cancel();
+        true
+    } else {
+        false
+    };
+
+    let should_sync = was_running || sess.status == "running";
+    let next_status = if should_sync {
+        let status = if sess.kind == "subagent" {
+            "cancelled"
+        } else {
+            "idle"
+        };
+        let _ = db.update_chat_session_telemetry(session_id, status, 0, 0, None, None);
+        if sess.kind == "subagent" {
+            emit_scoped_agent_event(
+                app,
+                &ctx.game_root,
+                &ctx.target_lang,
+                &AgentEvent::SubagentCancelled {
+                    session_id,
+                    title: sess.title.clone(),
+                },
+            );
+        }
+        status.to_string()
+    } else {
+        sess.status
+    };
+
+    Ok((was_running || should_sync, sess.title, next_status))
+}
+
 fn build_subagent_cancel<R: Runtime>(
     app: &AppHandle<R>,
     ctx: ActiveProjectContext,
@@ -1780,56 +1844,13 @@ fn build_subagent_cancel<R: Runtime>(
     let app_cancel = app.clone();
     Arc::new(
         move |target_session_id: i64| -> Result<serde_json::Value, String> {
-            let db = ProjectDb::open(&ctx.db_path).map_err(|e| e.to_string())?;
-            let sess = db
-                .get_chat_session(target_session_id)
-                .map_err(|e| e.to_string())?;
-            if sess.kind != "subagent" {
-                return Err(format!(
-                "cancel_subagent can only cancel sessions with kind=\"subagent\" (session #{target_session_id} has kind=\"{}\")",
-                sess.kind
-            ));
-            }
-
             let st = app_cancel.state::<AppState>();
-            let cancel_key = (db_scope_key(&ctx.db_path), target_session_id);
-            let was_running = if let Some(tok) = lock(&st.chat_cancels).remove(&cancel_key) {
-                tok.cancel();
-                true
-            } else {
-                false
-            };
-
-            let next_status = if was_running || sess.status == "running" {
-                let _ = db.update_chat_session_telemetry(
-                    target_session_id,
-                    "cancelled",
-                    0,
-                    0,
-                    None,
-                    None,
-                );
-                "cancelled"
-            } else {
-                sess.status.as_str()
-            };
-
-            if was_running || sess.status == "running" {
-                emit_scoped_agent_event(
-                    &app_cancel,
-                    &ctx.game_root,
-                    &ctx.target_lang,
-                    &AgentEvent::SubagentCancelled {
-                        session_id: target_session_id,
-                        title: sess.title.clone(),
-                    },
-                );
-            }
-
+            let (was_running, title, next_status) =
+                cancel_session_state(&app_cancel, &st, &ctx, target_session_id, true)?;
             Ok(serde_json::json!({
                 "ok": true,
                 "session_id": target_session_id,
-                "title": sess.title,
+                "title": title,
                 "was_running": was_running,
                 "status": next_status,
             }))
@@ -2203,18 +2224,16 @@ pub async fn retr_agent_compact_session<R: Runtime>(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn retr_agent_cancel(
+pub async fn retr_agent_cancel<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     session_id: i64,
     expected_project_key: Option<String>,
 ) -> Result<bool, AppError> {
     let ctx = active_project_context(&state, expected_project_key.as_deref())?;
-    let cancel_key = (db_scope_key(&ctx.db_path), session_id);
-    if let Some(tok) = lock(&state.chat_cancels).remove(&cancel_key) {
-        tok.cancel();
-        return Ok(true);
-    }
-    Ok(false)
+    let (cancelled, _, _) =
+        cancel_session_state(&app, &state, &ctx, session_id, false).map_err(AppError::Internal)?;
+    Ok(cancelled)
 }
 
 #[allow(clippy::too_many_arguments)]

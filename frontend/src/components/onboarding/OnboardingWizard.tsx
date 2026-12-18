@@ -28,6 +28,7 @@ function CliWizardDialog() {
   const harnesses = useRetrStore((s) => s.harnesses);
   const harnessPresets = useRetrStore((s) => s.harnessPresets);
   const activeHarnessId = useRetrStore((s) => s.activeHarnessId);
+  const activeEndpointId = useRetrStore((s) => s.activeEndpointId);
   const harnessesLoading = useRetrStore((s) => s.harnessesLoading);
   const harnessAuthState = useRetrStore((s) => s.harnessAuthState);
   const loadHarnesses = useRetrStore((s) => s.loadHarnesses);
@@ -98,7 +99,8 @@ function CliWizardDialog() {
     for (const h of harnesses) {
       await commitNameIfChanged(h);
     }
-    if (!openApiSettings && !activeHarnessId) {
+    const hasExplicitSource = Boolean(activeHarnessId || activeEndpointId);
+    if (!openApiSettings && !hasExplicitSource) {
       const firstReady = harnesses.find((h) => h.installed && h.auth_status === "authenticated");
       if (firstReady) {
         await setActiveHarness(firstReady.id);

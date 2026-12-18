@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  ChatSessionRow,
   EntryRow,
   ProjectOverview,
   RetrProjectState,
@@ -486,6 +487,38 @@ describe("useRetrStore", () => {
         (t) => t.kind === "warning" && t.text.includes("Подготовка проекта отменена"),
       ),
     ).toBe(true);
+  });
+
+  it("cancels subagent and updates session status to cancelled", async () => {
+    const sub: ChatSessionRow = {
+      id: 42,
+      title: "Subagent",
+      kind: "subagent",
+      parent_session_id: 1,
+      batch_job_id: null,
+      batch_chunk_id: null,
+      driver_kind: "builtin_api",
+      profile_id: null,
+      model: "m",
+      external_session_id: null,
+      status: "running",
+      tokens_in: 0,
+      tokens_out: 0,
+      context_used: 0,
+      context_limit: 1000,
+      created_at: 0,
+      updated_at: 0,
+    };
+    useRetrStore.setState({
+      project: sampleState,
+      sessions: [sub],
+      streamingBySession: { 42: { text: "partial", tools: [], blocks: [] } },
+    });
+    mocks.retrListSessions.mockResolvedValue([{ ...sub, status: "cancelled" }]);
+    await useRetrStore.getState().cancelAgentTurn(42);
+    expect(mocks.retrAgentCancel).toHaveBeenCalledWith(42);
+    expect(useRetrStore.getState().streamingBySession[42]).toBeUndefined();
+    expect(useRetrStore.getState().sessions.find((s) => s.id === 42)?.status).toBe("cancelled");
   });
 
   it("ignores stale late response during concurrent openProject switch (R6)", async () => {

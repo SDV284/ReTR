@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use retr_mcp::{tool_definitions, McpService};
 use retr_project::{EntryRow, ProjectDb, StageEditInput, StageEditsReport};
-use rpy_ai::{ApiEndpoint, EndpointClient, LlmMessage};
+use rpy_ai::{AiError, ApiEndpoint, EndpointClient, LlmMessage};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -503,6 +503,16 @@ impl BuiltinApiDriver {
                 }
 
                 if resp.tool_calls.is_empty() {
+                    // Пустой ответ модели (нет текста, рассуждений и выполненных шагов)
+                    // нельзя сохранять как пустой пузырь — возвращаем типизированный E_BLOCKED.
+                    let has_prior_activity =
+                        !resp.reasoning.trim().is_empty() || !timeline_blocks.is_empty();
+                    if final_text.trim().is_empty() && !has_prior_activity {
+                        return Err(AgentError::Ai(AiError::Blocked(
+                            "пустой ответ модели — нет текста, рассуждений или вызовов инструментов"
+                                .into(),
+                        )));
+                    }
                     break;
                 }
 
