@@ -5,6 +5,7 @@ import { onExitRequested } from "./api/events";
 import { IpcError } from "./api/ipc";
 import type { RetrProjectState, Settings } from "./api/types";
 import { useRetrStore } from "./store/retr";
+import { RewindStagedDialog } from "./components/agent/RewindStagedDialog";
 import { useSettingsStore } from "./store/settings";
 import { useUiStore } from "./store/ui";
 import { setPendingUpdateForTest, useUpdateStore } from "./updates";
@@ -99,6 +100,10 @@ const apiMocks = vi.hoisted(() => ({
   retrEndpointsList: vi.fn(),
   retrEndpointUpsert: vi.fn(),
   retrEndpointSetActive: vi.fn(),
+  retrEndpointKeyDelete: vi.fn(),
+  retrPrepareProject: vi.fn(),
+  retrCancelJob: vi.fn(),
+  retrAgentCancel: vi.fn(),
   retrEndpointListModels: vi.fn(),
   retrEndpointProbeModels: vi.fn(),
   retrHarnessesDetect: vi.fn(),
@@ -3180,5 +3185,108 @@ describe("ReTR", () => {
       if (origOffsetH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetH);
       if (origClientH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientH);
     }
+  });
+
+  it("closes BibleDrawer and BatchModal on Escape, keeps TitleBar/Toasts interactive, and preserves draft", async () => {
+    const entry = {
+      id: 101,
+      file_id: 1,
+      order_index: 0,
+      block_kind: "dialogue" as const,
+      tl_id: "line_101",
+      speaker_tag: "mira",
+      scene_label: "station",
+      original_text: "Hello",
+      current_text: "Привет!",
+      review_status: "draft" as const,
+      qa_status: "ok" as const,
+      qa_issues: [],
+      bookmarked: false,
+      rev: 1,
+      pending_staged: [],
+      context: null,
+    };
+    apiMocks.retrQueryEntries.mockResolvedValue([entry]);
+    apiMocks.retrUpdateEntry.mockImplementation(async (_id: number, newText: string) => ({
+      entry: { ...entry, current_text: newText, rev: 2 },
+      overview: sampleProject.overview,
+    }));
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 800,
+      height: 600,
+      top: 0,
+      left: 0,
+      bottom: 600,
+      right: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    const origClientH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, value: 600 });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, value: 600 });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId("mode-tab-workbench")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("mode-tab-workbench"));
+      await waitFor(() => expect(screen.getByText("Привет!")).toBeInTheDocument());
+      fireEvent.click(screen.getByText("Привет!"));
+      const ta = screen.getByLabelText("Перевод реплики #1") as HTMLTextAreaElement;
+      fireEvent.change(ta, { target: { value: "Пойдём! (черновик)" } });
+
+      fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
+      await waitFor(() => expect(screen.getByTestId("bible-modal")).toBeInTheDocument());
+      expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
+      // TitleBar must stay interactive while a modal is open
+      const titleBar = container.querySelector("header") as HTMLElement | null;
+      expect(titleBar?.inert).not.toBe(true);
+      const body = container.querySelector(".retr-body") as HTMLElement | null;
+      expect(body?.inert).toBe(true);
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByTestId("bible-modal")).toBeNull());
+      expect(body?.inert).toBe(false);
+      const st = useRetrStore.getState();
+      expect(
+        st.drafts[101] === "Пойдём! (черновик)" ||
+          st.entries.find((e) => e.id === 101)?.current_text === "Пойдём! (черновик)",
+      ).toBe(true);
+
+      useRetrStore.getState().setBatchModalOpen(true);
+      await waitFor(() => expect(screen.getByTestId("batch-launch-popover")).toBeInTheDocument());
+      expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(useRetrStore.getState().batchModalOpen).toBe(false));
+    } finally {
+      rectSpy.mockRestore();
+      if (origOffsetH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetH);
+      if (origClientH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientH);
+    }
+  });
+
+  it("closes RewindStagedDialog on Escape and traps focus on its dialog card", () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <RewindStagedDialog
+        pending={{
+          mode: "edit",
+          sessionId: 1,
+          messageId: 10,
+          newContent: "updated",
+          preview: {
+            deleted_messages_count: 2,
+            pending_staged_count: 3,
+            affected_run_ids: [1],
+          },
+        }}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
+    );
+    expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

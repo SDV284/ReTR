@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useRef } from "react";
 import { useRetrStore } from "../../store/retr";
 import {
   installAvailableUpdate,
@@ -7,6 +7,7 @@ import {
   useUpdateStore,
 } from "../../updates";
 import { IconClose } from "./Icons";
+import { useDialogKeys } from "./useDialogKeys";
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) {
@@ -32,15 +33,15 @@ export function UpdateModal() {
   const batchJobs = useRetrStore((s) => s.batchJobs);
 
   const busy = phase === "downloading" || phase === "installing";
-
-  useEffect(() => {
-    if (!modalOpen || busy) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setModalOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [modalOpen, busy, setModalOpen]);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(
+    cardRef,
+    () => {
+      if (!busy) setModalOpen(false);
+    },
+    !busy,
+    modalOpen && Boolean(available),
+  );
 
   if (!modalOpen || !available) return null;
 
@@ -64,6 +65,7 @@ export function UpdateModal() {
       }}
     >
       <div
+        ref={cardRef}
         className="modal-card"
         style={{ width: "min(520px, 100%)", maxHeight: "82vh" }}
         role="dialog"

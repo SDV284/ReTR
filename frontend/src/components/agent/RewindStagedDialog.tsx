@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useRef } from "react";
 import type { MessageRewindPreview } from "../../api/types";
+import { useDialogKeys } from "../common/useDialogKeys";
 
 export interface PendingRewindAction {
   mode: "edit" | "delete";
@@ -20,14 +21,8 @@ interface RewindStagedDialogProps {
  * если после этого сообщения в буфере остались непринятые правки (`staged_edits`).
  */
 export function RewindStagedDialog({ pending, onConfirm, onCancel }: RewindStagedDialogProps) {
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pending, onCancel]);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(cardRef, onCancel, true, Boolean(pending));
 
   if (!pending) return null;
 
@@ -37,15 +32,18 @@ export function RewindStagedDialog({ pending, onConfirm, onCancel }: RewindStage
   return (
     <div
       className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Непринятые правки после сообщения"
       data-testid="rewind-staged-dialog"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="modal-card">
+      <div
+        className="modal-card"
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Непринятые правки после сообщения"
+      >
         <div className="modal-head">
           <strong>
             {isEdit

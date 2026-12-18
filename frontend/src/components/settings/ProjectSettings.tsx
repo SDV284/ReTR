@@ -52,6 +52,7 @@ export function ProjectSettings({ settings }: { settings: Settings }) {
 }
 export function AboutSettings({ settings, about }: { settings: Settings; about: AboutOk | null }) {
   const openOnboardingWizard = useRetrStore((s) => s.openOnboardingWizard);
+  const openInExplorer = useRetrStore((s) => s.openInExplorer);
   const setPatch = useSettingsStore((s) => s.setPatch);
   const updateChecking = useUpdateStore((s) => s.checking);
   const availableUpdate = useUpdateStore((s) => s.available);
@@ -115,11 +116,48 @@ export function AboutSettings({ settings, about }: { settings: Settings; about: 
             {about?.name ?? "ReTR"}
             {about?.version ? ` v${about.version}` : ""}
           </strong>
-          <span className={`badge ${about?.unrpyc_available ? "ok" : "warn"}`}>
-            {about?.unrpyc_available ? "Декомпилятор доступен" : "Декомпилятор не найден"}
+          <span
+            className={`badge ${about?.unrpyc_available ? "ok" : "warn"}`}
+            data-testid="about-sidecar-status"
+          >
+            {about?.unrpyc_available
+              ? "Sidecar декомпилятора доступен"
+              : "Sidecar декомпилятора не найден"}
           </span>
         </div>
         <div className="hud-muted">Среда перевода визуальных новелл Ren’Py</div>
+        <div className="about-paths" data-testid="about-paths">
+          <div className="about-path-row">
+            <span className="hud-muted">Папка логов</span>
+            <code className="hud-mono" data-testid="about-log-dir">
+              {about?.log_dir ?? "—"}
+            </code>
+            {about?.log_dir && (
+              <button
+                type="button"
+                className="m3-btn ghost sm"
+                onClick={() => void openInExplorer(about.log_dir)}
+              >
+                Открыть
+              </button>
+            )}
+          </div>
+          <div className="about-path-row">
+            <span className="hud-muted">Папка настроек</span>
+            <code className="hud-mono" data-testid="about-config-dir">
+              {about?.config_dir ?? "—"}
+            </code>
+            {about?.config_dir && (
+              <button
+                type="button"
+                className="m3-btn ghost sm"
+                onClick={() => void openInExplorer(about.config_dir)}
+              >
+                Открыть
+              </button>
+            )}
+          </div>
+        </div>
         <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
           <button
             type="button"

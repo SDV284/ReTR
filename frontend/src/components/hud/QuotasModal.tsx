@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { HarnessQuotaInfo } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { IconClose } from "../common/Icons";
+import { useDialogKeys } from "../common/useDialogKeys";
 
 export function fmtResetCountdown(resetsAt: number | null | undefined): string | null {
   if (!resetsAt || resetsAt <= 0) return null;
@@ -84,20 +85,14 @@ export function QuotasModal() {
   const harnessQuotas = useRetrStore((s) => s.harnessQuotas);
   const harnessQuotasLoading = useRetrStore((s) => s.harnessQuotasLoading);
   const loadHarnessQuotas = useRetrStore((s) => s.loadHarnessQuotas);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     void loadHarnessQuotas();
   }, [open, loadHarnessQuotas]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen]);
+  useDialogKeys(cardRef, () => setOpen(false), true, open);
 
   if (!open) return null;
 
@@ -115,6 +110,7 @@ export function QuotasModal() {
       }}
     >
       <div
+        ref={cardRef}
         className="modal-card"
         style={{ width: "min(520px, 100%)", maxHeight: "82vh" }}
         role="dialog"

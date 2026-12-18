@@ -29,6 +29,18 @@ export function SettingIcon({ name, size = 17 }: { name: keyof typeof paths; siz
   );
 }
 
+export async function confirmDeleteApiKey(name: string) {
+  const result = await useUiStore.getState().confirm({
+    title: `Удалить API-ключ «${name}»?`,
+    message: "Сохранённый ключ будет удалён из системного хранилища. Само подключение останется.",
+    buttons: [
+      { id: "cancel", label: "Отмена" },
+      { id: "delete", label: "Удалить ключ", variant: "danger" },
+    ],
+  });
+  return result === "delete";
+}
+
 export async function confirmRemoval(name: string, source: "api" | "cli") {
   const result = await useUiStore.getState().confirm({
     title: `Удалить «${name}»?`,

@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { api, IpcError } from "../api/ipc";
+import i18n from "../i18n";
+import { formatSyncDone } from "../utils/format";
 import { setActiveProjectKeyForIpc } from "../api/projectScope";
 import type {
   AgentEvent,
@@ -1855,7 +1857,11 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         .getState()
         .pushToast(
           "info",
-          `Sync завершён: ${res.report.files_exported} файл(ов), ${res.report.entries_written} строк`,
+          formatSyncDone(
+            res.report.files_exported,
+            res.report.entries_written,
+            i18n.language === "ru" ? "ru" : "en",
+          ),
         );
       return {
         status: "ok",

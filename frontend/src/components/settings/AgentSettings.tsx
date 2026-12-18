@@ -91,9 +91,16 @@ export function AgentSettings({ settings }: { settings: Settings }) {
             value={maxTurnsDraft}
             onChange={(e) => setMaxTurnsDraft(e.target.value)}
             onBlur={() => {
-              const n = Math.max(0, Number.parseInt(maxTurnsDraft, 10) || 0);
+              const current = settings.agent_max_tool_turns ?? 200;
+              const raw = maxTurnsDraft.trim();
+              const parsed = Number(raw);
+              if (raw === "" || !Number.isFinite(parsed)) {
+                setMaxTurnsDraft(String(current));
+                return;
+              }
+              const n = Math.min(1000, Math.max(0, Math.trunc(parsed)));
               setMaxTurnsDraft(String(n));
-              if (n !== (settings.agent_max_tool_turns ?? 200)) {
+              if (n !== current) {
                 void setPatch({ agent_max_tool_turns: n });
               }
             }}

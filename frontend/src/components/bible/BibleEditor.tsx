@@ -1457,6 +1457,11 @@ export function BibleEditor({ onRequestClose }: { onRequestClose?: () => void })
 
 export function BibleDrawer() {
   const open = useRetrStore((s) => s.bibleDrawerOpen);
+  if (!open) return null;
+  return <BibleDrawerInner />;
+}
+
+function BibleDrawerInner() {
   const project = useRetrStore((s) => s.project);
   const setOpen = useRetrStore((s) => s.setBibleDrawerOpen);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -1466,9 +1471,7 @@ export function BibleDrawer() {
     window.dispatchEvent(new CustomEvent("retr:bible-request-close"));
   }, []);
 
-  useDialogKeys(dialogRef, open ? requestClose : undefined);
-
-  if (!open) return null;
+  useDialogKeys(dialogRef, requestClose);
 
   return (
     <div

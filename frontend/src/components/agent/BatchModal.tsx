@@ -6,8 +6,14 @@ import { useDialogKeys } from "../common/useDialogKeys";
 
 export function BatchModal() {
   const open = useRetrStore((s) => s.batchModalOpen);
-  const setOpen = useRetrStore((s) => s.setBatchModalOpen);
   const project = useRetrStore((s) => s.project);
+  if (!open || !project) return null;
+  return <BatchModalInner />;
+}
+
+function BatchModalInner() {
+  const setOpen = useRetrStore((s) => s.setBatchModalOpen);
+  const project = useRetrStore((s) => s.project)!;
   const selectedFileId = useRetrStore((s) => s.selectedFileId);
   const activeHarnessId = useRetrStore((s) => s.activeHarnessId);
   const harnesses = useRetrStore((s) => s.harnesses);
@@ -27,9 +33,7 @@ export function BatchModal() {
   const [batchPrefillTm, setBatchPrefillTm] = useState(true);
 
   const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogKeys(dialogRef, open ? () => setOpen(false) : undefined);
-
-  if (!open || !project) return null;
+  useDialogKeys(dialogRef, () => setOpen(false));
 
   const ov = project.overview;
   const activeBatch = batchJobs.find((j) =>
