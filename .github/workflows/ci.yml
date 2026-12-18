@@ -4,12 +4,48 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      sidecar: ${{ steps.detect.outputs.sidecar }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check sidecar changes
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "sidecar=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.base_ref }}"
+            FILES=$(git diff --name-only "$BASE...HEAD")
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              echo "sidecar=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            FILES=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+          fi
+          if echo "$FILES" | grep -Eq '^(sidecar/|\.github/workflows/ci\.yml$)'; then
+            echo "sidecar=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "sidecar=false" >> "$GITHUB_OUTPUT"
+          fi
+
   rust:
     name: Rust (${{ matrix.os }})
     strategy:
@@ -68,6 +104,8 @@ jobs:
 
   sidecar:
     name: Sidecar unrpyc (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.sidecar == 'true'
     strategy:
       fail-fast: false
       matrix:

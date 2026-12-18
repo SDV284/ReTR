@@ -7,6 +7,7 @@ import type {
   HarnessAuthEvent,
   JobFinishedPayload,
   JobProgressPayload,
+  UpdateProgressPayload,
 } from "./types";
 
 export function onExitRequested(
@@ -31,4 +32,10 @@ export function onHarnessAuthEvent(
   cb: (payload: HarnessAuthEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<HarnessAuthEvent>("harness://auth-event", (event) => cb(event.payload));
+}
+
+export function onUpdateProgress(
+  cb: (payload: UpdateProgressPayload) => void,
+): Promise<UnlistenFn> {
+  return listen<UpdateProgressPayload>("app://update_progress", (event) => cb(event.payload));
 }

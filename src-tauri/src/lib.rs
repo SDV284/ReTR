@@ -67,6 +67,8 @@ pub struct AppState {
     pub unsaved_drafts: AtomicUsize,
     /// Количество выполняющихся асинхронных записей черновиков в БД (R6 exit guard).
     pub pending_saves: AtomicUsize,
+    /// Дескриптор последнего найденного обновления (для двухканального Tauri updater).
+    pub pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
     /// true после подтверждения выхода — не препятствовать закрытию окон.
     pub exiting: AtomicBool,
 }
@@ -94,6 +96,7 @@ impl AppState {
             keys,
             unsaved_drafts: AtomicUsize::new(0),
             pending_saves: AtomicUsize::new(0),
+            pending_update: Mutex::new(None),
             exiting: AtomicBool::new(false),
         }
     }
@@ -273,6 +276,8 @@ pub fn run() {
             commands::app::app_exit,
             commands::app::app_set_unsaved_state,
             commands::app::app_set_window_icon,
+            commands::app::app_check_update,
+            commands::app::app_install_update,
             commands::settings::settings_get,
             commands::settings::settings_set,
             commands::retr::retr_list_recent_projects,

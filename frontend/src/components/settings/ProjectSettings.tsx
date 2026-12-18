@@ -1,8 +1,13 @@
 import { useState } from "react";
-import type { AboutOk, Settings } from "../../api/types";
+import type { AboutOk, Settings, UpdateChannel } from "../../api/types";
 import { useSettingsStore } from "../../store/settings";
 import { useRetrStore } from "../../store/retr";
-import { checkForUpdatesInteractive, useUpdateStore } from "../../updates";
+import {
+  checkForUpdatesInteractive,
+  resolveUpdateChannel,
+  setUpdateChannel,
+  useUpdateStore,
+} from "../../updates";
 export function ProjectSettings({ settings }: { settings: Settings }) {
   const setPatch = useSettingsStore((s) => s.setPatch);
 
@@ -51,6 +56,12 @@ export function AboutSettings({ settings, about }: { settings: Settings; about: 
   const updateChecking = useUpdateStore((s) => s.checking);
   const availableUpdate = useUpdateStore((s) => s.available);
   const setUpdateModalOpen = useUpdateStore((s) => s.setModalOpen);
+  const effectiveChannel = resolveUpdateChannel(
+    settings.update_channel,
+    about?.version,
+    about?.default_update_channel,
+  );
+  const isPrereleaseBuild = Boolean(about?.version?.includes("-"));
 
   return (
     <section className="set-section">
@@ -66,6 +77,25 @@ export function AboutSettings({ settings, about }: { settings: Settings; about: 
           data-testid="settings-check-updates-toggle"
         />
       </label>
+      <label className="set-row">
+        <span>Канал обновлений</span>
+        <select
+          className="m3-select"
+          value={effectiveChannel}
+          onChange={(e) => void setUpdateChannel(e.target.value as UpdateChannel)}
+          data-testid="settings-update-channel-select"
+        >
+          <option value="release">Release (стабильный)</option>
+          <option value="nightly">Nightly (сборки dev)</option>
+        </select>
+      </label>
+      <div className="hud-muted" style={{ fontSize: 11, marginTop: -2, marginBottom: 6 }}>
+        {effectiveChannel === "nightly"
+          ? "Nightly — автоматические сборки из ветки dev с последними исправлениями (могут быть нестабильными)."
+          : isPrereleaseBuild
+            ? "Release — стабильные релизы из main. Переход со сборки Nightly/Beta произойдёт автоматически при выходе следующего стабильного релиза."
+            : "Release — проверенные стабильные релизы из ветки main."}
+      </div>
       {settings.skipped_update_version && (
         <div className="set-row" data-testid="settings-skipped-update-row">
           <span className="hud-muted">Пропущена версия: v{settings.skipped_update_version}</span>

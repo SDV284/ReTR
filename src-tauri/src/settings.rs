@@ -16,6 +16,41 @@ pub enum ModeMethod {
     Manual,
 }
 
+/// Канал автообновлений ReTR: стабильные релизы (`main`) или ночные сборки (`dev`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    Release,
+    Nightly,
+}
+
+pub const RELEASE_UPDATER_ENDPOINT: &str =
+    "https://github.com/SDV284/ReTR/releases/latest/download/latest.json";
+pub const NIGHTLY_UPDATER_ENDPOINT: &str =
+    "https://github.com/SDV284/ReTR/releases/download/nightly/latest.json";
+
+impl UpdateChannel {
+    pub fn endpoint_url(self) -> &'static str {
+        match self {
+            Self::Release => RELEASE_UPDATER_ENDPOINT,
+            Self::Nightly => NIGHTLY_UPDATER_ENDPOINT,
+        }
+    }
+
+    /// Канал по умолчанию для установленной сборки: prerelease (`-nightly`, `-beta`, …) → `Nightly`.
+    pub fn default_for_version(version: &str) -> Self {
+        if version.contains('-') {
+            Self::Nightly
+        } else {
+            Self::Release
+        }
+    }
+
+    pub fn resolve(configured: Option<Self>, current_version: &str) -> Self {
+        configured.unwrap_or_else(|| Self::default_for_version(current_version))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowSettings {
     pub w: u32,
@@ -96,6 +131,9 @@ pub struct Settings {
     pub auto_compact_threshold_pct: u8,
     /// Проверять обновления при старте (Tauri updater, Фаза 5).
     pub check_updates_on_start: bool,
+    /// Выбранный канал обновлений (`release` | `nightly`). `None` — автовыбор по текущей сборке.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_channel: Option<UpdateChannel>,
     /// Версия обновления, которую пользователь явно пропустил («Пропустить эту версию»).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_update_version: Option<String>,
@@ -151,6 +189,7 @@ impl Default for Settings {
             auto_compact_enabled: true,
             auto_compact_threshold_pct: 80,
             check_updates_on_start: true,
+            update_channel: None,
             skipped_update_version: None,
             crash_reports: false,
             recent_projects: Vec::new(),
@@ -485,16 +524,56 @@ mod tests {
     }
 
     #[test]
+    fn update_channel_defaults_and_endpoints() {
+        assert_eq!(
+            UpdateChannel::default_for_version("1.0.0"),
+            UpdateChannel::Release
+        );
+        assert_eq!(
+            UpdateChannel::default_for_version("1.0.0-beta.2"),
+            UpdateChannel::Nightly
+        );
+        assert_eq!(
+            UpdateChannel::default_for_version("1.0.0-nightly.20261218.1"),
+            UpdateChannel::Nightly
+        );
+        assert_eq!(
+            UpdateChannel::resolve(None, "1.0.0-nightly.20261218.1"),
+            UpdateChannel::Nightly
+        );
+        assert_eq!(
+            UpdateChannel::resolve(Some(UpdateChannel::Release), "1.0.0-nightly.20261218.1"),
+            UpdateChannel::Release
+        );
+        assert_eq!(
+            UpdateChannel::resolve(Some(UpdateChannel::Nightly), "1.0.0"),
+            UpdateChannel::Nightly
+        );
+        assert_eq!(
+            UpdateChannel::Release.endpoint_url(),
+            RELEASE_UPDATER_ENDPOINT
+        );
+        assert_eq!(
+            UpdateChannel::Nightly.endpoint_url(),
+            NIGHTLY_UPDATER_ENDPOINT
+        );
+    }
+
+    #[test]
     fn load_persists_and_reads_back() {
         let dir = std::env::temp_dir().join(format!("rpyedit-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut store = SettingsStore::load(Some(dir.clone()));
         store
-            .patch(serde_json::json!({ "context_lines": 7 }))
+            .patch(serde_json::json!({
+                "context_lines": 7,
+                "update_channel": "nightly"
+            }))
             .unwrap();
         drop(store);
         let store2 = SettingsStore::load(Some(dir.clone()));
         assert_eq!(store2.get().context_lines, 7);
+        assert_eq!(store2.get().update_channel, Some(UpdateChannel::Nightly));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

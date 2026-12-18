@@ -3,6 +3,7 @@ import { useRetrStore } from "../../store/retr";
 import {
   installAvailableUpdate,
   skipAvailableUpdate,
+  updateChannelLabel,
   useUpdateStore,
 } from "../../updates";
 import { IconClose } from "./Icons";
@@ -71,7 +72,15 @@ export function UpdateModal() {
       >
         <div className="hud-row">
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <strong className="modal-head">Доступно обновление ReTR v{available.version}</strong>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <strong className="modal-head">Доступно обновление ReTR v{available.version}</strong>
+              <span
+                className={`badge ${available.channel === "nightly" ? "warn" : "ok"}`}
+                data-testid="update-channel-badge"
+              >
+                {updateChannelLabel(available.channel)}
+              </span>
+            </div>
             <span className="hud-muted">
               Текущая версия: v{available.currentVersion}
               {available.date ? ` · ${available.date.slice(0, 10)}` : ""}

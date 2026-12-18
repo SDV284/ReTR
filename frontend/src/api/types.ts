@@ -21,6 +21,7 @@ export interface WindowSettings {
 
 export type LogoVariant = "carbon" | "index" | "obsidian";
 export type LogoVariantSetting = LogoVariant | "auto";
+export type UpdateChannel = "release" | "nightly";
 
 export interface RecentProjectEntry {
   game_root: string;
@@ -66,6 +67,7 @@ export interface Settings {
   subagent_allow_model_override?: boolean;
   onboarding_completed?: boolean;
   check_updates_on_start: boolean;
+  update_channel?: UpdateChannel | null;
   skipped_update_version?: string | null;
   crash_reports: boolean;
   recent_projects: RecentProjectEntry[];
@@ -78,7 +80,27 @@ export interface AboutOk {
   log_dir: string | null;
   config_dir: string | null;
   unrpyc_available: boolean;
+  default_update_channel?: UpdateChannel;
 }
+
+export interface AvailableUpdatePayload {
+  version: string;
+  current_version: string;
+  channel: UpdateChannel;
+  date: string | null;
+  body: string | null;
+}
+
+export interface UpdateCheckResult {
+  channel: UpdateChannel;
+  current_version: string;
+  available: AvailableUpdatePayload | null;
+}
+
+export type UpdateProgressPayload =
+  | { event: "Started"; data: { contentLength?: number | null } }
+  | { event: "Progress"; data: { chunkLength: number } }
+  | { event: "Finished" };
 
 export interface SettingsOk {
   settings: Settings;

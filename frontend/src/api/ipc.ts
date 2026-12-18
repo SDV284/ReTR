@@ -56,6 +56,8 @@ import type {
   StageEditInput,
   StageEditsReport,
   TmMatch,
+  UpdateChannel,
+  UpdateCheckResult,
   UpdateEntryResult,
 } from "./types";
 
@@ -105,6 +107,9 @@ export const api = {
       pending_saves: pendingSaves,
     }),
   appSetWindowIcon: (variant: LogoVariant) => call<void>("app_set_window_icon", { variant }),
+  appCheckUpdate: (channel?: UpdateChannel | null) =>
+    call<UpdateCheckResult>("app_check_update", { channel: channel ?? null }),
+  appInstallUpdate: () => call<void>("app_install_update"),
 
   settingsGet: () => call<SettingsOk>("settings_get"),
   settingsSet: (patch: Partial<Settings>) => call<SettingsOk>("settings_set", { patch }),

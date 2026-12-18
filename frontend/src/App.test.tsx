@@ -1577,10 +1577,11 @@ describe("ReTR", () => {
     expect(badge.textContent).toContain("↑ v1.0.0");
     expect(screen.queryByTestId("update-modal")).toBeNull();
 
-    // Click badge -> opens UpdateModal with Changelog
+    // Click badge -> opens UpdateModal with Changelog and channel badge
     fireEvent.click(badge);
     await waitFor(() => expect(screen.getByTestId("update-modal")).toBeInTheDocument());
     expect(screen.getByTestId("update-changelog").textContent).toContain("cancel_subagent");
+    expect(screen.getByTestId("update-channel-badge").textContent).toContain("Release");
 
     // Click "Пропустить эту версию" -> saves skipped_update_version and hides badge & modal
     fireEvent.click(screen.getByTestId("update-skip-btn"));
@@ -1600,6 +1601,13 @@ describe("ReTR", () => {
     fireEvent.click(toggle);
     await waitFor(() =>
       expect(apiMocks.settingsSet).toHaveBeenCalledWith({ check_updates_on_start: true }),
+    );
+    const channelSelect = (await screen.findByTestId(
+      "settings-update-channel-select",
+    )) as HTMLSelectElement;
+    fireEvent.change(channelSelect, { target: { value: "nightly" } });
+    await waitFor(() =>
+      expect(apiMocks.settingsSet).toHaveBeenCalledWith({ update_channel: "nightly" }),
     );
   });
 
