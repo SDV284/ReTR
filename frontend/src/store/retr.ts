@@ -83,6 +83,10 @@ export interface PreparingState {
   done: number;
   total: number;
   message: string | null;
+  /** Ключ проекта, открытого в момент старта подготовки (для детекта переключения). */
+  baselineProjectKey: string | null;
+  /** Счётчик открытий проекта в момент старта подготовки (ловит сценарий A → C → A). */
+  baselineOpenSeq: number;
 }
 
 export interface ActivityItem {
@@ -446,6 +450,7 @@ interface RetrState {
   dismissPreparePrompt: () => void;
   openProject: (gameRoot: string, targetLang?: string | null) => Promise<boolean>;
   prepareProject: (gameRoot: string, targetLang?: string | null, force?: boolean) => Promise<boolean>;
+  cancelPrepare: () => Promise<void>;
   refreshProjectState: () => Promise<void>;
 
   selectFile: (fileId: number | null, sceneLabel?: string | null) => Promise<void>;
@@ -1002,6 +1007,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   prepareProject: async (gameRoot, targetLang, force = false) => {
+    const baselineProjectKey = makeProjectKey(get().project);
+    const baselineOpenSeq = openProjectReqSeq;
     try {
       const started = await api.retrPrepareProject(gameRoot, targetLang, force);
       set({
@@ -1015,12 +1022,29 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           done: 0,
           total: 0,
           message: null,
+          baselineProjectKey,
+          baselineOpenSeq,
         },
       });
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
       return false;
+    }
+  },
+
+  cancelPrepare: async () => {
+    const cur = get().preparing;
+    if (!cur) return;
+    try {
+      const cancelled = await api.retrCancelJob(cur.jobId);
+      if (!cancelled) {
+        useUiStore.getState().pushToast("warning", "Задача подготовки уже завершена");
+      } else {
+        set((s) => (s.preparing ? { preparing: { ...s.preparing, message: "Отмена…" } } : {}));
+      }
+    } catch (e) {
+      useUiStore.getState().pushToast("error", errMsg(e));
     }
   },
 
@@ -1960,26 +1984,65 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           `При импорте обнаружены конфликты с локальными правками (${tlRep.import_report.conflicts.length}): ${tlRep.import_report.conflicts.slice(0, 3).join(", ")}. Локальные изменения сохранены.`,
         );
     }
-    // Не переключаем пользователя обратно, если во время фоновой подготовки он уже открыл другой проект/язык.
-    const active = get().project;
-    if (active && !isSameOpenProject(active, cur.gameRoot, cur.targetLang)) {
+    const projectName = cur.gameRoot.split(/[\\/]/).filter(Boolean).pop() ?? cur.gameRoot;
+    const targetKey = makeProjectKey({
+      game_root: cur.gameRoot,
+      target_lang: cur.targetLang,
+    });
+    const pushActivity = (text: string, tools: string[]) => {
+      set((s) => ({
+        activityFeed: [...s.activityFeed, mkActivity("system", text, tools)],
+      }));
+    };
+
+    let errorSummary: string | null = null;
+    if (tlRep) {
+      const errorCount = (tlRep.rpyc_errors ?? 0) + (tlRep.rpa_errors ?? 0);
+      const details = tlRep.errors ?? [];
+      if (errorCount > 0 || details.length > 0) {
+        const firstDetails = details.slice(0, 3).join("; ");
+        errorSummary =
+          `Подготовка проекта «${projectName}» завершена с ошибками: ` +
+          `RPA ошибок ${tlRep.rpa_errors ?? 0}, RPYC ошибок ${tlRep.rpyc_errors ?? 0}` +
+          (firstDetails ? `. Детали: ${firstDetails}` : ".");
+        useUiStore.getState().pushToast("error", errorSummary);
+      }
+    }
+
+    // Не переключаем пользователя, если во время фоновой подготовки он уже открыл другой проект/язык
+    // (включая сценарий A → C → A, который отслеживается через openProjectReqSeq).
+    const currentKey = makeProjectKey(get().project);
+    const userSwitched =
+      openProjectReqSeq !== cur.baselineOpenSeq || currentKey !== cur.baselineProjectKey;
+    if (userSwitched && currentKey !== targetKey) {
+      useUiStore
+        .getState()
+        .pushToast(
+          "info",
+          `Проект «${projectName}» (tl/${cur.targetLang}) подготовлен и доступен в списке недавних.`,
+        );
+      if (errorSummary) {
+        pushActivity(errorSummary, ["retr-unrpyc --generate-tl", "import_tl_dir"]);
+      }
+      pushActivity(
+        `Проект «${projectName}» (tl/${cur.targetLang}) подготовлен в фоне.`,
+        ["import_tl_dir"],
+      );
       void get().loadRecentProjects();
       return;
     }
     void get()
       .openProject(cur.gameRoot, cur.targetLang)
-      .then(() => {
+      .then((opened) => {
+        if (!opened) return;
+        if (errorSummary) {
+          pushActivity(errorSummary, ["retr-unrpyc --generate-tl", "import_tl_dir"]);
+        }
         if (tlRep) {
-          set((s) => ({
-            activityFeed: [
-              ...s.activityFeed,
-              mkActivity(
-                "system",
-                `Конвейер tl завершён за ${(tlRep.duration_ms / 1000).toFixed(1)} с: RPA ${tlRep.rpa_processed}, RPYC ${tlRep.rpyc_processed}, добавлено диалогов ${tlRep.dialogues_added}, строк ${tlRep.strings_added}, персонажей ${tlRep.import_report.characters_seeded}.`,
-                ["extract_rpa", "retr-unrpyc --generate-tl", "import_tl_dir"],
-              ),
-            ],
-          }));
+          pushActivity(
+            `Конвейер tl завершён за ${(tlRep.duration_ms / 1000).toFixed(1)} с: RPA ${tlRep.rpa_processed}, RPYC ${tlRep.rpyc_processed}, добавлено диалогов ${tlRep.dialogues_added}, строк ${tlRep.strings_added}, персонажей ${tlRep.import_report.characters_seeded}.`,
+            ["extract_rpa", "retr-unrpyc --generate-tl", "import_tl_dir"],
+          );
         }
       });
   },

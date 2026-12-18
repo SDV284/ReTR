@@ -17,6 +17,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
 
 use crate::error::AppError;
 
@@ -343,6 +344,7 @@ pub async fn decompile_file(
 /// Запускает `retr-unrpyc --generate-tl <lang>` (и/или `--extract-context`) по JSON-манифесту
 /// в одном процессе (единая дедупликация `tl_id` и `strings` по всему проекту, обход лимита
 /// командной строки Windows).
+#[allow(clippy::too_many_arguments)]
 pub async fn generate_tl_manifest<F>(
     bin: &Path,
     lang: &str,
@@ -350,6 +352,7 @@ pub async fn generate_tl_manifest<F>(
     context_out: Option<&Path>,
     manifest_path: &Path,
     timeout: Duration,
+    cancel: &CancellationToken,
     mut on_line: F,
 ) -> Result<Vec<TlSidecarLine>, AppError>
 where
@@ -411,7 +414,15 @@ where
         (stderr_buf, status_res)
     };
 
-    match tokio::time::timeout(timeout, run).await {
+    let timed = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            return Err(AppError::Cancelled("cancelled".to_string()));
+        }
+        res = tokio::time::timeout(timeout, run) => res,
+    };
+
+    match timed {
         Err(_) => Err(AppError::Sidecar(format!(
             "таймаут генерации tl ({} с)",
             timeout.as_secs()

@@ -416,6 +416,21 @@ pub async fn prepare_tl_project(
         rpyc_map.insert(rel, p);
     }
 
+    // Проект только с `.rpy` (без `.rpyc`): автоматическая генерация tl из AST
+    // невозможна. Если `.rpa` не падали с ошибкой и готового `game/tl/<lang>` тоже нет,
+    // возвращаем явную ошибку вместо ложного успеха с нулём строк.
+    if rpyc_map.is_empty() && report.rpa_errors == 0 {
+        let rpy_sources = collect_files(&game_dir, "rpy", &["__pycache__", "tl"]);
+        let existing_tl = collect_files(&tl_dir, "rpy", &[]);
+        if existing_tl.is_empty() && !rpy_sources.is_empty() {
+            return Err(AppError::Validation(
+                "В проекте нет .rpyc; автоматическая генерация tl невозможна. \
+                 Укажите существующий game/tl/<lang> или скомпилируйте игру (запустите её один раз в Ren'Py)."
+                    .to_string(),
+            ));
+        }
+    }
+
     // --- Шаг 3: генерация/мердж tl/<lang>/*.rpy и context.json через retr-unrpyc ---
     if !rpyc_map.is_empty() {
         let Some(bin) = cfg.unrpyc_bin.as_ref() else {
@@ -463,6 +478,7 @@ pub async fn prepare_tl_project(
             Some(&context_path),
             &manifest_path,
             cfg.total_timeout,
+            &cancel,
             |line| {
                 seen_rpyc += 1;
                 progress_cb(
@@ -744,6 +760,118 @@ mod tests {
         let report = prepare_project(&dir, &cfg, CancellationToken::new(), noop_progress()).await;
         assert_eq!(report.rpa_errors, 1);
         assert!(!report.rpa_error_details.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn prepare_tl_project_reports_missing_sidecar_errors_without_false_success() {
+        let dir = temp_dir("tl-no-sidecar");
+        let game = dir.join("game");
+        write_file(&game.join("script.rpy"), b"label start:\n    m \"Hi\"\n");
+        write_file(&game.join("script.rpyc"), b"fake-rpyc");
+        let cfg = PrepareConfig {
+            force: false,
+            unrpyc_bin: None,
+            parallelism: 1,
+            file_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(30),
+        };
+        let rep = prepare_tl_project(
+            &dir,
+            "russian",
+            &cfg,
+            CancellationToken::new(),
+            noop_progress(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rep.rpyc_errors, 1);
+        assert!(!rep.errors.is_empty());
+        assert!(rep.errors[0].contains("sidecar"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn prepare_tl_project_without_rpyc_or_tl_reports_explicit_error() {
+        let dir = temp_dir("rpy-only");
+        let game = dir.join("game");
+        write_file(&game.join("script.rpy"), b"label start:\n    m \"Hi\"\n");
+        write_file(&game.join("options.rpy"), b"define config.name = \"X\"\n");
+        let cfg = PrepareConfig {
+            force: false,
+            unrpyc_bin: None,
+            parallelism: 1,
+            file_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(30),
+        };
+        let err = prepare_tl_project(
+            &dir,
+            "russian",
+            &cfg,
+            CancellationToken::new(),
+            noop_progress(),
+        )
+        .await
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains(".rpyc"), "unexpected error: {msg}");
+        assert!(msg.contains("tl"), "unexpected error: {msg}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn prepare_tl_project_with_broken_rpa_and_rpy_preserves_rpa_errors() {
+        let dir = temp_dir("broken-rpa-and-rpy");
+        let game = dir.join("game");
+        write_file(&game.join("options.rpy"), b"define config.name = \"X\"\n");
+        write_file(&game.join("archive.rpa"), b"not-a-valid-rpa");
+        let cfg = PrepareConfig {
+            force: false,
+            unrpyc_bin: None,
+            parallelism: 1,
+            file_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(30),
+        };
+        let rep = prepare_tl_project(
+            &dir,
+            "russian",
+            &cfg,
+            CancellationToken::new(),
+            noop_progress(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rep.rpa_errors, 1);
+        assert!(!rep.errors.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn prepare_tl_project_without_rpyc_imports_existing_tl() {
+        let dir = temp_dir("rpy-existing-tl");
+        let game = dir.join("game");
+        write_file(&game.join("script.rpy"), b"label start:\n    m \"Hi\"\n");
+        write_file(
+            &game.join("tl/russian/script.rpy"),
+            "translate russian start_abc:\n\n    # m \"Hi\"\n    m \"Привет\"\n".as_bytes(),
+        );
+        let cfg = PrepareConfig {
+            force: false,
+            unrpyc_bin: None,
+            parallelism: 1,
+            file_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(30),
+        };
+        let rep = prepare_tl_project(
+            &dir,
+            "russian",
+            &cfg,
+            CancellationToken::new(),
+            noop_progress(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rep.overview.total_entries, 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 

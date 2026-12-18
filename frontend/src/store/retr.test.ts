@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { EntryRow, ProjectOverview, RetrProjectState } from "../api/types";
+import type {
+  EntryRow,
+  ProjectOverview,
+  RetrProjectState,
+  TlPrepReport,
+} from "../api/types";
 import { useRetrStore } from "./retr";
+import { useUiStore } from "./ui";
 
 const mocks = vi.hoisted(() => ({
   retrOpenProject: vi.fn(),
@@ -22,6 +28,10 @@ const mocks = vi.hoisted(() => ({
   retrResolveQaIssue: vi.fn(),
   retrUpsertQaRule: vi.fn(),
   retrBatchList: vi.fn(),
+  retrPrepareProject: vi.fn(),
+  retrCancelJob: vi.fn(),
+  retrAgentCancel: vi.fn(),
+  retrListStagedPreview: vi.fn(),
 }));
 
 vi.mock("../api/ipc", () => ({
@@ -116,7 +126,16 @@ beforeEach(() => {
   mocks.retrListMessages.mockResolvedValue([]);
   mocks.retrListQaRules.mockResolvedValue([]);
   mocks.retrBatchList.mockResolvedValue([]);
+  mocks.retrPrepareProject.mockResolvedValue({
+    job_id: 7,
+    game_root: "C:/games/Beta",
+    target_lang: "russian",
+  });
+  mocks.retrCancelJob.mockResolvedValue(true);
+  mocks.retrAgentCancel.mockResolvedValue(true);
+  useUiStore.setState({ toasts: [], confirmState: null });
   useRetrStore.setState({
+    preparing: null,
     uiMode: "agent",
     project: null,
     selectedFileId: null,
@@ -358,6 +377,115 @@ describe("useRetrStore", () => {
     });
     expect(okRule).toBe(true);
     expect(useRetrStore.getState().qaRules).toHaveLength(1);
+  });
+
+  it("prepares project B while A open and opens B with report activity", async () => {
+    const projectB: RetrProjectState = {
+      ...sampleState,
+      game_root: "C:/games/Beta",
+      name: "Beta",
+    };
+    useRetrStore.setState({ project: sampleState, entries: [sampleEntry] });
+    mocks.retrOpenProject.mockResolvedValue(projectB);
+    const report: TlPrepReport = {
+      rpa_processed: 0,
+      rpa_skipped: 0,
+      rpa_errors: 0,
+      rpyc_processed: 1,
+      rpyc_skipped: 0,
+      rpyc_errors: 0,
+      dialogues_added: 1,
+      strings_added: 1,
+      import_report: {
+        files_scanned: 1,
+        files_updated: 1,
+        entries_inserted: 1,
+        entries_updated: 0,
+        characters_seeded: 1,
+      },
+      overview: baseOverview,
+      errors: [],
+      duration_ms: 1000,
+    };
+    expect(await useRetrStore.getState().prepareProject("C:/games/Beta", "russian")).toBe(true);
+    useRetrStore.getState().handleJobFinished({ job_id: 7, cancelled: false, report });
+    await vi.waitFor(() => expect(useRetrStore.getState().project?.name).toBe("Beta"));
+    expect(mocks.retrOpenProject).toHaveBeenCalledWith("C:/games/Beta", "russian");
+    expect(
+      useRetrStore.getState().activityFeed.some((a) => a.text.includes("Конвейер tl завершён")),
+    ).toBe(true);
+    expect(useUiStore.getState().toasts.some((t) => t.kind === "error")).toBe(false);
+  });
+
+  it("keeps active project when user switched A -> C -> A during preparation of B", async () => {
+    const projectC: RetrProjectState = {
+      ...sampleState,
+      game_root: "C:/games/Gamma",
+      name: "Gamma",
+      target_lang: "spanish",
+    };
+    useRetrStore.setState({ project: sampleState, entries: [sampleEntry] });
+    await useRetrStore.getState().prepareProject("C:/games/Beta", "russian");
+    mocks.retrOpenProject.mockResolvedValueOnce(projectC).mockResolvedValueOnce(sampleState);
+    await useRetrStore.getState().openProject("C:/games/Gamma", "spanish");
+    await useRetrStore.getState().openProject(sampleState.game_root, sampleState.target_lang);
+    mocks.retrOpenProject.mockClear();
+
+    useRetrStore.getState().handleJobFinished({ job_id: 7, cancelled: false, report: null });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mocks.retrOpenProject).not.toHaveBeenCalled();
+    expect(useRetrStore.getState().project?.name).toBe(sampleState.name);
+    expect(useUiStore.getState().toasts.some((t) => t.kind === "info")).toBe(true);
+  });
+
+  it("surfaces preparation errors in toast and activity feed", async () => {
+    useRetrStore.setState({ project: sampleState });
+    mocks.retrOpenProject.mockResolvedValue(sampleState);
+    await useRetrStore.getState().prepareProject("C:/games/Beta", "russian");
+    const report: TlPrepReport = {
+      rpa_processed: 0,
+      rpa_skipped: 0,
+      rpa_errors: 1,
+      rpyc_processed: 0,
+      rpyc_skipped: 0,
+      rpyc_errors: 2,
+      dialogues_added: 0,
+      strings_added: 0,
+      import_report: {
+        files_scanned: 1,
+        files_updated: 0,
+        entries_inserted: 0,
+        entries_updated: 0,
+        characters_seeded: 0,
+      },
+      overview: baseOverview,
+      errors: ["script.rpyc: bad header", "retr-unrpyc sidecar недоступен"],
+      duration_ms: 500,
+    };
+    useRetrStore.getState().handleJobFinished({ job_id: 7, cancelled: false, report });
+    await vi.waitFor(() => {
+      const toasts = useUiStore.getState().toasts;
+      expect(toasts.some((t) => t.kind === "error" && t.text.includes("RPYC ошибок 2"))).toBe(true);
+    });
+    await vi.waitFor(() =>
+      expect(
+        useRetrStore.getState().activityFeed.some((a) => a.text.includes("script.rpyc: bad header")),
+      ).toBe(true),
+    );
+  });
+
+  it("cancels active preparation and reports cancellation toast", async () => {
+    await useRetrStore.getState().prepareProject("C:/games/Beta", "russian");
+    await useRetrStore.getState().cancelPrepare();
+    expect(mocks.retrCancelJob).toHaveBeenCalledWith(7);
+    expect(useRetrStore.getState().preparing?.message).toBe("Отмена…");
+    useRetrStore.getState().handleJobFinished({ job_id: 7, cancelled: true, report: null });
+    expect(useRetrStore.getState().preparing).toBeNull();
+    expect(
+      useUiStore.getState().toasts.some(
+        (t) => t.kind === "warning" && t.text.includes("Подготовка проекта отменена"),
+      ),
+    ).toBe(true);
   });
 
   it("ignores stale late response during concurrent openProject switch (R6)", async () => {

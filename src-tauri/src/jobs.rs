@@ -49,6 +49,13 @@ impl JobRegistry {
     pub fn is_active(&self, id: JobId) -> bool {
         self.jobs.contains_key(&id)
     }
+
+    /// Отменяет все активные фоновые job'ы (например, при подтверждённом выходе).
+    pub fn cancel_all(&mut self) {
+        for (_, token) in self.jobs.drain() {
+            token.cancel();
+        }
+    }
 }
 
 /// Payload события `job://progress` (ARCH §5.6).

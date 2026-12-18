@@ -165,30 +165,74 @@ fn apply_window_settings<R: tauri::Runtime>(app: &tauri::App<R>) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let w = lock(&app.state::<AppState>().settings).get().window.clone();
-    let size = tauri::LogicalSize::new(w.w, w.h);
-    let _ = window.set_size(size);
+    let scale = window.scale_factor().unwrap_or(1.0).max(1.0);
+    let monitor_bounds = window.current_monitor().ok().flatten().map(|monitor| {
+        let mscale = monitor.scale_factor().max(1.0);
+        let logical = monitor.size().to_logical::<u32>(mscale);
+        (logical.width, logical.height)
+    });
+    let w = lock(&app.state::<AppState>().settings)
+        .get()
+        .window
+        .normalized(
+            monitor_bounds.map(|(mw, _)| mw),
+            monitor_bounds.map(|(_, mh)| mh),
+        );
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(
+        settings::WINDOW_MIN_W as f64,
+        settings::WINDOW_MIN_H as f64,
+    )));
+    let _ = window.set_size(tauri::LogicalSize::new(w.w, w.h));
     if w.maximized {
         let _ = window.maximize();
     }
+    tracing::debug!(
+        scale,
+        w = w.w,
+        h = w.h,
+        maximized = w.maximized,
+        "applied window settings"
+    );
 }
 
 fn save_window_geometry<R: tauri::Runtime>(window: &tauri::Window<R>) {
     let Some(state) = window.try_state::<AppState>() else {
         return;
     };
-    let (size, maximized) = match (window.outer_size(), window.is_maximized()) {
-        (Ok(physical), Ok(maximized)) => {
-            let scale = window.scale_factor().unwrap_or(1.0).max(1.0);
-            let logical = physical.to_logical::<u32>(scale);
-            (logical, maximized)
+    // При закрытии свёрнутого окна на Windows inner_size() == 0×0 — не перезаписываем размер.
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let maximized = match window.is_maximized() {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    // В развёрнутом состоянии сохраняем только флаг maximized, оставляя нормальный размер.
+    let patch = if maximized {
+        serde_json::json!({ "window": { "maximized": true } })
+    } else {
+        let physical = match window.inner_size() {
+            Ok(size) => size,
+            Err(_) => return,
+        };
+        let scale = window.scale_factor().unwrap_or(1.0).max(1.0);
+        let logical = physical.to_logical::<u32>(scale);
+        let bounds = window.current_monitor().ok().flatten().map(|monitor| {
+            let mscale = monitor.scale_factor().max(1.0);
+            let l = monitor.size().to_logical::<u32>(mscale);
+            (l.width, l.height)
+        });
+        let normalized = settings::WindowSettings {
+            w: logical.width,
+            h: logical.height,
+            maximized: false,
         }
-        _ => return,
+        .normalized(bounds.map(|(mw, _)| mw), bounds.map(|(_, mh)| mh));
+        serde_json::json!({
+            "window": { "w": normalized.w, "h": normalized.h, "maximized": false }
+        })
     };
     let mut store = lock(&state.settings);
-    let patch = serde_json::json!({
-        "window": { "w": size.width, "h": size.height, "maximized": maximized }
-    });
     if let Err(e) = store.patch(patch) {
         tracing::warn!("failed to save window geometry: {e}");
     }
@@ -221,6 +265,9 @@ pub fn run() {
         .setup(|app| {
             let config_dir = app.path().app_config_dir().ok();
             let log_dir = app.path().app_log_dir().ok();
+            if let Some(dir) = &config_dir {
+                let _ = std::fs::create_dir_all(dir);
+            }
             if let Some(dir) = &log_dir {
                 let _ = std::fs::create_dir_all(dir);
             }
@@ -285,6 +332,7 @@ pub fn run() {
             commands::retr::retr_detect_languages,
             commands::retr::retr_open_project,
             commands::retr::retr_prepare_project,
+            commands::retr::retr_cancel_job,
             commands::retr::retr_project_state,
             commands::retr::retr_list_scenes,
             commands::retr::retr_query_entries,

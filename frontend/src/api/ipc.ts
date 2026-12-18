@@ -131,6 +131,7 @@ export const api = {
       target_lang: targetLang ?? null,
       force,
     }),
+  retrCancelJob: (jobId: number) => call<boolean>("retr_cancel_job", { job_id: jobId }),
   retrProjectState: () => call<RetrProjectState | null>("retr_project_state"),
   retrListScenes: (fileId?: number | null) =>
     call<SceneSummary[]>("retr_list_scenes", { file_id: fileId ?? null }),

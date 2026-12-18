@@ -461,6 +461,22 @@ pub async fn retr_open_project(
     Ok(snapshot)
 }
 
+/// Решает, можно ли заменить активный проект результатом завершившейся подготовки:
+/// если пользователь не переключал проект во время подготовки — заменяем; если переключил —
+/// только когда он уже открыл именно целевой проект.
+fn can_replace_active_project(
+    user_switched: bool,
+    active_key_before: Option<&str>,
+    current_key: Option<&str>,
+    expected_key: &str,
+) -> bool {
+    if !user_switched {
+        current_key == active_key_before
+    } else {
+        current_key == Some(expected_key)
+    }
+}
+
 /// Запускает фоновый `tl`-конвейер подготовки (`.rpa` → `.retr/cache/unpacked` → `retr-unrpyc --generate-tl` → SQLite).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retr_prepare_project<R: Runtime>(
@@ -484,6 +500,8 @@ pub async fn retr_prepare_project<R: Runtime>(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| pick_recommended_lang(&root, &available, &default_lang));
 
+    let epoch_before = state.open_epoch.load(Ordering::SeqCst);
+    let active_key_before = lock(&state.retr).as_ref().map(|p| p.project_key());
     let (job_id, token) = lock(&state.jobs).start();
     let cfg = PrepareConfig::resolve(force);
     let app2 = app.clone();
@@ -501,18 +519,31 @@ pub async fn retr_prepare_project<R: Runtime>(
         let cancelled = token.is_cancelled();
         match res {
             Ok(report) => {
-                // Обновляем активный проект в AppState только если пользователь не переключился
-                // на другой проект/язык, пока шла фоновая подготовка.
-                let expected_key = make_project_key(&root_bg, &lang_bg);
-                if let Ok(proj) = open_project_sync(&root_bg, &lang_bg) {
-                    let st = app2.state::<AppState>();
-                    record_recent_project(&st, &proj.game_root, &proj.name, &proj.target_lang);
-                    let mut guard = lock(&st.retr);
-                    let can_replace = guard
-                        .as_ref()
-                        .map_or(true, |cur| cur.project_key() == expected_key);
-                    if can_replace {
-                        *guard = Some(proj);
+                // Обновляем активный проект в AppState только если задача не была отменена и
+                // пользователь не переключился на другой проект/язык во время подготовки.
+                if !cancelled {
+                    let expected_key = make_project_key(&root_bg, &lang_bg);
+                    if let Ok(proj) = open_project_sync(&root_bg, &lang_bg) {
+                        let st = app2.state::<AppState>();
+                        record_recent_project(&st, &proj.game_root, &proj.name, &proj.target_lang);
+                        let epoch_now = st.open_epoch.load(Ordering::SeqCst);
+                        let mut guard = lock(&st.retr);
+                        let cur_key = guard.as_ref().map(|cur| cur.project_key());
+                        let user_switched = epoch_now != epoch_before;
+                        let can_replace = can_replace_active_project(
+                            user_switched,
+                            active_key_before.as_deref(),
+                            cur_key.as_deref(),
+                            &expected_key,
+                        );
+                        if can_replace {
+                            *guard = Some(proj);
+                            drop(guard);
+                            if !user_switched {
+                                st.open_epoch.fetch_add(1, Ordering::SeqCst);
+                                st.unsaved_drafts.store(0, Ordering::SeqCst);
+                            }
+                        }
                     }
                 }
                 let value = serde_json::to_value(&report).ok();
@@ -535,6 +566,16 @@ pub async fn retr_prepare_project<R: Runtime>(
         game_root,
         target_lang: lang,
     })
+}
+
+/// Отменяет активный фоновый job (например, подготовку проекта) по его id.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retr_cancel_job(state: State<'_, AppState>, job_id: u64) -> Result<bool, AppError> {
+    let mut jobs = lock(&state.jobs);
+    if !jobs.is_active(job_id) {
+        return Ok(false);
+    }
+    Ok(jobs.cancel(job_id))
 }
 
 /// Текущий снимок активного проекта (если открыт).
@@ -1049,5 +1090,18 @@ mod tests {
         assert_eq!(recents[1].name, "Alpha");
         assert_eq!(recents[2].name, "Beta Updated");
         assert_eq!(recents[3].name, "Gamma");
+    }
+
+    #[test]
+    fn prepare_replaces_active_project_only_without_user_switch() {
+        let a = "c:/games/a::russian";
+        let b = "c:/games/b::russian";
+        let c = "c:/games/c::russian";
+
+        assert!(can_replace_active_project(false, Some(a), Some(a), b));
+        assert!(can_replace_active_project(false, None, None, b));
+        assert!(!can_replace_active_project(true, Some(a), Some(c), b));
+        assert!(can_replace_active_project(true, Some(a), Some(b), b));
+        assert!(!can_replace_active_project(true, Some(a), None, b));
     }
 }

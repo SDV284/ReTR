@@ -59,6 +59,7 @@ export function AgentView() {
   const inspectFolderForOpen = useRetrStore((s) => s.inspectFolderForOpen);
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
   const prepareProject = useRetrStore((s) => s.prepareProject);
+  const cancelPrepare = useRetrStore((s) => s.cancelPrepare);
   const selectSession = useRetrStore((s) => s.selectSession);
   const openProjectStagedReview = useRetrStore((s) => s.openProjectStagedReview);
   const openProjectQaReview = useRetrStore((s) => s.openProjectQaReview);
@@ -429,7 +430,17 @@ export function AgentView() {
                   <span className="status-dot busy" />
                   <span>Подготовка проекта ({preparing.targetLang})…</span>
                 </div>
-                <span className="hud-mono">{prepPct}%</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span className="hud-mono">{prepPct}%</span>
+                  <button
+                    type="button"
+                    className="m3-btn danger sm"
+                    onClick={() => void cancelPrepare()}
+                    data-testid="prepare-cancel-btn"
+                  >
+                    Отменить
+                  </button>
+                </div>
               </div>
               <div className="bargraph">
                 <i style={{ width: `${prepPct}%` }} />

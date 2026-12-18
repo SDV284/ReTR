@@ -51,6 +51,13 @@ impl UpdateChannel {
     }
 }
 
+/// Минимальный внутренний размер главного окна (синхронизирован с `tauri.conf.json`).
+pub const WINDOW_MIN_W: u32 = 920;
+pub const WINDOW_MIN_H: u32 = 600;
+/// Безопасный размер по умолчанию для некорректных/слишком маленьких сохранённых значений.
+pub const WINDOW_DEFAULT_W: u32 = 1200;
+pub const WINDOW_DEFAULT_H: u32 = 800;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowSettings {
     pub w: u32,
@@ -61,9 +68,38 @@ pub struct WindowSettings {
 impl Default for WindowSettings {
     fn default() -> Self {
         Self {
-            w: 1200,
-            h: 800,
+            w: WINDOW_DEFAULT_W,
+            h: WINDOW_DEFAULT_H,
             maximized: false,
+        }
+    }
+}
+
+impl WindowSettings {
+    /// Нормализует сохранённую геометрию: отбрасывает нулевые/абсурдно малые размеры
+    /// (подставляет безопасный размер по умолчанию) и ограничивает размер доступной
+    /// рабочей областью экрана (в логических пикселях).
+    pub fn normalized(&self, max_w: Option<u32>, max_h: Option<u32>) -> Self {
+        let mut w = if self.w >= WINDOW_MIN_W {
+            self.w
+        } else {
+            WINDOW_DEFAULT_W
+        };
+        let mut h = if self.h >= WINDOW_MIN_H {
+            self.h
+        } else {
+            WINDOW_DEFAULT_H
+        };
+        if let Some(mw) = max_w {
+            w = w.min(mw.max(WINDOW_MIN_W));
+        }
+        if let Some(mh) = max_h {
+            h = h.min(mh.max(WINDOW_MIN_H));
+        }
+        Self {
+            w: w.max(WINDOW_MIN_W),
+            h: h.max(WINDOW_MIN_H),
+            maximized: self.maximized,
         }
     }
 }
@@ -521,6 +557,50 @@ mod tests {
             Some("gpt-5.3-codex")
         );
         assert_eq!(s2.subagent_fast_slot.reasoning, Some(Reasoning::Medium));
+    }
+
+    #[test]
+    fn window_settings_clamp_small_values_to_safe_defaults() {
+        let tiny = WindowSettings {
+            w: 160,
+            h: 28,
+            maximized: false,
+        };
+        let norm = tiny.normalized(None, None);
+        assert_eq!(norm.w, WINDOW_DEFAULT_W);
+        assert_eq!(norm.h, WINDOW_DEFAULT_H);
+        assert!(norm.w >= WINDOW_MIN_W && norm.h >= WINDOW_MIN_H);
+
+        let zero = WindowSettings {
+            w: 0,
+            h: 0,
+            maximized: true,
+        };
+        let norm = zero.normalized(None, None);
+        assert_eq!(norm.w, WINDOW_DEFAULT_W);
+        assert_eq!(norm.h, WINDOW_DEFAULT_H);
+        assert!(norm.maximized);
+    }
+
+    #[test]
+    fn window_settings_preserve_valid_size_and_clamp_to_monitor() {
+        let valid = WindowSettings {
+            w: 1200,
+            h: 800,
+            maximized: false,
+        };
+        assert_eq!(valid.normalized(Some(2560), Some(1440)), valid);
+        let clamped = valid.normalized(Some(1600), Some(900));
+        assert_eq!((clamped.w, clamped.h), (1200, 800));
+        let oversized = WindowSettings {
+            w: 3000,
+            h: 2000,
+            maximized: false,
+        };
+        let clamped = oversized.normalized(Some(1600), Some(900));
+        assert_eq!((clamped.w, clamped.h), (1600, 900));
+        let tiny_screen = valid.normalized(Some(800), Some(500));
+        assert_eq!((tiny_screen.w, tiny_screen.h), (WINDOW_MIN_W, WINDOW_MIN_H));
     }
 
     #[test]

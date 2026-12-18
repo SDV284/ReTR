@@ -82,6 +82,7 @@ pub async fn app_exit<R: tauri::Runtime>(
     state: State<'_, AppState>,
 ) -> Result<EmptyOk, AppError> {
     state.exiting.store(true, Ordering::SeqCst);
+    lock(&state.jobs).cancel_all();
     for (_, token) in lock(&state.chat_cancels).drain() {
         token.cancel();
     }
