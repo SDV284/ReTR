@@ -495,6 +495,13 @@ pub async fn prepare_tl_project(
                 report.rpyc_processed += 1;
                 report.dialogues_added += line.dialogues_added;
                 report.strings_added += line.strings_added;
+                // Файл обработан, но часть реплик игра не сможет перевести.
+                if let Some(msg) = line.error {
+                    push_detail(
+                        &mut report.errors,
+                        format!("{}: {msg}", file_label(Path::new(&line.file))),
+                    );
+                }
             } else if line.is_skipped() {
                 report.rpyc_skipped += 1;
             } else {

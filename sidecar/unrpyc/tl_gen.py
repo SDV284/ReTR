@@ -1,7 +1,9 @@
 """ReTR — генератор game/tl/<lang>/*.rpy и context.json напрямую из AST .rpyc (RETR_ARCH §3.1).
 
-Алгоритм вычисления `tl_id` точно повторяет Ren'Py (`Restructurer` / `Say.get_code` / MD5[:8]),
-проверен на реальных модах Ren'Py 6/7/8.3+.
+Готовые `tl_id` берутся из самого `.rpyc`: во втором слоте Ren'Py хранит AST, где они уже вычислены
+с учётом версии и настроек игры. Если слота нет (Ren'Py 6, повреждённый файл), `tl_id` вычисляется
+по алгоритму `Restructurer` / `Say.get_code` / MD5[:8].
+Совпадение с эталонным выводом Ren'Py 7.8, 8.3 и 8.6 проверяет `sidecar/tests/test_tl_gen.py`.
 
 Поддерживает merge-семантику: существующие переводы в `out_dir` никогда не затираются;
 дописываются только отсутствующие блоки `translate <lang> <id>:` и новые `old`/`new`.
@@ -13,48 +15,126 @@ import ast as py_ast
 import hashlib
 import json
 import re
+import struct
+import textwrap
+import warnings
+import zlib
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import unrpyc
-from decompiler.renpycompat import renpy
-from decompiler.util import encode_say_string, reconstruct_arginfo, say_get_code
+from decompiler.renpycompat import pickle_detect_python2, pickle_safe_loads, renpy
+from decompiler.util import reconstruct_arginfo, say_get_code
 
 # --- Утилиты нормализации и парсинга существующих tl-файлов ---
 
+# Имя метки может быть на любом языке, поэтому идентификатор — всё до двоеточия.
 _RE_EXISTING_TL_BLOCK = re.compile(
-    r"^\s*translate\s+(\S+)\s+([A-Za-z0-9_]+)\s*:", re.MULTILINE
+    r"^[ \t]*translate[ \t]+(\S+)[ \t]+([^\s:]+)[ \t]*:", re.MULTILINE
 )
 _RE_EXISTING_OLD = re.compile(
-    r'^\s*old\s+"((?:\\.|[^"\\])*)"', re.MULTILINE
+    r"""^[ \t]*old[ \t]+([uU]?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))""",
+    re.MULTILINE | re.DOTALL,
 )
 
 
-def _unescape_rpy_string(raw: str) -> str:
-    out: list[str] = []
-    i = 0
-    n = len(raw)
-    while i < n:
-        c = raw[i]
-        if c == "\\" and i + 1 < n:
-            nxt = raw[i + 1]
-            if nxt == "\\":
-                out.append("\\")
-            elif nxt == '"':
-                out.append('"')
-            elif nxt == "n":
-                out.append("\n")
-            elif nxt == "t":
-                out.append("\t")
-            else:
-                out.append("\\")
-                out.append(nxt)
-            i += 2
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
+def _parse_string_literal(raw: str) -> str | None:
+    """Читает строку после `old` так же, как Ren'Py: это обычный литерал Python."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            value = py_ast.literal_eval(raw)
+    except (SyntaxError, ValueError):
+        return None
+    return value if isinstance(value, str) else None
+
+
+def _quote_string(text: str) -> str:
+    """Повторяет `renpy.translation.quote_unicode` для строк `old`."""
+    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    for char, code in (
+        ("\a", "a"), ("\b", "b"), ("\f", "f"), ("\n", "n"), ("\r", "r"), ("\t", "t"), ("\v", "v"),
+    ):
+        text = text.replace(char, "\\" + code)
+    return f'"{text}"'
+
+
+# --- Чтение контейнера .rpyc ---
+
+
+def _read_slot(rpyc_path: Path, wanted: int) -> bytes | None:
+    """Возвращает распакованный слот `.rpyc` или None, если его нет. Старый формат — один слот 1."""
+    raw = rpyc_path.read_bytes()
+    if not raw.startswith(b"RENPY RPC2"):
+        return zlib.decompress(raw) if wanted == 1 else None
+    pos = 10
+    while True:
+        slot, start, length = struct.unpack("III", raw[pos : pos + 12])
+        if slot == 0:
+            return None
+        if slot == wanted:
+            return zlib.decompress(raw[start : start + length])
+        pos += 12
+
+
+def _is_renpy_7_or_older(rpyc_path: Path) -> bool:
+    """Ren'Py 6/7 работает на Python 2 и не читает `translate` с не-ASCII идентификатором."""
+    try:
+        data = _read_slot(rpyc_path, 1)
+        return data is not None and pickle_detect_python2(data)
+    except Exception:  # noqa: BLE001 — не удалось определить: считаем версию современной
+        return False
+
+
+# --- Идентификаторы, вычисленные самим Ren'Py ---
+
+RenpyIds = dict[tuple[int, tuple[str, ...]], deque[tuple[str, "str | None"]]]
+
+
+def _says_key(line: int, nodes: list[Any]) -> tuple[int, tuple[str, ...]]:
+    whats = tuple(str(n.what) for n in nodes if getattr(n, "what", None) is not None)
+    return line, whats
+
+
+def _read_renpy_ids(rpyc_path: Path) -> RenpyIds:
+    """Читает `tl_id` из слота 2 (`AST после static_transforms`). Нет слота — пустой словарь."""
+    ids: RenpyIds = defaultdict(deque)
+
+    def visit(nodes: Any) -> None:
+        for n in nodes or ():
+            kind = type(n).__name__
+            if kind in ("Translate", "TranslateSay"):
+                ident = getattr(n, "identifier", None)
+                if ident and getattr(n, "language", None) is None:
+                    says = [n] if kind == "TranslateSay" else n.block
+                    line = getattr(says[0], "linenumber", 1) or 1
+                    ids[_says_key(line, says)].append((ident, getattr(n, "alternate", None)))
+                continue
+            block = getattr(n, "block", None)
+            if kind == "UserStatement":
+                visit(getattr(n, "code_block", None))
+                for sub in getattr(n, "subparses", None) or ():
+                    visit(getattr(sub, "block", None))
+            elif isinstance(block, (list, tuple)):
+                visit(block)
+            if kind == "If":
+                for entry in n.entries:
+                    visit(entry[1])
+            elif kind == "Menu":
+                for item in n.items:
+                    visit(item[2])
+
+    try:
+        data = _read_slot(rpyc_path, 2)
+        if data is None:
+            return {}
+        _, stmts = pickle_safe_loads(data)
+        visit(stmts)
+    except Exception:  # noqa: BLE001 — слот вспомогательный, при сбое tl_id вычисляется
+        return {}
+    return ids
 
 
 def _renpy_p_normalize(text: str) -> str:
@@ -96,6 +176,10 @@ def _say_stub_code(node: Any, inmenu: bool = False) -> str:
     interact = getattr(node, "interact", True)
     if not interact and not inmenu:
         rv.append("nointeract")
+    identifier = getattr(node, "identifier", None)
+    if identifier:
+        rv.append("id")
+        rv.append(identifier)
     arguments = getattr(node, "arguments", None)
     if arguments is not None:
         rv.append(reconstruct_arginfo(arguments))
@@ -135,7 +219,9 @@ def _scan_existing_tl(out_dir: Path, lang: str) -> tuple[set[str], set[str]]:
             if m.group(1) == lang and m.group(2) != "strings":
                 existing_ids.add(m.group(2))
         for m in _RE_EXISTING_OLD.finditer(text):
-            existing_strings.add(_unescape_rpy_string(m.group(1)))
+            old = _parse_string_literal(m.group(1))
+            if old is not None:
+                existing_strings.add(old)
     return existing_ids, existing_strings
 
 
@@ -156,10 +242,11 @@ def _extract_python_translatables_and_chars(
     if not src:
         return
 
+    # Ren'Py 8.4+ хранит python-блоки с исходным отступом.
     tree = None
-    for mode in ("eval", "exec"):
+    for text, mode in ((src, "eval"), (src, "exec"), (textwrap.dedent(source), "exec")):
         try:
-            tree = py_ast.parse(src, mode=mode)
+            tree = py_ast.parse(text, mode=mode)
             break
         except SyntaxError:
             continue
@@ -348,7 +435,9 @@ class TlGenerator:
         self.seen_identifiers.add(ident)
         return ident
 
-    def process_ast(self, ast_nodes: list[Any], rel_rpy: str) -> FileExtraction:
+    def process_ast(
+        self, ast_nodes: list[Any], rel_rpy: str, renpy_ids: RenpyIds | None = None
+    ) -> FileExtraction:
         extraction = FileExtraction(rel_rpy=rel_rpy)
         cur_label: str | None = None
         alt_label: str | None = None
@@ -486,7 +575,14 @@ class TlGenerator:
                     group = []
                     return
 
-                if explicit:
+                first_line = getattr(group[0], "linenumber", 1) or 1
+                known = (renpy_ids or {}).get(_says_key(first_line, group))
+                if known:
+                    ident, alternate = known.popleft()
+                    self.seen_identifiers.add(ident)
+                    if alternate:
+                        self.seen_identifiers.add(alternate)
+                elif explicit:
                     ident = explicit
                     self.seen_identifiers.add(ident)
                 else:
@@ -495,8 +591,7 @@ class TlGenerator:
                     if alt_label is not None:
                         self._unique_identifier(alt_label, digest)
 
-                first_node = group[0]
-                line_no = getattr(first_node, "linenumber", 1) or 1
+                line_no = first_line
                 who = getattr(primary_say, "who", None) if primary_say else None
                 attrs_raw = getattr(primary_say, "attributes", None) if primary_say else None
                 temp_raw = (
@@ -646,11 +741,11 @@ class TlGenerator:
                     dirs_snapshot = list(directions)
                     for item in n.items:
                         caption, _cond, block = item[0], item[1], item[2]
+                        # Пункт без блока — подпись меню: её игра тоже переводит через strings.
+                        if isinstance(caption, str) and caption:
+                            kind = "string" if block is None else "choice"
+                            record_string(caption, menu_line, cur_label, kind, dirs_snapshot)
                         if block is not None:
-                            if isinstance(caption, str) and caption:
-                                record_string(
-                                    caption, menu_line, cur_label, "choice", dirs_snapshot
-                                )
                             walk_nodes(block)
                     continue
 
@@ -670,6 +765,10 @@ class TlGenerator:
                     low = uline.strip().lower()
                     if low.startswith(("play ", "stop ", "queue ")):
                         push_dir(uline.strip())
+                    # Пользовательские операторы с вложенным сценарием (block="script").
+                    walk_nodes(getattr(n, "code_block", None) or [])
+                    for sub in getattr(n, "subparses", None) or ():
+                        walk_nodes(getattr(sub, "block", None) or [])
                     continue
 
                 flush()
@@ -713,7 +812,7 @@ def _render_new_tl_chunks(
         for item in new_strings:
             existing_strings.add(item.old)
             str_lines.append(f"    # {item.source_file}:{item.line}")
-            str_lines.append(f"    old {encode_say_string(item.old)}")
+            str_lines.append(f"    old {_quote_string(item.old)}")
             str_lines.append('    new ""')
             str_lines.append("")
             added_strings += 1
@@ -784,20 +883,36 @@ def generate_tl_for_files(
             continue
 
         ctx = unrpyc.Context()
+        target = out_dir / rel.with_suffix(".rpy") if out_dir is not None else None
         try:
+            existing_text = ""
+            if target is not None and target.exists():
+                try:
+                    existing_text = target.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    raise ValueError(
+                        f"{target.name} не в кодировке UTF-8: файл оставлен без изменений"
+                    ) from None
             ast_nodes = unrpyc.get_ast(resolved, try_harder, ctx)
-            extraction = gen.process_ast(ast_nodes, rel_posix)
+            extraction = gen.process_ast(ast_nodes, rel_posix, _read_renpy_ids(resolved))
+            warning = None
+            unsupported = [d for d in extraction.dialogues if not d.tl_id.isascii()]
+            if unsupported and _is_renpy_7_or_older(resolved):
+                # Такой блок — синтаксическая ошибка для Ren'Py 7: игра не запустится вовсе.
+                extraction.dialogues = [d for d in extraction.dialogues if d.tl_id.isascii()]
+                warning = (
+                    f"реплик пропущено: {len(unsupported)}. Ren'Py 7 не поддерживает перевод "
+                    "сцен, в имени метки которых есть не только латиница"
+                )
             added_d = 0
             added_s = 0
-            if out_dir is not None:
+            if target is not None:
                 chunk, added_d, added_s = _render_new_tl_chunks(
                     lang, extraction, existing_ids, existing_strings
                 )
                 if chunk:
-                    target = out_dir / rel.with_suffix(".rpy")
                     target.parent.mkdir(parents=True, exist_ok=True)
                     if target.exists():
-                        existing_text = target.read_text(encoding="utf-8", errors="replace")
                         sep = "\n\n" if existing_text and not existing_text.endswith("\n\n") else ""
                         if existing_text and not existing_text.endswith("\n"):
                             sep = "\n\n"
@@ -812,7 +927,7 @@ def generate_tl_for_files(
                 {
                     "file": str(rpyc_path),
                     "status": "ok",
-                    "error": None,
+                    "error": warning,
                     "out": None,
                     "dialogues_total": len(extraction.dialogues),
                     "strings_total": len(extraction.strings),

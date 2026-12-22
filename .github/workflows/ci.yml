@@ -102,6 +102,17 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+  sidecar-tests:
+    name: Sidecar tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Golden tests tl_gen (Ren'Py 7.8 / 8.3 / 8.6)
+        run: python -m unittest discover -s sidecar/tests
+
   sidecar:
     name: Sidecar unrpyc (${{ matrix.os }})
     needs: changes

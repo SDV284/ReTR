@@ -73,7 +73,7 @@
   - `src-tauri/src/commands/agent.rs` (~2.5k LOC) → разбить на `endpoints.rs`, `harnesses.rs`, `chat.rs`, `batch.rs`, `qa_rules.rs`;
   - `frontend/src/store/retr.ts` (~2.6k LOC) → разбить на слайсы (`projectSlice`, `entriesSlice`, `chatSlice`, `harnessesSlice`, `batchSlice`);
   - `frontend/src/components/settings/SettingsDrawer.tsx` (~1.8k LOC) → разбить по вкладкам.
-- [ ] **Golden-тесты `sidecar/unrpyc/tl_gen.py`:** автотесты Python (pytest/unittest) на совпадение `tl_id` и контекста с эталонным выводом Ren'Py 7/8.3/8.4.
+- [x] **Golden-тесты `sidecar/unrpyc/tl_gen.py`:** `sidecar/tests` сверяет `tl_id`, блоки и строки с эталонным выводом Ren'Py 7.8/8.3/8.6.
 - [ ] **OS-уровень песочницы для внешних CLI (опциональный слой 3):** Windows Restricted Token / Job Object, Linux `bwrap` / Landlock, macOS `sandbox-exec`.
 - [ ] **Supply-chain гигиена CI/Release:** закрепить GitHub Actions по commit SHA и зафиксировать версию PyInstaller в `sidecar/build/build.{ps1,sh}`.
 - [ ] **Ротация логов `retr.log`** (сейчас файл перезаписывается при каждом запуске) и передача MCP bearer-токена Codex через временный config/env вместо аргумента командной строки.
