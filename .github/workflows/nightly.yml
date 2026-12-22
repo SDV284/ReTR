@@ -1,5 +1,10 @@
 name: Nightly
 
+# Каждая сборка публикуется отдельным релизом `nightly-<дата>.<номер>` и остаётся в истории.
+# Релиз `nightly` — постоянный адрес `latest.json` для автообновления: он меняется последним шагом,
+# поэтому при любом сбое продолжает указывать на прошлую рабочую сборку.
+# Расписание GitHub берёт этот файл из ветки `main`, а собирает ветку `dev`.
+
 on:
   schedule:
     # 03:00 UTC ежедневно (собирается только если в dev появились новые коммиты)
@@ -16,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare:
@@ -25,6 +30,7 @@ jobs:
     outputs:
       should_build: ${{ steps.check.outputs.should_build }}
       version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
       sha: ${{ steps.check.outputs.sha }}
       body: ${{ steps.check.outputs.body }}
     steps:
@@ -51,15 +57,23 @@ jobs:
           def run_cmd(*args, check=True):
               return subprocess.run(args, capture_output=True, text=True, check=check)
 
+          repo = os.environ["GITHUB_REPOSITORY"]
           head_sha = run_cmd("git", "rev-parse", "HEAD").stdout.strip()
+
+          # Последняя опубликованная сборка — та, на которую указывает latest.json канала.
+          # Первая сборка прежней схемы лежала прямо в релизе `nightly`.
           last_sha = ""
-          tag_res = run_cmd(
-              "gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/tags/nightly",
-              "--jq", ".object.sha",
+          manifest = run_cmd(
+              "gh", "release", "download", "nightly", "--repo", repo,
+              "--pattern", "latest.json", "--output", "-",
               check=False,
           )
-          if tag_res.returncode == 0:
-              last_sha = tag_res.stdout.strip()
+          if manifest.returncode == 0:
+              m = re.search(r"/releases/download/(nightly[^/\"]*)/", manifest.stdout)
+              if m:
+                  tag_res = run_cmd("git", "rev-parse", "--verify", f"refs/tags/{m.group(1)}^{{commit}}", check=False)
+                  if tag_res.returncode == 0:
+                      last_sha = tag_res.stdout.strip()
 
           force = os.environ.get("FORCE_BUILD", "false").lower() == "true"
           should_build = force or (head_sha != last_sha)
@@ -69,6 +83,7 @@ jobs:
           date_tag = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
           run_num = os.environ["RUN_NUMBER"]
           nightly_version = f"{base_version}-nightly.{date_tag}.{run_num}"
+          nightly_tag = f"nightly-{date_tag}.{run_num}"
 
           if last_sha and run_cmd("git", "cat-file", "-e", f"{last_sha}^{{commit}}", check=False).returncode == 0:
               log_range = f"{last_sha}..{head_sha}"
@@ -86,36 +101,57 @@ jobs:
           ]
           body = "\n".join(body_lines)
 
-          if should_build:
-              # Пересоздаём rolling-релиз `nightly` как единый draft ДО старта 3-ОС матрицы,
-              # чтобы избежать гонки создания черновика между Windows/Linux/macOS и не смешивать старые ассеты.
-              run_cmd("gh", "release", "delete", "nightly", "--yes", "--cleanup-tag", check=False)
-              run_cmd(
-                  "gh",
-                  "release",
-                  "create",
-                  "nightly",
-                  "--draft",
-                  "--prerelease",
-                  "--target",
-                  head_sha,
-                  "--title",
-                  f"ReTR Nightly (v{nightly_version})",
-                  "--notes",
-                  body,
-              )
-
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"should_build={'true' if should_build else 'false'}\n")
               out.write(f"version={nightly_version}\n")
+              out.write(f"tag={nightly_tag}\n")
               out.write(f"sha={head_sha}\n")
               out.write("body<<EOF_NIGHTLY_BODY\n")
               out.write(body + "\n")
               out.write("EOF_NIGHTLY_BODY\n")
 
+  tests:
+    name: Tests
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    uses: SDV284/ReTR/.github/workflows/ci.yml@dev
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  draft:
+    name: Create draft release
+    needs: [prepare, tests]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Единый черновик до старта матрицы: иначе Windows, Linux и macOS создадут каждый свой.
+      - name: Create draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BODY: ${{ needs.prepare.outputs.body }}
+        run: |
+          set -euo pipefail
+          # При перезапуске черновик уже есть — используем его; опубликованную сборку не трогаем.
+          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$is_draft" != "true" ]; then
+              echo "::error::Релиз $TAG уже опубликован. Для новой сборки запустите workflow заново с force."
+              exit 1
+            fi
+            exit 0
+          fi
+          printf '%s\n' "$BODY" > notes.md
+          gh release create "$TAG" --draft --prerelease --target "$SHA" \
+            --title "ReTR Nightly (v$VERSION)" --notes-file notes.md
+
   build:
     name: Nightly Bundle (${{ matrix.os }})
-    needs: prepare
+    needs: [prepare, draft]
     if: needs.prepare.outputs.should_build == 'true'
     strategy:
       fail-fast: false
@@ -211,7 +247,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: nightly
+          tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: ReTR Nightly (v${{ needs.prepare.outputs.version }})
           releaseBody: ${{ needs.prepare.outputs.body }}
           releaseDraft: true
@@ -226,12 +262,73 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Publish draft nightly prerelease
+      # Три сборки дописывают latest.json по очереди; убеждаемся, что ни одна платформа не потерялась.
+      - name: Check latest.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: python
         run: |
-          gh release edit nightly \
-            --repo "${{ github.repository }}" \
-            --draft=false \
-            --prerelease \
-            --latest=false
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          tag, version = os.environ["TAG"], os.environ["VERSION"]
+          subprocess.run(["gh", "release", "download", tag, "--pattern", "latest.json"], check=True)
+          manifest = json.loads(pathlib.Path("latest.json").read_text(encoding="utf-8"))
+          platforms = manifest["platforms"]
+
+          problems = []
+          if manifest["version"] != version:
+              problems.append(f"версия {manifest['version']} вместо {version}")
+          for name in ("windows-x86_64", "linux-x86_64", "darwin-aarch64"):
+              if name not in platforms:
+                  problems.append(f"нет платформы {name}")
+          for name, item in platforms.items():
+              if f"/releases/download/{tag}/" not in item["url"]:
+                  problems.append(f"{name}: чужая ссылка {item['url']}")
+              if not item["signature"]:
+                  problems.append(f"{name}: нет подписи")
+          if problems:
+              sys.exit("::error::latest.json неполный: " + "; ".join(problems))
+
+          urls = sorted({item["url"] for item in platforms.values()})
+          pathlib.Path("urls.txt").write_text("\n".join(urls) + "\n", encoding="utf-8")
+
+      - name: Publish build release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          while read -r url; do
+            curl -fsSIL --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null "$url"
+          done < urls.txt
+
+      - name: Point the update channel to the new build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          Служебный релиз: по его \`latest.json\` ReTR находит обновления канала Nightly.
+
+          Свежая сборка: [v$VERSION](https://github.com/$GH_REPO/releases/tag/$TAG). Прошлые сборки — в релизах \`nightly-<дата>.<номер>\`.
+          EOF
+          if ! gh release view nightly > /dev/null 2>&1; then
+            gh release create nightly --prerelease --latest=false --target "$SHA" \
+              --title "ReTR Nightly: канал обновлений" --notes-file notes.md
+          fi
+          gh release upload nightly latest.json --clobber
+          gh release edit nightly --prerelease --latest=false \
+            --title "ReTR Nightly: канал обновлений" --notes-file notes.md
