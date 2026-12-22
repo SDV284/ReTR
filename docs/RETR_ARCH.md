@@ -169,7 +169,7 @@
      - **Codex:** `codex exec --sandbox read-only -C <sandbox>` и `codex exec resume -c sandbox_mode="read-only"` + `approval_policy="never"` (только read-only + ReTR MCP).
      - **`pi`:** `--no-builtin-tools --no-context-files` + локальный `.pi/mcp.json`.
   3. **Integrity tripwire после хода (`detect_unauthorized_disk_edits`):** сверка `disk_sha256` файлов `game/tl/<lang>/*.rpy` до и после работы внешнего харнесса с предупреждением при обходе.
-- *(Опциональный OS-уровень песочницы — Windows Restricted Token / Linux `bwrap` / macOS `sandbox-exec` — вынесен в пост-релизный бэклог в [TODO.md](TODO.md).)*
+- *(Опциональный OS-уровень песочницы — Windows Restricted Token / Linux `bwrap` — вынесен в пост-релизный бэклог в [TODO.md](TODO.md).)*
 
 ---
 
@@ -216,7 +216,7 @@
 
 ## 9. Границы версий (`v1.0.0` vs `v1.1.0+`)
 
-- **`v1.0.0` (текущая линия `dev` → `main`):** полный цикл `tl`-перевода (импорт `.rpa`/`.rpyc` → AST `tl` + `context.json` → SQLite Review/Merge + Библия + QA + MCP + `BuiltinApiDriver` + внешние CLI-харнессы + `BatchEngine v2` → lossless `export_tl`) + автообновление и релизные сборки Win/Linux/macOS.
+- **`v1.0.0` (текущая линия `dev` → `main`):** полный цикл `tl`-перевода (импорт `.rpa`/`.rpyc` → AST `tl` + `context.json` → SQLite Review/Merge + Библия + QA + MCP + `BuiltinApiDriver` + внешние CLI-харнессы + `BatchEngine v2` → lossless `export_tl`) + автообновление и релизные сборки Win/Linux.
 - **`v1.1.0+` (запланировано после `v1.0.0`, см. [TODO.md](TODO.md)):**
   - интеграция с **Ren'Py SDK / рантаймом игры** (`Run Game`, `Jump to Label`, `Hot Reload`, `renpy lint` в панель QA, Tier-2 генерация `tl`);
   - вкладка **Fan / Mod Prep** (сканер непереводимого хардкода, безопасная обёртка в `_()` с бэкапом, обратимый `zz_retr_bootstrap.rpy` для активации языка и шрифтов).

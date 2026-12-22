@@ -40,7 +40,7 @@
 - [x] Модалка обновления (`UpdateModal.tsx`) с Changelog (`update.body`), кнопкой **«Пропустить эту версию»** (`skipped_update_version`) и прогресс-баром скачивания (`Started` / `Progress` / `Finished`).
 - [x] Вернуть тумблер **«Проверять обновления при запуске»** (`check_updates_on_start`) в `SettingsDrawer.tsx`.
 
-### 1.4. Релизный конвейер `v1.0.0` (1 канал Stable: Windows + Linux + macOS Apple Silicon)
+### 1.4. Релизный конвейер `v1.0.0` (1 канал Stable: Windows + Linux)
 - [x] Переименовать GitHub-репозиторий `SDV284/rpyedit` → `SDV284/ReTR` и обновить `plugins.updater.endpoints`, `bundle.homepage` в `src-tauri/tauri.conf.json`, `repository` в `Cargo.toml`.
 - [x] Переписать корневой `README.md` под ReTR (с пометкой про чистую установку относительно `rpyEdit v0.99.0`), оформить GitHub `description` и `topics`.
 - [x] Добавить скрипт `scripts/bump-version.{ps1,sh}` для синхронного обновления версии в `Cargo.toml`, `src-tauri/tauri.conf.json`, `frontend/package.json`.
@@ -74,6 +74,6 @@
   - `frontend/src/store/retr.ts` (~2.6k LOC) → разбить на слайсы (`projectSlice`, `entriesSlice`, `chatSlice`, `harnessesSlice`, `batchSlice`);
   - `frontend/src/components/settings/SettingsDrawer.tsx` (~1.8k LOC) → разбить по вкладкам.
 - [x] **Golden-тесты `sidecar/unrpyc/tl_gen.py`:** `sidecar/tests` сверяет `tl_id`, блоки и строки с эталонным выводом Ren'Py 7.8/8.3/8.6.
-- [ ] **OS-уровень песочницы для внешних CLI (опциональный слой 3):** Windows Restricted Token / Job Object, Linux `bwrap` / Landlock, macOS `sandbox-exec`.
+- [ ] **OS-уровень песочницы для внешних CLI (опциональный слой 3):** Windows Restricted Token / Job Object, Linux `bwrap` / Landlock.
 - [ ] **Supply-chain гигиена CI/Release:** закрепить GitHub Actions по commit SHA и зафиксировать версию PyInstaller в `sidecar/build/build.{ps1,sh}`.
 - [ ] **Ротация логов `retr.log`** (сейчас файл перезаписывается при каждом запуске) и передача MCP bearer-токена Codex через временный config/env вместо аргумента командной строки.

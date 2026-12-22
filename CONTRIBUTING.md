@@ -50,6 +50,6 @@ npm --prefix frontend run build
    ```
    (или `bash scripts/bump-version.sh 1.0.0-beta.1` на Linux/macOS).
 2. Добавить секцию `## [1.0.0-beta.1]` в `CHANGELOG.md` — `release.yml` автоматически подставит её в описание GitHub Release и в `notes` для Tauri Updater (`latest.json`).
-3. Запушить тег `v<версия>` — workflow `.github/workflows/release.yml` соберёт бандлы (Windows NSIS/MSI, Linux deb/AppImage, macOS dmg) и создаст Draft Release (теги с `-` автоматически помечаются как `Pre-release`).
+3. Запушить тег `v<версия>` — workflow `.github/workflows/release.yml` соберёт бандлы (Windows NSIS, Linux deb/rpm/AppImage) и создаст Draft Release (теги с `-` автоматически помечаются как `Pre-release`).
 4. Артефакты обновлений подписываются секретами `UPDATER_PRIVATE_KEY` / `UPDATER_PRIVATE_KEY_PASSWORD` (публичный ключ в `src-tauri/tauri.conf.json`).
 5. После проверки черновика — опубликовать релиз на GitHub.

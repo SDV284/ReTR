@@ -17,9 +17,6 @@ jobs:
           - os: ubuntu-22.04
             sidecar: bash sidecar/build/build.sh
             bundle_args: ""
-          - os: macos-latest
-            sidecar: bash sidecar/build/build.sh
-            bundle_args: ""
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write

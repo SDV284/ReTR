@@ -25,7 +25,8 @@
 
 - **Windows:** NSIS-установщик (`-setup.exe`).
 - **Linux:** `.deb` и `.AppImage` (`chmod +x *.AppImage && ./ReTR_*.AppImage`).
-- **macOS (Apple Silicon):** `.dmg`.
+
+Сборки для macOS больше не выпускаются.
 
 Установщики уже включают собранный sidecar `retr-unrpyc` для декомпиляции `.rpyc` и генерации `tl/`.
 

@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -138,8 +138,6 @@ jobs:
           - os: windows-latest
             build: pwsh -File sidecar/build/build.ps1
           - os: ubuntu-latest
-            build: bash sidecar/build/build.sh
-          - os: macos-latest
             build: bash sidecar/build/build.sh
     runs-on: ${{ matrix.os }}
     steps:
