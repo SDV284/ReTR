@@ -408,6 +408,8 @@ export interface ExportFailedFile {
 export interface ExportReport {
   files_exported: number;
   entries_written: number;
+  /** Строки, добавленные в файлы вне ReTR и впервые попавшие в базу при этом Sync. */
+  entries_added?: number;
   skipped_entries?: ExportSkippedEntry[];
   failed_files?: ExportFailedFile[];
 }

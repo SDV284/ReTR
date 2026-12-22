@@ -34,27 +34,34 @@ fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = parent.join(format!(".{fname}.retr_tmp_{}_{seq}", std::process::id()));
 
-    {
-        use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        f.write_all(content)?;
-        f.flush()?;
+    let written = write_synced(&tmp, content).and_then(|()| replace_file(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
+    Ok(written?)
+}
 
-    if let Err(err) = std::fs::rename(&tmp, path) {
-        // На Windows rename поверх существующего файла иногда требует копирования/замены.
-        if path.exists() {
-            std::fs::write(path, content)?;
-            let _ = std::fs::remove_file(&tmp);
-        } else {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(err.into());
+fn write_synced(tmp: &Path, content: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(tmp)?;
+    f.write_all(content)?;
+    f.sync_all()
+}
+
+/// Заменяет файл целиком. Если он ненадолго занят (антивирус, запущенная игра), повторяет попытку,
+/// но никогда не пишет поверх: сбой посреди такой записи оставил бы обрезанный перевод.
+fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    const ATTEMPTS: u32 = 5;
+    for attempt in 1..ATTEMPTS {
+        if std::fs::rename(tmp, path).is_ok() {
+            return Ok(());
         }
+        std::thread::sleep(std::time::Duration::from_millis(40 * u64::from(attempt)));
     }
-    Ok(())
+    std::fs::rename(tmp, path)
 }
 
 struct DbExportEntry {
@@ -353,6 +360,11 @@ impl ProjectDb {
         };
 
         let outcomes = match_all_entries(&entries, &doc, file_unchanged);
+        let matched_count = outcomes
+            .iter()
+            .filter(|o| matches!(o, MatchOutcome::Matched(_)))
+            .count();
+        let has_unknown_items = matched_count < doc.items.len();
 
         let mut written = 0usize;
         let mut skipped_entries = Vec::new();
@@ -418,8 +430,17 @@ impl ProjectDb {
         )?;
         tx.commit()?;
 
+        // Снаружи добавили строки, которых нет в БД. Хэш уже новый, поэтому обычный импорт
+        // их не заметил бы. При неразрешённых пропусках ждём: импорт затёр бы правки.
+        let entries_added = if synced && has_unknown_items {
+            self.reindex_synced_file(&rel_tl_path, out_bytes)?
+        } else {
+            0
+        };
+
         Ok(ExportFileReport {
             entries_written: written,
+            entries_added,
             synced,
             skipped_entries,
         })
@@ -479,6 +500,7 @@ impl ProjectDb {
                 report.files_exported += 1;
             }
             report.entries_written += file_rep.entries_written;
+            report.entries_added += file_rep.entries_added;
             report.skipped_entries.extend(file_rep.skipped_entries);
         }
         Ok(report)

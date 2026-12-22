@@ -213,6 +213,24 @@ impl<'a> TurnAccumulator<'a> {
 
 pub struct ExternalHarnessRunner;
 
+/// Предупреждение о файлах `tl/`, изменённых за время хода в обход `stage_edits`.
+fn direct_disk_edits_warning(
+    db_path: &Path,
+    tl_dir: &Path,
+    pre_modified: &[String],
+) -> Option<String> {
+    let touched: Vec<String> = detect_unauthorized_disk_edits(db_path, tl_dir)
+        .into_iter()
+        .filter(|p| !pre_modified.contains(p))
+        .collect();
+    (!touched.is_empty()).then(|| {
+        format!(
+            "> ⚠️ **Integrity Tripwire:** внешний harness напрямую изменил файлы на диске в обход `stage_edits`: `{}`. Проверьте изменения перед экспортом.",
+            touched.join("`, `")
+        )
+    })
+}
+
 impl ExternalHarnessRunner {
     /// Запускает один интерактивный ход чата через внешний CLI/ACP harness
     /// с 4-слойной изоляцией (MCP HTTP + bearer token + пустой sandbox + integrity tripwire).
@@ -367,25 +385,22 @@ impl ExternalHarnessRunner {
         )
         .await;
 
+        // Слой 4 изоляции: проверяем при любом исходе — отменённый или упавший harness
+        // тоже мог успеть изменить файлы.
+        let tripwire_warning =
+            tl_dir.and_then(|dir| direct_disk_edits_warning(db_path, dir, &pre_modified));
+
         let db = ProjectDb::open(db_path)?;
+        if let (Some(warn), Err(_)) = (&tripwire_warning, &res) {
+            let _ = db.append_chat_message(session_id, Some(run_id), "assistant", warn, None, None);
+        }
         match res {
             Ok(mut out) => {
-                // Слой 4 изоляции: integrity tripwire после завершения хода внешнего harness'а.
-                if let Some(dir) = tl_dir {
-                    let post_modified = detect_unauthorized_disk_edits(db_path, dir);
-                    let newly_touched: Vec<String> = post_modified
-                        .into_iter()
-                        .filter(|p| !pre_modified.contains(p))
-                        .collect();
-                    if !newly_touched.is_empty() {
-                        let warn = format!(
-                            "\n\n> ⚠️ **Integrity Tripwire:** внешний harness напрямую изменил файлы на диске в обход `stage_edits`: `{}`. Проверьте изменения перед экспортом.",
-                            newly_touched.join("`, `")
-                        );
-                        out.final_text.push_str(&warn);
-                        out.timeline_blocks
-                            .push(json!({ "type": "text", "text": warn.trim() }));
-                    }
+                if let Some(ref warn) = tripwire_warning {
+                    out.final_text.push_str("\n\n");
+                    out.final_text.push_str(warn);
+                    out.timeline_blocks
+                        .push(json!({ "type": "text", "text": warn }));
                 }
 
                 let model_label = if model_name.is_empty() {
@@ -461,6 +476,15 @@ impl ExternalHarnessRunner {
                     .unwrap_or("idle");
                 let _ =
                     db.update_chat_session_telemetry(session_id, cancel_status, 0, 0, None, None);
+                if let Some(message) = tripwire_warning {
+                    let _ = events_tx
+                        .send(AgentEvent::Error {
+                            session_id,
+                            code: "E_TRIPWIRE".to_string(),
+                            message,
+                        })
+                        .await;
+                }
                 Err(AgentError::Cancelled)
             }
             Err(err) => {
@@ -470,7 +494,10 @@ impl ExternalHarnessRunner {
                     .send(AgentEvent::Error {
                         session_id,
                         code: classify_harness_error_code(&err.to_string()).to_string(),
-                        message: err.to_string(),
+                        message: match &tripwire_warning {
+                            Some(warn) => format!("{err}\n\n{warn}"),
+                            None => err.to_string(),
+                        },
                     })
                     .await;
                 Err(err)
@@ -2416,6 +2443,33 @@ mod tests {
             !ok_tools.is_empty() && failed_tools.is_empty(),
             "expected all MCP tools to succeed; ok={ok_tools:?}, failed={failed_tools:?}"
         );
+    }
+
+    #[test]
+    fn tripwire_reports_only_files_touched_during_the_turn() {
+        let dir = std::env::temp_dir().join(format!("retr-tripwire-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tl_dir = dir.join("game/tl/russian");
+        std::fs::create_dir_all(&tl_dir).unwrap();
+        let block = "translate russian start_a1b2c3d4:\n    # s \"Hi\"\n    s \"\"\n";
+        for name in ["before.rpy", "during.rpy"] {
+            std::fs::write(tl_dir.join(name), block).unwrap();
+        }
+        let db_path = dir.join(".retr/project.db");
+        ProjectDb::open(&db_path)
+            .unwrap()
+            .import_tl_dir(&tl_dir, None)
+            .unwrap();
+
+        std::fs::write(tl_dir.join("before.rpy"), "# user edit\n").unwrap();
+        let pre = detect_unauthorized_disk_edits(&db_path, &tl_dir);
+        assert!(direct_disk_edits_warning(&db_path, &tl_dir, &pre).is_none());
+
+        std::fs::write(tl_dir.join("during.rpy"), "# agent edit\n").unwrap();
+        let warn = direct_disk_edits_warning(&db_path, &tl_dir, &pre).unwrap();
+        assert!(warn.contains("during.rpy"));
+        assert!(!warn.contains("before.rpy"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

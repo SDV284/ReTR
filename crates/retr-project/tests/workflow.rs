@@ -1553,3 +1553,72 @@ fn v3_database_gets_missing_on_disk_column() {
     assert!(rows.iter().all(|e| !e.missing_on_disk));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn forced_sync_picks_up_blocks_added_outside() {
+    let (dir, tl_dir, mut db) =
+        setup_tl("forced-new", &[("day1.rpy", FIRST_BLOCK_ONLY.as_bytes())]);
+    let tl_file = tl_dir.join("day1.rpy");
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    let first = entry_by_tl_id(&db, "day1_aaaa1111");
+    db.update_entry_text(
+        first.id,
+        "Здравствуй!",
+        Some(retr_project::ReviewStatus::Approved),
+    )
+    .unwrap();
+    std::fs::write(&tl_file, TWO_BLOCKS).unwrap();
+
+    let rep = db.export_dirty_files(&tl_dir, true).unwrap();
+    assert!(rep.is_complete());
+    assert_eq!(rep.entries_added, 1);
+    let kept = entry_by_tl_id(&db, "day1_aaaa1111");
+    assert_eq!(kept.id, first.id);
+    assert_eq!(kept.current_text, "Здравствуй!");
+    assert_eq!(kept.review_status, retr_project::ReviewStatus::Approved);
+    let added = entry_by_tl_id(&db, "day1_bbbb2222");
+    assert_eq!(added.current_text, "Пока!");
+
+    // Новая строка полноценная: правка доходит до диска, повторный Sync ничего не добавляет.
+    db.update_entry_text(added.id, "До завтра!", None).unwrap();
+    let rep = db.export_dirty_files(&tl_dir, false).unwrap();
+    assert_eq!((rep.files_exported, rep.entries_added), (1, 0));
+    assert_eq!(
+        std::fs::read_to_string(&tl_file).unwrap(),
+        TWO_BLOCKS
+            .replace("Привет!", "Здравствуй!")
+            .replace("Пока!", "До завтра!")
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Если файл нельзя заменить целиком, прежнее содержимое должно остаться нетронутым.
+#[cfg(windows)]
+#[test]
+fn locked_file_is_reported_and_keeps_its_content() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ_WRITE: u32 = 3;
+    let (dir, tl_dir, mut db) = setup_tl("locked", &[("day1.rpy", FIRST_BLOCK_ONLY.as_bytes())]);
+    let tl_file = tl_dir.join("day1.rpy");
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    let id = entry_by_tl_id(&db, "day1_aaaa1111").id;
+    db.update_entry_text(id, "Здравствуй!", None).unwrap();
+
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ_WRITE)
+        .open(&tl_file)
+        .unwrap();
+    let rep = db.export_dirty_files(&tl_dir, false).unwrap();
+    assert_eq!(rep.failed_files.len(), 1);
+    assert_eq!(rep.failed_files[0].reason, ExportFailReason::Other);
+    assert_eq!(std::fs::read_to_string(&tl_file).unwrap(), FIRST_BLOCK_ONLY);
+    assert_eq!(std::fs::read_dir(&tl_dir).unwrap().count(), 1);
+
+    drop(lock);
+    assert!(db.export_dirty_files(&tl_dir, false).unwrap().is_complete());
+    assert!(std::fs::read_to_string(&tl_file)
+        .unwrap()
+        .contains("Здравствуй!"));
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -442,6 +442,9 @@ pub struct ExportSkippedEntry {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ExportFileReport {
     pub entries_written: usize,
+    /// Строки, добавленные в файл вне ReTR и впервые попавшие в БД при этом Sync.
+    #[serde(default)]
+    pub entries_added: usize,
     pub synced: bool,
     #[serde(default)]
     pub skipped_entries: Vec<ExportSkippedEntry>,
@@ -469,6 +472,8 @@ pub struct ExportFailedFile {
 pub struct ExportReport {
     pub files_exported: usize,
     pub entries_written: usize,
+    #[serde(default)]
+    pub entries_added: usize,
     #[serde(default)]
     pub skipped_entries: Vec<ExportSkippedEntry>,
     #[serde(default)]

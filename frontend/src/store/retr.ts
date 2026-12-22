@@ -1854,6 +1854,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       }
       const skipped = res.report.skipped_entries ?? [];
       const failed = res.report.failed_files ?? [];
+      const added = res.report.entries_added ?? 0;
+      if (added > 0) {
+        useUiStore
+          .getState()
+          .pushToast("info", `Из файлов игры добавлены новые строки: ${added}.`);
+        void get().refreshProjectState();
+        void get().reloadEntries();
+      }
       const problems = [
         failed.length > 0 ? formatFailedFilesSummary(failed) : "",
         skipped.length > 0 ? formatSkippedEntriesSummary(skipped) : "",
@@ -3811,7 +3819,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           };
         });
         useUiStore.getState().pushToast("error", ev.message);
-        void get().loadSessions();
+        // Упавший или отменённый агент мог успеть изменить файлы: обновляем баннер внешних правок.
+        if (get().sessions.find((sess) => sess.id === ev.session_id)?.kind === "batch_worker") {
+          void get().loadSessions();
+        } else {
+          void get().refreshProjectState();
+        }
         break;
     }
   },
