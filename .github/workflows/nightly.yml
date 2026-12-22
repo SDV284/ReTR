@@ -126,7 +126,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # Единый черновик до старта матрицы: иначе Windows, Linux и macOS создадут каждый свой.
+      # Единый черновик до старта матрицы: иначе Windows и Linux создадут каждый свой.
       - name: Create draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -161,9 +161,6 @@ jobs:
             sidecar: pwsh -File sidecar/build/build.ps1
             bundle_args: --bundles nsis
           - os: ubuntu-22.04
-            sidecar: bash sidecar/build/build.sh
-            bundle_args: ""
-          - os: macos-latest
             sidecar: bash sidecar/build/build.sh
             bundle_args: ""
     runs-on: ${{ matrix.os }}
@@ -262,7 +259,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # Три сборки дописывают latest.json по очереди; убеждаемся, что ни одна платформа не потерялась.
+      # Обе сборки дописывают latest.json по очереди; убеждаемся, что ни одна платформа не потерялась.
       - name: Check latest.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -285,7 +282,7 @@ jobs:
           problems = []
           if manifest["version"] != version:
               problems.append(f"версия {manifest['version']} вместо {version}")
-          for name in ("windows-x86_64", "linux-x86_64", "darwin-aarch64"):
+          for name in ("windows-x86_64", "linux-x86_64"):
               if name not in platforms:
                   problems.append(f"нет платформы {name}")
           for name, item in platforms.items():
