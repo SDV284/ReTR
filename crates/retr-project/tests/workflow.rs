@@ -1434,6 +1434,60 @@ fn returned_empty_block_restores_saved_translation() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Исчезнувший файл не держит Sync и предупреждение о внешних изменениях, а правки в нём не теряются.
+#[test]
+fn vanished_file_keeps_edits_and_recovers_when_it_returns() {
+    let (dir, tl_dir, mut db) = setup_tl(
+        "file-vanished",
+        &[
+            ("day1.rpy", TWO_BLOCKS.as_bytes()),
+            (
+                "day2.rpy",
+                b"translate russian day2_cccc3333:\n\n    # m \"Hm\"\n    m \"X\"\n",
+            ),
+        ],
+    );
+    let tl_file = tl_dir.join("day1.rpy");
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    let id = entry_by_tl_id(&db, "day1_aaaa1111").id;
+    db.update_entry_text(id, "Здравствуй!", None).unwrap();
+
+    std::fs::remove_file(&tl_file).unwrap();
+    assert_eq!(
+        db.check_external_modifications(&tl_dir).unwrap(),
+        vec!["day1.rpy"]
+    );
+    assert_eq!(db.import_tl_dir(&tl_dir, None).unwrap().entries_missing, 2);
+    assert_eq!(db.import_tl_dir(&tl_dir, None).unwrap().entries_missing, 0);
+    assert!(db.check_external_modifications(&tl_dir).unwrap().is_empty());
+    let ov = db.overview().unwrap();
+    assert_eq!((ov.total_entries, ov.dirty_files_count), (1, 0));
+    assert!(db.export_dirty_files(&tl_dir, false).unwrap().is_complete());
+    assert!(!tl_file.exists());
+
+    // Файл вернулся со старым текстом: несохранённая правка — конфликт, а не молчаливая потеря.
+    std::fs::write(&tl_file, TWO_BLOCKS).unwrap();
+    assert_eq!(
+        db.check_external_modifications(&tl_dir).unwrap(),
+        vec!["day1.rpy"]
+    );
+    let rep = db.import_tl_dir(&tl_dir, None).unwrap();
+    assert_eq!(rep.conflicts, vec!["day1.rpy"]);
+    assert_eq!(
+        entry_by_tl_id(&db, "day1_aaaa1111").current_text,
+        "Здравствуй!"
+    );
+    assert_eq!(db.overview().unwrap().dirty_files_count, 1);
+    assert!(!db.export_dirty_files(&tl_dir, false).unwrap().is_complete());
+    assert!(db.export_dirty_files(&tl_dir, true).unwrap().is_complete());
+    assert!(std::fs::read_to_string(&tl_file)
+        .unwrap()
+        .contains("Здравствуй!"));
+    assert_eq!(db.overview().unwrap().total_entries, 3);
+    assert_eq!(db.missing_entries_count().unwrap(), 0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Проекты, уже застрявшие на прежней версии: строки нет на диске, но пометки в БД ещё нет.
 #[test]
 fn legacy_stuck_file_heals_after_reporting_missing_entry_once() {

@@ -96,6 +96,16 @@ impl ProjectDb {
         Ok(v)
     }
 
+    /// Сколько строк сохранено в БД, хотя на диске их блоков нет.
+    pub fn missing_entries_count(&self) -> Result<usize> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM entries WHERE missing_on_disk != 0",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(count as usize)
+    }
+
     /// Сводная статистика проекта (инструмент `project_overview`).
     pub fn overview(&self) -> Result<ProjectOverview> {
         let source_lang = self
@@ -106,7 +116,7 @@ impl ProjectDb {
             .unwrap_or_else(|| "russian".to_string());
 
         let (files_count, dirty_files_count): (i64, i64) = self.conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN dirty_export != 0 THEN 1 ELSE 0 END), 0) FROM files",
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN dirty_export != 0 AND disk_sha256 != '' THEN 1 ELSE 0 END), 0) FROM files",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -182,7 +192,8 @@ impl ProjectDb {
     /// Список файлов проекта со счётчиками `+N` (staged) и `⚠ K` (QA).
     pub fn list_files(&self) -> Result<Vec<FileSummary>> {
         let mut stmt = self.conn.prepare(
-            "SELECT f.id, f.rel_tl_path, f.source_rpy_path, f.disk_sha256, f.dirty_export,
+            "SELECT f.id, f.rel_tl_path, f.source_rpy_path, f.disk_sha256,
+                    (f.dirty_export != 0 AND f.disk_sha256 != ''),
                     (SELECT COUNT(*) FROM entries e WHERE e.file_id = f.id AND e.missing_on_disk = 0) AS total,
                     (SELECT COUNT(*) FROM entries e WHERE e.file_id = f.id AND e.missing_on_disk = 0 AND e.review_status = 'untranslated') AS untran,
                     (SELECT COUNT(DISTINCT s.entry_id) FROM staged_edits s

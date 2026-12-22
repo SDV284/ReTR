@@ -543,7 +543,13 @@ pub async fn retr_prepare_project<R: Runtime>(
                             cur_key.as_deref(),
                             &expected_key,
                         );
-                        if can_replace {
+                        if cur_key.as_deref() == Some(expected_key.as_str()) {
+                            // Обновлён уже открытый проект: черновики и сессии остаются в силе.
+                            if let Some(cur) = guard.as_mut() {
+                                cur.import_encoding_errors =
+                                    report.import_report.encoding_errors.clone();
+                            }
+                        } else if can_replace {
                             *guard = Some(proj);
                             drop(guard);
                             if !user_switched {

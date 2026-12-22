@@ -90,6 +90,8 @@ export interface PreparingState {
   baselineProjectKey: string | null;
   /** Счётчик открытий проекта в момент старта подготовки (ловит сценарий A → C → A). */
   baselineOpenSeq: number;
+  /** Обновление запущено из Workbench: после него возвращаемся туда же. */
+  returnToWorkbench?: boolean;
 }
 
 export interface ActivityItem {
@@ -291,7 +293,7 @@ function formatFailedFilesSummary(failed: ExportFailedFile[]): string {
 }
 
 function formatEncodingErrors(paths: string[]): string {
-  return `Файлы не в UTF-8 пропущены при импорте (${paths.length}): ${previewPaths(paths)}. Пересохраните их в UTF-8 и подготовьте проект заново.`;
+  return `Файлы не в UTF-8 пропущены при импорте (${paths.length}): ${previewPaths(paths)}. Пересохраните их в UTF-8 и нажмите «Обновить из игры».`;
 }
 
 function errMsg(e: unknown): string {
@@ -479,6 +481,8 @@ interface RetrState {
   dismissPreparePrompt: () => void;
   openProject: (gameRoot: string, targetLang?: string | null) => Promise<boolean>;
   prepareProject: (gameRoot: string, targetLang?: string | null, force?: boolean) => Promise<boolean>;
+  /** Перечитывает открытый проект: новые строки игры и внешние изменения в `game/tl/`. */
+  refreshFromGame: () => Promise<boolean>;
   cancelPrepare: () => Promise<void>;
   refreshProjectState: () => Promise<void>;
 
@@ -1064,6 +1068,40 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       useUiStore.getState().pushToast("error", errMsg(e));
       return false;
     }
+  },
+
+  refreshFromGame: async () => {
+    const project = get().project;
+    const projKey = makeProjectKey(project);
+    if (!project || !projKey || get().preparing) return false;
+    const { sessions, batchJobs, streamingBySession } = get();
+    if (
+      Object.keys(streamingBySession).length > 0 ||
+      sessions.some((s) => s.status === "running") ||
+      batchJobs.some((j) => j.status === "running")
+    ) {
+      useUiStore
+        .getState()
+        .pushToast("warning", "Дождитесь окончания работы агента и повторите обновление.");
+      return false;
+    }
+    // Сначала записываем свои правки: иначе файл с новыми строками игры станет конфликтом.
+    if (
+      project.overview.dirty_files_count > 0 ||
+      countDirtyManualDrafts(get()) > 0 ||
+      get().pendingDraftSavesCount > 0
+    ) {
+      const outcome = await get().exportTlDetailed(false);
+      if (outcome.status === "draft_error" || makeProjectKey(get().project) !== projKey) {
+        return false;
+      }
+    }
+    const returnToWorkbench = get().uiMode === "workbench";
+    const started = await get().prepareProject(project.game_root, project.target_lang);
+    if (started && returnToWorkbench) {
+      set((s) => (s.preparing ? { preparing: { ...s.preparing, returnToWorkbench } } : {}));
+    }
+    return started;
   },
 
   cancelPrepare: async () => {
@@ -2025,13 +2063,28 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const cur = get().preparing;
     if (!cur || cur.jobId !== payload.job_id) return;
     set({ preparing: null });
+    if (cur.returnToWorkbench) set({ uiMode: "workbench" });
+
+    const targetKey = makeProjectKey({
+      game_root: cur.gameRoot,
+      target_lang: cur.targetLang,
+    });
+    // Проект уже открыт: openProject для него ничего не делает, поэтому обновляем данные на месте.
+    // Нужно и после отмены или ошибки — часть файлов могла измениться.
+    const refreshOpenProject = async () => {
+      await get().refreshProjectState();
+      await Promise.all([get().loadBible(), get().loadQaEntries(), get().reloadEntries()]);
+    };
+    const targetIsOpen = makeProjectKey(get().project) === targetKey;
 
     if (payload.cancelled) {
+      if (targetIsOpen) void refreshOpenProject();
       useUiStore.getState().pushToast("warning", "Подготовка проекта отменена");
       return;
     }
     const rep = payload.report;
     if (rep && "error" in rep) {
+      if (targetIsOpen) void refreshOpenProject();
       useUiStore.getState().pushToast("error", rep.error);
       return;
     }
@@ -2058,10 +2111,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         );
     }
     const projectName = cur.gameRoot.split(/[\\/]/).filter(Boolean).pop() ?? cur.gameRoot;
-    const targetKey = makeProjectKey({
-      game_root: cur.gameRoot,
-      target_lang: cur.targetLang,
-    });
     const pushActivity = (text: string, tools: string[]) => {
       set((s) => ({
         activityFeed: [...s.activityFeed, mkActivity("system", text, tools)],
@@ -2104,20 +2153,32 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       void get().loadRecentProjects();
       return;
     }
-    void get()
-      .openProject(cur.gameRoot, cur.targetLang)
-      .then((opened) => {
-        if (!opened) return;
-        if (errorSummary) {
-          pushActivity(errorSummary, ["retr-unrpyc --generate-tl", "import_tl_dir"]);
-        }
-        if (tlRep) {
-          pushActivity(
-            `Конвейер tl завершён за ${(tlRep.duration_ms / 1000).toFixed(1)} с: RPA ${tlRep.rpa_processed}, RPYC ${tlRep.rpyc_processed}, добавлено диалогов ${tlRep.dialogues_added}, строк ${tlRep.strings_added}, персонажей ${tlRep.import_report.characters_seeded}.`,
-            ["extract_rpa", "retr-unrpyc --generate-tl", "import_tl_dir"],
-          );
-        }
-      });
+    const added = tlRep?.import_report.entries_inserted ?? 0;
+    if (targetIsOpen && !errorSummary) {
+      useUiStore
+        .getState()
+        .pushToast(
+          "info",
+          added > 0
+            ? `Проект обновлён из файлов игры. Новых строк: ${added}.`
+            : "Проект обновлён из файлов игры.",
+        );
+    }
+    void (targetIsOpen
+      ? refreshOpenProject().then(() => true)
+      : get().openProject(cur.gameRoot, cur.targetLang)
+    ).then((opened) => {
+      if (!opened) return;
+      if (errorSummary) {
+        pushActivity(errorSummary, ["retr-unrpyc --generate-tl", "import_tl_dir"]);
+      }
+      if (tlRep) {
+        pushActivity(
+          `Конвейер tl завершён за ${(tlRep.duration_ms / 1000).toFixed(1)} с: RPA ${tlRep.rpa_processed}, RPYC ${tlRep.rpyc_processed}, добавлено диалогов ${tlRep.dialogues_added}, строк ${tlRep.strings_added}, персонажей ${tlRep.import_report.characters_seeded}.`,
+          ["extract_rpa", "retr-unrpyc --generate-tl", "import_tl_dir"],
+        );
+      }
+    });
   },
 
   // ── Stage 3: API Endpoints, Multi-Sessions, Streaming Agent, Batch & QA Rules ──

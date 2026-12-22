@@ -9,6 +9,7 @@ import {
   IconFile,
   IconFolder,
   IconHistory,
+  IconSync,
   IconTrash,
 } from "../common/Icons";
 
@@ -46,6 +47,8 @@ export function WorkbenchSidebar() {
   const resolveQaIssue = useRetrStore((s) => s.resolveQaIssue);
   const upsertQaRule = useRetrStore((s) => s.upsertQaRule);
   const deleteQaRule = useRetrStore((s) => s.deleteQaRule);
+
+  const refreshFromGame = useRetrStore((s) => s.refreshFromGame);
 
   const [showRules, setShowRules] = useState(false);
 
@@ -162,6 +165,16 @@ export function WorkbenchSidebar() {
         <div className="wb-side-body">
           <button
             type="button"
+            className="sb-item"
+            onClick={() => void refreshFromGame()}
+            title="Записать ваши правки, затем найти новые строки игры и внешние изменения в game/tl"
+            data-testid="wb-refresh-from-game"
+          >
+            <IconSync size={13} className="sb-item-ic" />
+            <span className="sb-item-label">Обновить из игры</span>
+          </button>
+          <button
+            type="button"
             className={`sb-item ${selectedFileId === null ? "sel" : ""}`}
             onClick={() => void selectFile(null, undefined)}
             data-testid="wb-file-all"
@@ -197,7 +210,9 @@ export function WorkbenchSidebar() {
                       <span className="badge warn">⚠{f.qa_issue_count}</span>
                     )}
                     {f.pending_staged_count === 0 && f.qa_issue_count === 0 && (
-                      <span className="wb-tree-meta">{pct === 100 ? "✓" : `${pct}%`}</span>
+                      <span className="wb-tree-meta">
+                        {f.disk_sha256 === "" ? "нет на диске" : pct === 100 ? "✓" : `${pct}%`}
+                      </span>
                     )}
                     {f.dirty_export && (
                       <i className="wb-dirty-dot" title="Не синхронизировано на диск" />

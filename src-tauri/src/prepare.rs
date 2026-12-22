@@ -331,6 +331,57 @@ fn rel_posix_under(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// Итоговый импорт после генерации; отчёт включает сверку, сделанную до неё.
+fn import_after(
+    db: &mut retr_project::ProjectDb,
+    tl_dir: &Path,
+    context_path: Option<&Path>,
+    pre_import: Option<retr_project::ImportReport>,
+    missing_before: usize,
+) -> retr_project::Result<retr_project::ImportReport> {
+    let mut report = db.import_tl_dir(tl_dir, context_path)?;
+    if let Some(pre) = pre_import {
+        report.files_updated += pre.files_updated;
+        report.entries_inserted += pre.entries_inserted;
+        report.entries_updated += pre.entries_updated;
+    }
+    // Блоки, которые генерация вернула на место, исчезнувшими не считаем.
+    report.entries_missing = db.missing_entries_count()?.saturating_sub(missing_before);
+    Ok(report)
+}
+
+/// Отпечаток архива: у новой версии игры другой размер или время изменения.
+fn archive_stamp(rpa: &Path) -> String {
+    let Ok(meta) = std::fs::metadata(rpa) else {
+        return String::new();
+    };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("{}:{mtime}", meta.len())
+}
+
+/// Распакованные скрипты устарели, если любой извлечённый архив с тех пор заменён или удалён.
+/// Отметки прежних версий ReTR пустые и тоже считаются устаревшими.
+fn unpacked_cache_is_stale(markers_dir: &Path, current: &[(PathBuf, String)]) -> bool {
+    collect_files(markers_dir, "extracted", &[])
+        .iter()
+        .any(|marker| {
+            let saved = std::fs::read_to_string(marker).unwrap_or_default();
+            !current
+                .iter()
+                .any(|(path, stamp)| path == marker && *stamp == saved)
+        })
+}
+
+fn reset_dir(dir: &Path) -> Result<(), AppError> {
+    std::fs::remove_dir_all(dir)
+        .and_then(|()| std::fs::create_dir_all(dir))
+        .map_err(|e| AppError::Internal(format!("{}: {e}", dir.display())))
+}
+
 /// Полный цикл импорта игры без замусоривания `game/` (RETR_ARCH §3.1):
 /// 1. Извлекает скрипты (`.rpyc`/`.rpy`) из `.rpa` в `<game_root>/.retr/cache/unpacked/` (маркеры в `.retr/cache/markers/`).
 /// 2. Собирает overlay-манифест `.rpyc` (`game/` поверх `.retr/cache/unpacked/`, пропуская `tl/`).
@@ -369,17 +420,32 @@ pub async fn prepare_tl_project(
     // --- Шаг 1: изолированная распаковка скриптов из .rpa в .retr/cache/unpacked/ ---
     const SCRIPT_EXTS: &[&str] = &["rpyc", "rpy", "rpymc", "rpym"];
     let rpa_files = collect_files(&game_dir, "rpa", &[]);
+    let rpa_markers: Vec<(PathBuf, String)> = rpa_files
+        .iter()
+        .map(|rpa| {
+            let rel_key = rel_posix_under(&game_dir, rpa).replace('/', "__");
+            (
+                markers_dir.join(format!("{rel_key}.extracted")),
+                archive_stamp(rpa),
+            )
+        })
+        .collect();
+    if unpacked_cache_is_stale(&markers_dir, &rpa_markers) {
+        reset_dir(&unpacked_dir)?;
+        reset_dir(&markers_dir)?;
+    }
     let rpa_total = rpa_files.len();
     for (idx, rpa) in rpa_files.iter().enumerate() {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled("cancelled".to_string()));
         }
         let label = file_label(rpa);
-        let rel_key = rel_posix_under(&game_dir, rpa).replace('/', "__");
-        let marker_file = markers_dir.join(format!("{rel_key}.extracted"));
+        let (marker_file, stamp) = rpa_markers[idx].clone();
+        let marker_path = marker_file.clone();
         let dest = unpacked_dir.clone();
         let rpa_path = rpa.clone();
-        let force = cfg.force;
+        // Без отметки извлекаем с заменой: как и в Ren'Py, важнее архив, стоящий позже по алфавиту.
+        let force = cfg.force || !marker_file.is_file();
         let res = tokio::task::spawn_blocking(move || {
             rpy_rpa::extract_archive_to(&rpa_path, &dest, &marker_file, Some(SCRIPT_EXTS), force)
         })
@@ -388,7 +454,12 @@ pub async fn prepare_tl_project(
 
         match res {
             Ok(rep) if rep.already_extracted => report.rpa_skipped += 1,
-            Ok(rep) if rep.is_ok() => report.rpa_processed += 1,
+            Ok(rep) if rep.is_ok() => {
+                report.rpa_processed += 1;
+                if let Err(e) = std::fs::write(&marker_path, stamp) {
+                    tracing::warn!("archive marker {}: {e}", marker_path.display());
+                }
+            }
             Ok(rep) => {
                 report.rpa_errors += 1;
                 push_detail(
@@ -431,6 +502,26 @@ pub async fn prepare_tl_project(
         }
     }
 
+    // Сверяем БД с диском до генерации: удалённые снаружи блоки сейчас появятся снова, но
+    // пустыми. Без пометки `missing_on_disk` пустая заготовка затёрла бы сохранённый перевод.
+    let (pre_import, missing_before) = {
+        let (db_path, tl_dir) = (db_path.clone(), tl_dir.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut db = retr_project::ProjectDb::open(&db_path)?;
+            let missing_before = db.missing_entries_count()?;
+            if db.overview()?.files_count == 0 {
+                return Ok((None, missing_before));
+            }
+            Ok::<_, retr_project::ProjectError>((
+                Some(db.import_tl_dir(&tl_dir, None)?),
+                missing_before,
+            ))
+        })
+        .await
+        .map_err(|e| AppError::Internal(format!("spawn_blocking: {e}")))?
+        .map_err(|e| AppError::Internal(e.to_string()))?
+    };
+
     // --- Шаг 3: генерация/мердж tl/<lang>/*.rpy и context.json через retr-unrpyc ---
     if !rpyc_map.is_empty() {
         let Some(bin) = cfg.unrpyc_bin.as_ref() else {
@@ -446,8 +537,7 @@ pub async fn prepare_tl_project(
                 .map_err(|e| AppError::Internal(e.to_string()))?;
             db.set_meta("target_lang", target_lang)
                 .map_err(|e| AppError::Internal(e.to_string()))?;
-            report.import_report = db
-                .import_tl_dir(&tl_dir, None)
+            report.import_report = import_after(&mut db, &tl_dir, None, pre_import, missing_before)
                 .map_err(|e| AppError::Internal(e.to_string()))?;
             report.overview = db
                 .overview()
@@ -534,7 +624,13 @@ pub async fn prepare_tl_project(
         let mut db = retr_project::ProjectDb::open(&db_path_c)?;
         db.set_meta("game_root", &game_root_str)?;
         db.set_meta("target_lang", &lang_str)?;
-        let imp = db.import_tl_dir(&tl_dir_c, ctx_opt.as_deref())?;
+        let imp = import_after(
+            &mut db,
+            &tl_dir_c,
+            ctx_opt.as_deref(),
+            pre_import,
+            missing_before,
+        )?;
         let ov = db.overview()?;
         Ok::<_, retr_project::ProjectError>((imp, ov))
     })
@@ -882,6 +978,71 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Новая версия игры кладёт архив с тем же именем: читаем его, а не прошлую распаковку.
+    #[tokio::test]
+    async fn replaced_archives_are_unpacked_again_in_renpy_order() {
+        let dir = temp_dir("rpa-replaced");
+        let game = dir.join("game");
+        let unpacked = dir.join(".retr/cache/unpacked");
+        let archive = |files: &[(&'static str, &'static [u8])]| {
+            let files: Vec<_> = files
+                .iter()
+                .map(|&(path, content)| rpy_rpa::testutil::SynthFile {
+                    path,
+                    content,
+                    prefix_len: 0,
+                    split_at: 0,
+                })
+                .collect();
+            rpy_rpa::testutil::build_archive(&files, rpy_rpa::RpaVersion::Rpa2, 0)
+        };
+        let cfg = PrepareConfig {
+            force: false,
+            unrpyc_bin: None,
+            parallelism: 1,
+            file_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(30),
+        };
+        let run = || {
+            prepare_tl_project(
+                &dir,
+                "russian",
+                &cfg,
+                CancellationToken::new(),
+                noop_progress(),
+            )
+        };
+
+        write_file(
+            &game.join("a.rpa"),
+            &archive(&[("script.rpyc", b"base"), ("old.rpyc", b"old")]),
+        );
+        write_file(&game.join("b.rpa"), &archive(&[("script.rpyc", b"patch")]));
+        assert_eq!(run().await.unwrap().rpa_processed, 2);
+        assert_eq!(
+            std::fs::read(unpacked.join("script.rpyc")).unwrap(),
+            b"patch"
+        );
+        assert_eq!(run().await.unwrap().rpa_skipped, 2);
+
+        write_file(
+            &game.join("a.rpa"),
+            &archive(&[("script.rpyc", b"base v2")]),
+        );
+        std::fs::remove_file(game.join("b.rpa")).unwrap();
+        assert_eq!(run().await.unwrap().rpa_processed, 1);
+        assert_eq!(
+            std::fs::read(unpacked.join("script.rpyc")).unwrap(),
+            b"base v2"
+        );
+        assert!(!unpacked.join("old.rpyc").exists());
+
+        // Пустая отметка прежней версии ReTR не говорит, какой архив был распакован.
+        std::fs::write(dir.join(".retr/cache/markers/a.rpa.extracted"), "").unwrap();
+        assert_eq!(run().await.unwrap().rpa_processed, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[tokio::test]
     async fn prepare_tl_project_extracts_rpa_to_retr_cache_and_populates_sqlite() {
         let Some(bin) = crate::sidecar::resolve_unrpyc_bin() else {
@@ -985,6 +1146,28 @@ mod tests {
         db.export_dirty_files(&game.join("tl/russian"), false)
             .unwrap();
         assert_eq!(std::fs::read_to_string(&tl_file).unwrap(), tl_before);
+
+        // Переведённый файл удалили снаружи: генерация создаёт его пустым, но перевод не теряется.
+        db.update_entry_text(eid, "Привет, мир!", None).unwrap();
+        db.export_dirty_files(&game.join("tl/russian"), false)
+            .unwrap();
+        let translated = std::fs::read_to_string(&tl_file).unwrap();
+        std::fs::remove_file(&tl_file).unwrap();
+        let rep = prepare_tl_project(
+            &dir,
+            "russian",
+            &cfg,
+            CancellationToken::new(),
+            noop_progress(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rep.import_report.entries_missing, 0);
+        assert!(rep.import_report.conflicts.is_empty());
+        assert_eq!(db.get_entry(eid).unwrap().current_text, "Привет, мир!");
+        db.export_dirty_files(&game.join("tl/russian"), false)
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&tl_file).unwrap(), translated);
 
         std::fs::remove_dir_all(&dir).ok();
     }

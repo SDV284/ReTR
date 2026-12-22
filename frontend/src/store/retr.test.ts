@@ -498,6 +498,98 @@ describe("useRetrStore", () => {
     );
   });
 
+  const importReport = {
+    files_scanned: 1,
+    files_updated: 1,
+    entries_inserted: 3,
+    entries_updated: 0,
+    characters_seeded: 0,
+  };
+  const refreshReport = {
+    rpa_processed: 0,
+    rpa_skipped: 0,
+    rpa_errors: 0,
+    rpyc_processed: 1,
+    rpyc_skipped: 0,
+    rpyc_errors: 0,
+    dialogues_added: 3,
+    strings_added: 0,
+    import_report: importReport,
+    overview: baseOverview,
+    errors: [],
+    duration_ms: 1000,
+  } as TlPrepReport;
+
+  it("refreshes the open project in place and returns to Workbench", async () => {
+    mocks.retrPrepareProject.mockResolvedValue({
+      job_id: 7,
+      game_root: sampleState.game_root,
+      target_lang: sampleState.target_lang,
+    });
+    mocks.retrProjectState.mockResolvedValue({
+      ...sampleState,
+      external_modified: [],
+      overview: { ...sampleState.overview, total_entries: 777 },
+    });
+    useRetrStore.setState({
+      project: {
+        ...sampleState,
+        external_modified: ["a.rpy"],
+        overview: { ...sampleState.overview, dirty_files_count: 0 },
+      },
+      uiMode: "workbench",
+      drafts: {},
+      sessions: [],
+      batchJobs: [],
+      streamingBySession: {},
+    });
+
+    expect(await useRetrStore.getState().refreshFromGame()).toBe(true);
+    expect(mocks.retrExportTl).not.toHaveBeenCalled();
+    expect(useRetrStore.getState().preparing?.returnToWorkbench).toBe(true);
+    mocks.retrOpenProject.mockClear();
+    useRetrStore
+      .getState()
+      .handleJobFinished({ job_id: 7, cancelled: false, report: refreshReport });
+
+    await vi.waitFor(() =>
+      expect(useRetrStore.getState().project?.overview.total_entries).toBe(777),
+    );
+    expect(useRetrStore.getState().project?.external_modified).toEqual([]);
+    expect(useRetrStore.getState().uiMode).toBe("workbench");
+    expect(mocks.retrOpenProject).not.toHaveBeenCalled();
+    expect(useUiStore.getState().toasts.some((t) => t.text.includes("Новых строк: 3"))).toBe(true);
+  });
+
+  it("writes pending edits before refresh and refuses while an agent works", async () => {
+    const dirty = {
+      ...sampleState,
+      overview: { ...sampleState.overview, dirty_files_count: 1 },
+    };
+    useRetrStore.setState({
+      project: dirty,
+      drafts: {},
+      sessions: [],
+      batchJobs: [],
+      streamingBySession: { 1: { text: "", tools: [], blocks: [] } },
+    });
+    mocks.retrPrepareProject.mockClear();
+    expect(await useRetrStore.getState().refreshFromGame()).toBe(false);
+    expect(mocks.retrPrepareProject).not.toHaveBeenCalled();
+
+    useRetrStore.setState({ streamingBySession: {} });
+    mocks.retrExportTl.mockResolvedValueOnce({
+      report: { files_exported: 1, entries_written: 1 },
+      files: [],
+      external_modified: [],
+      overview: baseOverview,
+    });
+    expect(await useRetrStore.getState().refreshFromGame()).toBe(true);
+    expect(mocks.retrExportTl.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      mocks.retrPrepareProject.mock.invocationCallOrder.at(-1)!,
+    );
+  });
+
   it("cancels active preparation and reports cancellation toast", async () => {
     await useRetrStore.getState().prepareProject("C:/games/Beta", "russian");
     await useRetrStore.getState().cancelPrepare();

@@ -286,6 +286,8 @@ impl ProjectDb {
                         modified.push(rel);
                     }
                 }
+                // Исчезновение файла уже учтено при импорте.
+                Err(_) if expected.is_empty() => {}
                 Err(_) => modified.push(rel),
             }
         }
@@ -466,7 +468,8 @@ impl ProjectDb {
     ) -> Result<ExportReport> {
         let files: Vec<(i64, String)> = {
             let mut stmt = self.conn.prepare(
-                "SELECT id, rel_tl_path FROM files WHERE dirty_export != 0 ORDER BY id ASC",
+                "SELECT id, rel_tl_path FROM files
+                 WHERE dirty_export != 0 AND disk_sha256 != '' ORDER BY id ASC",
             )?;
             let rows = stmt
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?

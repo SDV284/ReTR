@@ -97,6 +97,9 @@ struct ExistingEntryRow {
     missing_on_disk: bool,
 }
 
+/// Файл вернулся на диск, но его содержимое ещё не принято: не совпадает ни с одним хэшем.
+const RETURNED_FILE_SHA: &str = "returned";
+
 impl ProjectDb {
     /// Импортирует все `.rpy` из `tl_dir` и (если передан) связывает их с `context.json`.
     /// Безопасно идемпотентен:
@@ -110,6 +113,7 @@ impl ProjectDb {
     ///   существующих статусов неизменённых строк (в том числе при сдвиге `order_index`);
     /// - строки, чьих блоков больше нет на диске, не удаляются, а помечаются `missing_on_disk`;
     ///   если блок вернулся пустым, восстанавливается сохранённый перевод;
+    /// - если с диска исчез весь файл, так же помечаются все его строки;
     /// - файлы не в UTF-8 пропускаются и попадают в `report.encoding_errors`.
     pub fn import_tl_dir(
         &mut self,
@@ -166,8 +170,46 @@ impl ProjectDb {
             let rel_tl = to_rel_posix(tl_dir, &rpy_path);
             self.import_file(&rel_tl, &bytes, &shared, &mut report)?;
         }
+        self.mark_vanished_files(tl_dir, now, &mut report)?;
 
         Ok(report)
+    }
+
+    /// Файл целиком исчез с диска: строки и правки остаются в БД с пометкой `missing_on_disk`.
+    /// Пустой `disk_sha256` означает «файла нет»: он не требует Sync и не считается внешним
+    /// изменением, пока не вернётся.
+    fn mark_vanished_files(
+        &mut self,
+        tl_dir: &Path,
+        now: i64,
+        report: &mut ImportReport,
+    ) -> Result<()> {
+        let known: Vec<(i64, String)> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, rel_tl_path FROM files WHERE disk_sha256 != ''")?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<std::result::Result<_, _>>()?;
+            rows
+        };
+        let tx = self.conn.transaction()?;
+        for (file_id, rel_tl) in known {
+            // Ошибка доступа — не повод считать файл удалённым.
+            if !matches!(tl_dir.join(&rel_tl).try_exists(), Ok(false)) {
+                continue;
+            }
+            report.entries_missing += tx.execute(
+                "UPDATE entries SET missing_on_disk = 1 WHERE file_id = ?1 AND missing_on_disk = 0",
+                [file_id],
+            )?;
+            tx.execute(
+                "UPDATE files SET disk_sha256 = '', updated_at = ?1 WHERE id = ?2",
+                params![now, file_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Добавляет в БД строки, которые уже есть в только что записанном файле, но неизвестны ReTR
@@ -301,6 +343,14 @@ impl ProjectDb {
                 // Одновременные несинхронизированные правки в БД и внешнее изменение на диске:
                 // сохраняем локальные правки и возвращаем конфликт.
                 report.conflicts.push(rel_tl.to_string());
+                if old_sha.is_empty() {
+                    // Исчезнувший файл вернулся: снова показываем незаписанные правки и конфликт.
+                    tx.execute(
+                        "UPDATE files SET disk_sha256 = ?1 WHERE id = ?2",
+                        params![RETURNED_FILE_SHA, file_id],
+                    )?;
+                    tx.commit()?;
+                }
                 return Ok(());
             }
 

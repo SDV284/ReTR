@@ -80,6 +80,7 @@ export function WorkbenchView() {
   const rejectScope = useRetrStore((s) => s.rejectScope);
   const acceptVisibleEntries = useRetrStore((s) => s.acceptVisibleEntries);
   const exportTl = useRetrStore((s) => s.exportTl);
+  const refreshFromGame = useRetrStore((s) => s.refreshFromGame);
   const jumpToEntry = useRetrStore((s) => s.jumpToEntry);
   const clearLastExportSkipped = useRetrStore((s) => s.clearLastExportSkipped);
 
@@ -204,6 +205,11 @@ export function WorkbenchView() {
         ? formatScopeLabel(loadedEntriesScope, filesList, entries.length)
         : requestedScopeLabel,
     [loadedEntriesScope, filesList, entries.length, requestedScopeLabel],
+  );
+
+  // Перезапись нужна, только если вместе с внешними изменениями есть и незаписанные правки.
+  const hasExternalConflict = filesList.some(
+    (f) => f.dirty_export && project?.external_modified.includes(f.rel_tl_path),
   );
 
   if (!project) {
@@ -387,13 +393,28 @@ export function WorkbenchView() {
               Внешние изменения на диске ({project.external_modified.length}):{" "}
               {project.external_modified.slice(0, 3).join(", ")}
             </span>
-            <button
-              type="button"
-              className="m3-btn danger sm"
-              onClick={() => void exportTl(true)}
-            >
-              Перезаписать при Sync
-            </button>
+            <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+              <button
+                type="button"
+                className="m3-btn tonal sm"
+                onClick={() => void refreshFromGame()}
+                title="Прочитать изменённые файлы заново. Файлы с вашими незаписанными правками останутся как есть."
+                data-testid="external-refresh-btn"
+              >
+                Подтянуть в ReTR
+              </button>
+              {hasExternalConflict && (
+                <button
+                  type="button"
+                  className="m3-btn danger sm"
+                  onClick={() => void exportTl(true)}
+                  title="Записать ваши правки поверх внешних изменений"
+                  data-testid="external-overwrite-btn"
+                >
+                  Перезаписать при Sync
+                </button>
+              )}
+            </div>
           </div>
         )}
 
