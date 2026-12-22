@@ -40,15 +40,21 @@ jobs:
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
+        timeout-minutes: 20
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            patchelf \
+          # Зеркало пакетов иногда зависает: ограничиваем загрузку по времени и повторяем.
+          retry() { for _ in 1 2 3; do "$@" && return 0; sleep 5; done; return 1; }
+          packages=(
+            libwebkit2gtk-4.1-dev
+            libappindicator3-dev
+            librsvg2-dev
+            libssl-dev
+            patchelf
             libfuse2
+          )
+          retry sudo timeout 120 apt-get update
+          retry sudo timeout 240 apt-get install -y --download-only "${packages[@]}"
+          sudo apt-get install -y "${packages[@]}"
 
       - name: Build sidecar unrpyc
         run: ${{ matrix.sidecar }}
