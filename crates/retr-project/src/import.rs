@@ -84,6 +84,7 @@ struct ExistingEntryRow {
     current_text: String,
     review_status: String,
     rev: i64,
+    missing_on_disk: bool,
 }
 
 impl ProjectDb {
@@ -96,7 +97,10 @@ impl ProjectDb {
     ///   и внешние изменения на диске (`old_sha != disk_sha`), сохраняет локальные правки
     ///   и фиксирует путь в `report.conflicts`;
     /// - если на диске изменился чистый (`dirty_export = 0`) файл, обновляет его без потери
-    ///   существующих статусов неизменённых строк (в том числе при сдвиге `order_index`).
+    ///   существующих статусов неизменённых строк (в том числе при сдвиге `order_index`);
+    /// - строки, чьих блоков больше нет на диске, не удаляются, а помечаются `missing_on_disk`;
+    ///   если блок вернулся пустым, восстанавливается сохранённый перевод;
+    /// - файлы не в UTF-8 пропускаются и попадают в `report.encoding_errors`.
     pub fn import_tl_dir(
         &mut self,
         tl_dir: &Path,
@@ -157,6 +161,11 @@ impl ProjectDb {
             let bytes = std::fs::read(&rpy_path)?;
             let disk_sha = sha256_bytes(&bytes);
             let rel_tl = to_rel_posix(tl_dir, &rpy_path);
+            // Замена битых байтов на U+FFFD испортила бы файл при следующем Sync.
+            let Ok(raw_text) = std::str::from_utf8(&bytes) else {
+                report.encoding_errors.push(rel_tl);
+                continue;
+            };
 
             let tx = self.conn.transaction()?;
 
@@ -236,12 +245,12 @@ impl ProjectDb {
                 )?;
                 report.files_updated += 1;
 
-                let raw_text = String::from_utf8_lossy(&bytes);
-                let doc = Document::from_text(&raw_text, Mode::Translate, parse_opts.clone());
+                let doc = Document::from_text(raw_text, Mode::Translate, parse_opts.clone());
 
                 let existing_rows: Vec<ExistingEntryRow> = {
                     let mut stmt = tx.prepare(
-                        "SELECT id, order_index, tl_id, original_text, current_text, review_status, rev
+                        "SELECT id, order_index, tl_id, original_text, current_text, review_status, rev,
+                                missing_on_disk
                          FROM entries WHERE file_id = ?1 ORDER BY order_index ASC",
                     )?;
                     let rows = stmt
@@ -254,6 +263,7 @@ impl ProjectDb {
                                 current_text: r.get(4)?,
                                 review_status: r.get(5)?,
                                 rev: r.get(6)?,
+                                missing_on_disk: r.get::<_, i64>(7)? != 0,
                             })
                         })?
                         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -325,8 +335,8 @@ impl ProjectDb {
 
                 // Смещаем order_index обновляемых строк во временный отрицательный диапазон,
                 // чтобы исключить конфликт UNIQUE(file_id, tl_id, order_index) при сдвиге блоков.
-                let needs_reindex =
-                    matched_existing
+                let needs_reindex = used_existing.iter().any(|used| !used)
+                    || matched_existing
                         .iter()
                         .enumerate()
                         .any(|(new_ord, opt)| match opt {
@@ -342,6 +352,23 @@ impl ProjectDb {
                     }
                 }
 
+                // Исчезнувшие с диска строки сохраняем с пометкой и ставим после всех живых строк файла.
+                for (ghost_no, (row, _)) in existing_rows
+                    .iter()
+                    .zip(&used_existing)
+                    .filter(|(_, used)| !**used)
+                    .enumerate()
+                {
+                    tx.execute(
+                        "UPDATE entries SET order_index = ?1, missing_on_disk = 1 WHERE id = ?2",
+                        params![(doc.items.len() + ghost_no) as i64, row.id],
+                    )?;
+                    if !row.missing_on_disk {
+                        report.entries_missing += 1;
+                    }
+                }
+
+                let mut restored_from_db = false;
                 let mut updated_source_rpy: Option<String> = None;
 
                 for (order_idx, item) in doc.items.iter().enumerate() {
@@ -355,7 +382,20 @@ impl ProjectDb {
                         .as_ref()
                         .map(|o| o.text.clone())
                         .unwrap_or_default();
-                    let current_text = item.text.clone();
+                    let existing_entry = matched_existing[order_idx].map(|i| &existing_rows[i]);
+                    let current_text = match existing_entry {
+                        // Блок вернулся (например, tl перегенерирован), но пустой:
+                        // берём сохранённый перевод и запишем его при следующем Sync.
+                        Some(ex)
+                            if ex.missing_on_disk
+                                && item.text.trim().is_empty()
+                                && !ex.current_text.trim().is_empty() =>
+                        {
+                            restored_from_db = true;
+                            ex.current_text.clone()
+                        }
+                        _ => item.text.clone(),
+                    };
 
                     let ctx_match = tl_id
                         .as_deref()
@@ -394,8 +434,6 @@ impl ProjectDb {
                         .or_else(|| ctx_match.and_then(|c| c.speaker_tag.clone()));
 
                     let context_json = ctx_match.map(serde_json::to_string).transpose()?;
-
-                    let existing_entry = matched_existing[order_idx].map(|i| &existing_rows[i]);
 
                     let review_status = match existing_entry {
                         Some(ex) if ex.current_text == current_text => {
@@ -449,6 +487,7 @@ impl ProjectDb {
                                      review_status = ?9,
                                      qa_status = ?10,
                                      qa_json = ?11,
+                                     missing_on_disk = 0,
                                      updated_at = ?12
                                  WHERE id = ?13",
                                 params![
@@ -515,6 +554,10 @@ impl ProjectDb {
                     }
                 }
 
+                if restored_from_db {
+                    tx.execute("UPDATE files SET dirty_export = 1 WHERE id = ?1", [file_id])?;
+                }
+
                 if let Some(sf) = updated_source_rpy {
                     tx.execute(
                         "UPDATE files SET source_rpy_path = ?1 WHERE id = ?2",
@@ -527,8 +570,7 @@ impl ProjectDb {
             }
 
             // Новый файл в БД.
-            let raw_text = String::from_utf8_lossy(&bytes);
-            let doc = Document::from_text(&raw_text, Mode::Translate, parse_opts.clone());
+            let doc = Document::from_text(raw_text, Mode::Translate, parse_opts.clone());
 
             tx.execute(
                 "INSERT INTO files (rel_tl_path, source_rpy_path, disk_sha256, dirty_export, updated_at)

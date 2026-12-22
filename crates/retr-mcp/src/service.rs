@@ -248,6 +248,7 @@ impl McpService {
                     scene_label: scene_label.clone(),
                     offset,
                     limit: Some(limit),
+                    exclude_missing: true,
                     ..Default::default()
                 })
                 .map_err(|e| e.to_string())?;
@@ -357,6 +358,7 @@ impl McpService {
                     speaker_tag: speaker.map(ToString::to_string),
                     only_staged: field == "staged",
                     limit: Some(5000),
+                    exclude_missing: true,
                     ..Default::default()
                 })
                 .map_err(|e| e.to_string())?
@@ -366,6 +368,9 @@ impl McpService {
             let mut revs = Vec::new();
             let mut matches = Vec::new();
             for e in candidates {
+                if e.missing_on_disk {
+                    continue;
+                }
                 if let Some(sp) = speaker {
                     if e.speaker_tag.as_deref() != Some(sp) {
                         continue;
@@ -602,6 +607,7 @@ impl McpService {
                     file_id,
                     scene_label,
                     limit: Some(2000),
+                    exclude_missing: true,
                     ..Default::default()
                 })
                 .map_err(|e| e.to_string())?;

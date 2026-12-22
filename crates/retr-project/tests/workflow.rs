@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use retr_project::{
     ensure_lang_db_path, find_existing_db_path_for_lang, has_any_project_db,
     legacy_project_db_path, project_db_path_for_lang, BibleWritePolicy, CharacterCard, EntryFilter,
-    ExportSkipReason, GlossaryTermInput, MergeScope, ProjectDb, ProjectError, QaAction,
-    QaSuppressionRuleInput, RejectTarget, ReviewStatus, StageEditInput,
+    ExportFailReason, ExportSkipReason, GlossaryTermInput, MergeScope, ProjectDb, ProjectError,
+    QaAction, QaSuppressionRuleInput, RejectTarget, ReviewStatus, StageEditInput,
 };
 use retr_qa::QaStatus;
 
@@ -931,10 +931,12 @@ translate russian strings:
     .unwrap();
 
     // Обычный Sync сообщает о конфликте.
-    assert!(matches!(
-        db.export_dirty_files(&tl_dir, false),
-        Err(ProjectError::ExternalFileModified { .. })
-    ));
+    let rep_conflict = db.export_dirty_files(&tl_dir, false).unwrap();
+    assert_eq!(rep_conflict.failed_files.len(), 1);
+    assert_eq!(
+        rep_conflict.failed_files[0].reason,
+        ExportFailReason::ExternalModified
+    );
 
     // Принудительный Sync честно сообщает о пропущенной реплике и НЕ снимает dirty_export!
     let rep = db.export_dirty_files(&tl_dir, true).unwrap();
@@ -1326,5 +1328,228 @@ fn r7_50k_synthetic_benchmark() {
     );
 
     drop(db);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+const TWO_BLOCKS: &str = r#"translate russian day1_aaaa1111:
+
+    # m "Hello!"
+    m "Привет!"
+
+translate russian day1_bbbb2222:
+
+    # m "Goodbye!"
+    m "Пока!"
+"#;
+
+const FIRST_BLOCK_ONLY: &str = r#"translate russian day1_aaaa1111:
+
+    # m "Hello!"
+    m "Привет!"
+"#;
+
+fn setup_tl(name: &str, files: &[(&str, &[u8])]) -> (PathBuf, PathBuf, ProjectDb) {
+    let dir = temp_dir(name);
+    let tl_dir = dir.join("game/tl/russian");
+    std::fs::create_dir_all(&tl_dir).unwrap();
+    for (rel, bytes) in files {
+        std::fs::write(tl_dir.join(rel), bytes).unwrap();
+    }
+    let db = ProjectDb::open(&project_db_path_for_lang(&dir, "russian")).unwrap();
+    (dir, tl_dir, db)
+}
+
+fn entry_by_tl_id(db: &ProjectDb, tl_id: &str) -> retr_project::EntryRow {
+    db.query_entries(&EntryFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|e| e.tl_id.as_deref() == Some(tl_id))
+        .unwrap()
+}
+
+#[test]
+fn removed_block_is_marked_missing_and_does_not_block_sync() {
+    let (dir, tl_dir, mut db) = setup_tl("missing-mark", &[("day1.rpy", TWO_BLOCKS.as_bytes())]);
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    std::fs::write(tl_dir.join("day1.rpy"), FIRST_BLOCK_ONLY).unwrap();
+
+    let rep = db.import_tl_dir(&tl_dir, None).unwrap();
+    assert_eq!(rep.entries_missing, 1);
+    let ghost = entry_by_tl_id(&db, "day1_bbbb2222");
+    assert!(ghost.missing_on_disk);
+    assert_eq!(ghost.current_text, "Пока!");
+    assert_eq!(db.overview().unwrap().total_entries, 1);
+    assert_eq!(db.list_files().unwrap()[0].total_entries, 1);
+    let live = db
+        .query_entries(&EntryFilter {
+            exclude_missing: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(live.len(), 1);
+
+    // Правки живой строки синхронизируются сколько угодно раз.
+    let live_id = live[0].id;
+    for text in ["Здравствуй!", "Приветик!"] {
+        db.update_entry_text(live_id, text, None).unwrap();
+        let exp = db.export_dirty_files(&tl_dir, false).unwrap();
+        assert!(exp.is_complete());
+        assert_eq!(exp.files_exported, 1);
+        assert!(std::fs::read_to_string(tl_dir.join("day1.rpy"))
+            .unwrap()
+            .contains(text));
+    }
+    assert_eq!(db.overview().unwrap().dirty_files_count, 0);
+    assert!(db.check_external_modifications(&tl_dir).unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn returned_empty_block_restores_saved_translation() {
+    let (dir, tl_dir, mut db) = setup_tl("missing-return", &[("day1.rpy", TWO_BLOCKS.as_bytes())]);
+    let tl_file = tl_dir.join("day1.rpy");
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    let id = entry_by_tl_id(&db, "day1_bbbb2222").id;
+    std::fs::write(&tl_file, FIRST_BLOCK_ONLY).unwrap();
+    db.import_tl_dir(&tl_dir, None).unwrap();
+
+    std::fs::write(&tl_file, TWO_BLOCKS.replace("Пока!", "")).unwrap();
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    let back = entry_by_tl_id(&db, "day1_bbbb2222");
+    assert_eq!(back.id, id);
+    assert!(!back.missing_on_disk);
+    assert_eq!(back.current_text, "Пока!");
+    assert!(db.export_dirty_files(&tl_dir, false).unwrap().is_complete());
+    assert_eq!(std::fs::read_to_string(&tl_file).unwrap(), TWO_BLOCKS);
+
+    // Непустой текст на диске при возвращении важнее сохранённого.
+    std::fs::write(&tl_file, FIRST_BLOCK_ONLY).unwrap();
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    std::fs::write(&tl_file, TWO_BLOCKS.replace("Пока!", "До встречи!")).unwrap();
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    assert_eq!(
+        entry_by_tl_id(&db, "day1_bbbb2222").current_text,
+        "До встречи!"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Проекты, уже застрявшие на прежней версии: строки нет на диске, но пометки в БД ещё нет.
+#[test]
+fn legacy_stuck_file_heals_after_reporting_missing_entry_once() {
+    let (dir, tl_dir, mut db) = setup_tl("missing-legacy", &[("day1.rpy", TWO_BLOCKS.as_bytes())]);
+    let tl_file = tl_dir.join("day1.rpy");
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    let id = entry_by_tl_id(&db, "day1_aaaa1111").id;
+    db.update_entry_text(id, "Здравствуй!", None).unwrap();
+    std::fs::write(&tl_file, FIRST_BLOCK_ONLY).unwrap();
+
+    let first = db.export_dirty_files(&tl_dir, true).unwrap();
+    assert_eq!(first.skipped_entries.len(), 1);
+    assert_eq!(db.overview().unwrap().dirty_files_count, 1);
+    assert!(db.check_external_modifications(&tl_dir).unwrap().is_empty());
+
+    let second = db.export_dirty_files(&tl_dir, false).unwrap();
+    assert!(second.is_complete());
+    assert_eq!(db.overview().unwrap().dirty_files_count, 0);
+    assert!(std::fs::read_to_string(&tl_file)
+        .unwrap()
+        .contains("Здравствуй!"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn non_utf8_file_is_reported_and_left_untouched() {
+    // «Привет» в cp1251.
+    let mut cp1251 = b"translate russian strings:\n\n    old \"Hi\"\n    new \"".to_vec();
+    cp1251.extend([0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]);
+    cp1251.extend(b"\"\n");
+    let (dir, tl_dir, mut db) = setup_tl(
+        "non-utf8",
+        &[
+            ("a_bad.rpy", &cp1251),
+            ("b_good.rpy", TWO_BLOCKS.as_bytes()),
+        ],
+    );
+    let rep = db.import_tl_dir(&tl_dir, None).unwrap();
+    assert_eq!(rep.encoding_errors, vec!["a_bad.rpy"]);
+    assert_eq!(rep.entries_inserted, 2);
+
+    // Файл, уже известный базе, стал не-UTF-8: даже принудительный Sync его не трогает.
+    let id = entry_by_tl_id(&db, "day1_aaaa1111").id;
+    db.update_entry_text(id, "Здравствуй!", None).unwrap();
+    std::fs::write(tl_dir.join("b_good.rpy"), &cp1251).unwrap();
+    let exp = db.export_dirty_files(&tl_dir, true).unwrap();
+    assert_eq!(exp.failed_files.len(), 1);
+    assert_eq!(
+        exp.failed_files[0].reason,
+        ExportFailReason::InvalidEncoding
+    );
+    assert_eq!(std::fs::read(tl_dir.join("a_bad.rpy")).unwrap(), cp1251);
+    assert_eq!(std::fs::read(tl_dir.join("b_good.rpy")).unwrap(), cp1251);
+    assert_eq!(db.overview().unwrap().dirty_files_count, 1);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn conflict_or_missing_file_does_not_stop_other_files() {
+    let block = |id: &str| format!("translate russian {id}:\n\n    # \"Hi\"\n    \"\"\n");
+    let (a, b, c) = (block("a_1"), block("b_1"), block("c_1"));
+    let (dir, tl_dir, mut db) = setup_tl(
+        "partial-sync",
+        &[
+            ("a.rpy", a.as_bytes()),
+            ("b.rpy", b.as_bytes()),
+            ("c.rpy", c.as_bytes()),
+        ],
+    );
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    for id in ["a_1", "b_1", "c_1"] {
+        let eid = entry_by_tl_id(&db, id).id;
+        db.update_entry_text(eid, "Привет", None).unwrap();
+    }
+    let external = format!("# правка снаружи\n{a}");
+    std::fs::write(tl_dir.join("a.rpy"), &external).unwrap();
+    std::fs::remove_file(tl_dir.join("b.rpy")).unwrap();
+
+    let rep = db.export_dirty_files(&tl_dir, false).unwrap();
+    assert_eq!(rep.files_exported, 1);
+    let failed: Vec<_> = rep
+        .failed_files
+        .iter()
+        .map(|f| (f.rel_tl_path.as_str(), f.reason))
+        .collect();
+    assert_eq!(
+        failed,
+        vec![
+            ("a.rpy", ExportFailReason::ExternalModified),
+            ("b.rpy", ExportFailReason::Other)
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(tl_dir.join("a.rpy")).unwrap(),
+        external
+    );
+    assert!(std::fs::read_to_string(tl_dir.join("c.rpy"))
+        .unwrap()
+        .contains("Привет"));
+    assert_eq!(db.overview().unwrap().dirty_files_count, 2);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn v3_database_gets_missing_on_disk_column() {
+    let (dir, tl_dir, mut db) = setup_tl("migrate-v4", &[("day1.rpy", TWO_BLOCKS.as_bytes())]);
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    drop(db);
+    let path = project_db_path_for_lang(&dir, "russian");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE entries DROP COLUMN missing_on_disk;")
+        .unwrap();
+    drop(conn);
+    let db = ProjectDb::open(&path).unwrap();
+    let rows = db.query_entries(&EntryFilter::default()).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|e| !e.missing_on_disk));
     std::fs::remove_dir_all(&dir).ok();
 }

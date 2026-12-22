@@ -8,7 +8,10 @@ use rpy_core::{apply_edit, Document, Mode, ParseOptions};
 use rusqlite::{params, OptionalExtension};
 
 use crate::error::{ProjectError, Result};
-use crate::model::{ExportFileReport, ExportReport, ExportSkipReason, ExportSkippedEntry};
+use crate::model::{
+    ExportFailReason, ExportFailedFile, ExportFileReport, ExportReport, ExportSkipReason,
+    ExportSkippedEntry,
+};
 use crate::{now_ts, sha256_bytes, ProjectDb};
 
 fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
@@ -61,6 +64,7 @@ struct DbExportEntry {
     original_text: String,
     current_text: String,
     rev: i64,
+    missing_on_disk: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,9 +73,38 @@ enum MatchOutcome {
     Skipped(ExportSkipReason),
 }
 
-fn match_entries_to_doc(
+/// Сопоставляет строки БД с файлом: сначала живые, затем помеченные `missing_on_disk` —
+/// последним достаются только незанятые места, чтобы они не мешали живым.
+fn match_all_entries(
     entries: &[DbExportEntry],
     doc: &Document,
+    file_unchanged: bool,
+) -> Vec<MatchOutcome> {
+    let mut outcomes = vec![MatchOutcome::Skipped(ExportSkipReason::NotFound); entries.len()];
+    let mut claimed = vec![false; doc.items.len()];
+    for missing_pass in [false, true] {
+        let indices: Vec<usize> = (0..entries.len())
+            .filter(|&i| entries[i].missing_on_disk == missing_pass)
+            .collect();
+        if indices.is_empty() {
+            continue;
+        }
+        let subset: Vec<&DbExportEntry> = indices.iter().map(|&i| &entries[i]).collect();
+        let matched = match_entries_to_doc(&subset, doc, &claimed, file_unchanged);
+        for (idx, outcome) in indices.into_iter().zip(matched) {
+            if let MatchOutcome::Matched(d_idx) = outcome {
+                claimed[d_idx] = true;
+            }
+            outcomes[idx] = outcome;
+        }
+    }
+    outcomes
+}
+
+fn match_entries_to_doc(
+    entries: &[&DbExportEntry],
+    doc: &Document,
+    claimed: &[bool],
     file_unchanged: bool,
 ) -> Vec<MatchOutcome> {
     let mut outcomes = vec![MatchOutcome::Skipped(ExportSkipReason::NotFound); entries.len()];
@@ -80,6 +113,9 @@ fn match_entries_to_doc(
     let mut disk_strings_by_orig: HashMap<&str, Vec<usize>> = HashMap::new();
 
     for (idx, item) in doc.items.iter().enumerate() {
+        if claimed[idx] {
+            continue;
+        }
         match item.context.translate_id.as_deref() {
             Some("strings") | None => {
                 let orig = item
@@ -203,7 +239,8 @@ fn match_entries_to_doc(
             for &e_idx in &db_indices {
                 let pos = entries[e_idx].order_index as usize;
                 let exact = doc.items.get(pos).is_some_and(|it| {
-                    matches!(it.context.translate_id.as_deref(), Some("strings") | None)
+                    !claimed[pos]
+                        && matches!(it.context.translate_id.as_deref(), Some("strings") | None)
                         && it.original.as_ref().map(|o| o.text.as_str()).unwrap_or("") == orig
                 });
                 outcomes[e_idx] = if exact {
@@ -252,6 +289,8 @@ impl ProjectDb {
     /// строго через lossless-движок `rpy-core` (нетронутые строки, комментарии, BOM, EOL сохраняются 1:1).
     /// Возвращает подробный отчёт, включая все несопоставленные/неоднозначные правки.
     /// Если хотя бы одна правка не сопоставлена, файл остаётся `dirty_export = 1`.
+    /// Строка, которой нет в файле, сообщается один раз и помечается `missing_on_disk`:
+    /// дальше она не держит файл несинхронизированным.
     pub fn export_file_report(
         &mut self,
         tl_dir: &Path,
@@ -280,9 +319,11 @@ impl ProjectDb {
             });
         }
 
-        let raw_text = String::from_utf8_lossy(&disk_bytes);
+        let Ok(raw_text) = std::str::from_utf8(&disk_bytes) else {
+            return Err(ProjectError::InvalidEncoding { rel_tl_path });
+        };
         let mut doc = Document::from_text(
-            &raw_text,
+            raw_text,
             Mode::Translate,
             ParseOptions {
                 allow_empty_strings: true,
@@ -291,7 +332,8 @@ impl ProjectDb {
 
         let entries: Vec<DbExportEntry> = {
             let mut stmt = self.conn.prepare(
-                "SELECT id, order_index, tl_id, original_text, current_text, rev
+                "SELECT id, order_index, tl_id, original_text, current_text, rev,
+                        missing_on_disk
                  FROM entries WHERE file_id = ?1 ORDER BY order_index ASC",
             )?;
             let rows = stmt
@@ -303,19 +345,24 @@ impl ProjectDb {
                         original_text: r.get(3)?,
                         current_text: r.get(4)?,
                         rev: r.get(5)?,
+                        missing_on_disk: r.get::<_, i64>(6)? != 0,
                     })
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             rows
         };
 
-        let outcomes = match_entries_to_doc(&entries, &doc, file_unchanged);
+        let outcomes = match_all_entries(&entries, &doc, file_unchanged);
 
         let mut written = 0usize;
         let mut skipped_entries = Vec::new();
+        let mut missing_changes: Vec<(i64, bool)> = Vec::new();
         for (entry, outcome) in entries.iter().zip(outcomes) {
             match outcome {
                 MatchOutcome::Matched(idx) => {
+                    if entry.missing_on_disk {
+                        missing_changes.push((entry.id, false));
+                    }
                     if let Some(item) = doc.items.get(idx) {
                         let item_id = item.id;
                         if item.text != entry.current_text {
@@ -324,7 +371,12 @@ impl ProjectDb {
                         }
                     }
                 }
+                // Об этой строке уже сообщили, и в файле её по-прежнему нет.
+                MatchOutcome::Skipped(ExportSkipReason::NotFound) if entry.missing_on_disk => {}
                 MatchOutcome::Skipped(reason) => {
+                    if reason == ExportSkipReason::NotFound {
+                        missing_changes.push((entry.id, true));
+                    }
                     // Любая отредактированная (rev > 1) или непустая переведённая строка
                     // не может быть молча пропущена — фиксируем её и держим файл dirty.
                     if entry.rev > 1 || !entry.current_text.is_empty() {
@@ -350,26 +402,27 @@ impl ProjectDb {
             atomic_write(&full_path, out_bytes)?;
         }
 
-        if skipped_entries.is_empty() {
-            let now = now_ts();
-            self.conn.execute(
-                "UPDATE files SET disk_sha256 = ?1, dirty_export = 0, updated_at = ?2 WHERE id = ?3",
-                params![new_sha, now, file_id],
+        // Хэш фиксируем всегда: иначе собственная запись ReTR выглядела бы внешним изменением.
+        // При пропущенных правках файл остаётся dirty до повторного Sync.
+        let synced = skipped_entries.is_empty();
+        let tx = self.conn.transaction()?;
+        for (entry_id, missing) in missing_changes {
+            tx.execute(
+                "UPDATE entries SET missing_on_disk = ?1 WHERE id = ?2",
+                params![i64::from(missing), entry_id],
             )?;
-            Ok(ExportFileReport {
-                entries_written: written,
-                synced: true,
-                skipped_entries,
-            })
-        } else {
-            // Оставляем файл dirty и не затираем disk_sha256, чтобы несопоставленная правка
-            // оставалась видимой до разрешения конфликта и повторного Sync.
-            Ok(ExportFileReport {
-                entries_written: written,
-                synced: false,
-                skipped_entries,
-            })
         }
+        tx.execute(
+            "UPDATE files SET disk_sha256 = ?1, dirty_export = ?2, updated_at = ?3 WHERE id = ?4",
+            params![new_sha, i64::from(!synced), now_ts(), file_id],
+        )?;
+        tx.commit()?;
+
+        Ok(ExportFileReport {
+            entries_written: written,
+            synced,
+            skipped_entries,
+        })
     }
 
     /// Синхронизирует один файл из БД обратно на диск и возвращает число записанных строк.
@@ -383,25 +436,45 @@ impl ProjectDb {
         Ok(rep.entries_written)
     }
 
-    /// Экспортирует все dirty-файлы проекта в `tl_dir`.
+    /// Экспортирует все dirty-файлы проекта в `tl_dir`. Файл с внешними изменениями, чужой
+    /// кодировкой или ошибкой записи попадает в `failed_files` и не мешает остальным.
     pub fn export_dirty_files(
         &mut self,
         tl_dir: &Path,
         force_overwrite_external: bool,
     ) -> Result<ExportReport> {
-        let file_ids: Vec<i64> = {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id FROM files WHERE dirty_export != 0 ORDER BY id ASC")?;
+        let files: Vec<(i64, String)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, rel_tl_path FROM files WHERE dirty_export != 0 ORDER BY id ASC",
+            )?;
             let rows = stmt
-                .query_map([], |r| r.get(0))?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             rows
         };
 
         let mut report = ExportReport::default();
-        for fid in file_ids {
-            let file_rep = self.export_file_report(tl_dir, fid, force_overwrite_external)?;
+        for (fid, rel_tl_path) in files {
+            let file_rep = match self.export_file_report(tl_dir, fid, force_overwrite_external) {
+                Ok(rep) => rep,
+                Err(err) => {
+                    let reason = match &err {
+                        ProjectError::ExternalFileModified { .. } => {
+                            ExportFailReason::ExternalModified
+                        }
+                        ProjectError::InvalidEncoding { .. } => ExportFailReason::InvalidEncoding,
+                        ProjectError::Io(_) | ProjectError::Core(_) => ExportFailReason::Other,
+                        // Сбой самой БД касается всего проекта, а не одного файла.
+                        _ => return Err(err),
+                    };
+                    report.failed_files.push(ExportFailedFile {
+                        rel_tl_path,
+                        reason,
+                        message: err.to_string(),
+                    });
+                    continue;
+                }
+            };
             if file_rep.synced {
                 report.files_exported += 1;
             }

@@ -445,12 +445,18 @@ translate russian strings:
     assert_eq!(tm["translated_text"], "Доброе утро, [player]!");
 
     std::fs::write(&tl_file, format!("{disk}\n# external edit\n")).unwrap();
-    let err = invoke_err(
+    let conflict: Value = invoke_ok(
         &webview,
         "retr_export_tl",
         json!({ "force_overwrite_external": false }),
     );
-    assert_eq!(err["code"], "E_CONFLICT");
+    assert_eq!(conflict["report"]["files_exported"], 0);
+    let failed = conflict["report"]["failed_files"].as_array().unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["reason"], "external_modified");
+    assert!(std::fs::read_to_string(&tl_file)
+        .unwrap()
+        .ends_with("# external edit\n"));
 
     std::fs::remove_dir_all(&dir).ok();
 }

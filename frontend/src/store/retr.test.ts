@@ -187,6 +187,29 @@ describe("useRetrStore", () => {
     expect(mocks.retrExportTl).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["external_modified", "conflict", "изменены вне ReTR: a.rpy"],
+    ["invalid_encoding", "error", "не в UTF-8: a.rpy"],
+    ["other", "error", "ошибка записи: a.rpy (нет доступа)"],
+  ])("reports %s files from a partial sync as %s", async (reason, status, text) => {
+    useRetrStore.setState({ project: sampleState, entries: [sampleEntry] });
+    mocks.retrExportTl.mockResolvedValueOnce({
+      report: {
+        files_exported: 2,
+        entries_written: 5,
+        failed_files: [{ rel_tl_path: "a.rpy", reason, message: "нет доступа" }],
+      },
+      files: [],
+      external_modified: [],
+      overview: baseOverview,
+    });
+    const outcome = await useRetrStore.getState().exportTlDetailed(false);
+    expect(outcome.status).toBe(status);
+    expect(outcome).toHaveProperty("message", expect.stringContaining(text));
+    const feed = useRetrStore.getState().activityFeed;
+    expect(feed[feed.length - 1]?.text).toContain("Записано строк: 5");
+  });
+
   it("preserves the draft and prevents export and language switch on save failure", async () => {
     useRetrStore.setState({ project: sampleState, entries: [sampleEntry] });
     const st = useRetrStore.getState();

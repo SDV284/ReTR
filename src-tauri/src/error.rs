@@ -99,6 +99,7 @@ impl From<retr_project::ProjectError> for AppError {
             retr_project::ProjectError::ExternalFileModified { .. } => {
                 Self::Conflict(e.to_string())
             }
+            retr_project::ProjectError::InvalidEncoding { .. } => Self::Validation(e.to_string()),
             retr_project::ProjectError::RollbackConflict { .. } => Self::Conflict(e.to_string()),
             retr_project::ProjectError::Core(c) => Self::from(c),
             other => Self::Internal(other.to_string()),

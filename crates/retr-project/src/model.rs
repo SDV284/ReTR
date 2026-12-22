@@ -183,6 +183,9 @@ pub struct EntryRow {
     pub qa_status: QaStatus,
     pub qa_issues: Vec<QaIssue>,
     pub bookmarked: bool,
+    /// Блока этой строки больше нет в `tl/*.rpy`: перевод хранится в БД, но на диск не пишется.
+    #[serde(default)]
+    pub missing_on_disk: bool,
     pub updated_at: i64,
     pub pending_staged: Vec<StagedEditRow>,
 }
@@ -387,6 +390,9 @@ pub struct EntryFilter {
     pub only_conflicts: bool,
     pub only_qa_issues: bool,
     pub only_bookmarked: bool,
+    /// Скрыть строки, которых больше нет в файлах на диске.
+    #[serde(default)]
+    pub exclude_missing: bool,
     pub offset: Option<usize>,
     pub limit: Option<usize>,
 }
@@ -403,6 +409,12 @@ pub struct ImportReport {
     /// и внешние изменения на диске — импорт их пропустил, сохранив локальные правки.
     #[serde(default)]
     pub conflicts: Vec<String>,
+    /// Файлы не в UTF-8: импорт их пропустил, чтобы не испортить содержимое.
+    #[serde(default)]
+    pub encoding_errors: Vec<String>,
+    /// Сколько строк впервые помечено как исчезнувшие из файлов на диске.
+    #[serde(default)]
+    pub entries_missing: usize,
 }
 
 /// Причина пропуска реплики при экспорте в `game/tl/<lang>/*.rpy`.
@@ -435,6 +447,23 @@ pub struct ExportFileReport {
     pub skipped_entries: Vec<ExportSkippedEntry>,
 }
 
+/// Почему файл целиком не удалось синхронизировать.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFailReason {
+    ExternalModified,
+    InvalidEncoding,
+    Other,
+}
+
+/// Файл, который не удалось синхронизировать (остальные файлы при этом записываются).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportFailedFile {
+    pub rel_tl_path: String,
+    pub reason: ExportFailReason,
+    pub message: String,
+}
+
 /// Отчёт экспорта в `game/tl/<lang>/`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ExportReport {
@@ -442,6 +471,15 @@ pub struct ExportReport {
     pub entries_written: usize,
     #[serde(default)]
     pub skipped_entries: Vec<ExportSkippedEntry>,
+    #[serde(default)]
+    pub failed_files: Vec<ExportFailedFile>,
+}
+
+impl ExportReport {
+    /// Все файлы записаны полностью, без пропусков и ошибок.
+    pub fn is_complete(&self) -> bool {
+        self.skipped_entries.is_empty() && self.failed_files.is_empty()
+    }
 }
 
 /// Описание конфликта при попытке откатить чекпоинт поверх более свежих правок.

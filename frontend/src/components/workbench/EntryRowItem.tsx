@@ -148,6 +148,14 @@ export const EntryRowItem = memo(function EntryRowItem({
         <div className="entry-meta-col">
           <div className="entry-meta-top">
             <span className="entry-num">#{entry.order_index + 1}</span>
+            {entry.missing_on_disk && (
+              <span
+                className="badge warn"
+                title="Этой строки больше нет в файле игры. Перевод сохранён в базе и вернётся, если строка появится снова."
+              >
+                нет на диске
+              </span>
+            )}
             <button
               type="button"
               className="icon-btn"

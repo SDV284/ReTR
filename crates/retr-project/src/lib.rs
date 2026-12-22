@@ -127,7 +127,8 @@ impl ProjectDb {
                     COALESCE(SUM(CASE WHEN review_status = 'approved' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN qa_status = 'warning' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN qa_status = 'error' THEN 1 ELSE 0 END), 0)
-             FROM entries",
+             FROM entries
+             WHERE missing_on_disk = 0",
             [],
             |r| {
                 Ok((
@@ -182,12 +183,12 @@ impl ProjectDb {
     pub fn list_files(&self) -> Result<Vec<FileSummary>> {
         let mut stmt = self.conn.prepare(
             "SELECT f.id, f.rel_tl_path, f.source_rpy_path, f.disk_sha256, f.dirty_export,
-                    (SELECT COUNT(*) FROM entries e WHERE e.file_id = f.id) AS total,
-                    (SELECT COUNT(*) FROM entries e WHERE e.file_id = f.id AND e.review_status = 'untranslated') AS untran,
+                    (SELECT COUNT(*) FROM entries e WHERE e.file_id = f.id AND e.missing_on_disk = 0) AS total,
+                    (SELECT COUNT(*) FROM entries e WHERE e.file_id = f.id AND e.missing_on_disk = 0 AND e.review_status = 'untranslated') AS untran,
                     (SELECT COUNT(DISTINCT s.entry_id) FROM staged_edits s
                         JOIN entries e ON e.id = s.entry_id
                         WHERE e.file_id = f.id AND s.state = 'pending') AS staged,
-                    (SELECT COUNT(*) FROM entries e WHERE e.file_id = f.id AND e.qa_status != 'ok') AS qa_issues
+                    (SELECT COUNT(*) FROM entries e WHERE e.file_id = f.id AND e.missing_on_disk = 0 AND e.qa_status != 'ok') AS qa_issues
              FROM files f
              ORDER BY f.rel_tl_path ASC",
         )?;
@@ -213,12 +214,12 @@ impl ProjectDb {
     pub fn list_scenes(&self, file_id: Option<i64>) -> Result<Vec<SceneSummary>> {
         let sql = if file_id.is_some() {
             "SELECT e.file_id, f.rel_tl_path, e.scene_label,
-                    COUNT(*) AS total,
-                    SUM(CASE WHEN e.review_status = 'untranslated' THEN 1 ELSE 0 END) AS untran,
+                    SUM(CASE WHEN e.missing_on_disk = 0 THEN 1 ELSE 0 END) AS total,
+                    SUM(CASE WHEN e.review_status = 'untranslated' AND e.missing_on_disk = 0 THEN 1 ELSE 0 END) AS untran,
                     (SELECT COUNT(DISTINCT s.entry_id) FROM staged_edits s
                         JOIN entries e2 ON e2.id = s.entry_id
                         WHERE e2.file_id = e.file_id AND e2.scene_label IS e.scene_label AND s.state = 'pending') AS staged,
-                    SUM(CASE WHEN e.qa_status != 'ok' THEN 1 ELSE 0 END) AS qa_issues
+                    SUM(CASE WHEN e.qa_status != 'ok' AND e.missing_on_disk = 0 THEN 1 ELSE 0 END) AS qa_issues
              FROM entries e
              JOIN files f ON f.id = e.file_id
              WHERE e.file_id = ?1
@@ -226,12 +227,12 @@ impl ProjectDb {
              ORDER BY MIN(e.order_index) ASC"
         } else {
             "SELECT e.file_id, f.rel_tl_path, e.scene_label,
-                    COUNT(*) AS total,
-                    SUM(CASE WHEN e.review_status = 'untranslated' THEN 1 ELSE 0 END) AS untran,
+                    SUM(CASE WHEN e.missing_on_disk = 0 THEN 1 ELSE 0 END) AS total,
+                    SUM(CASE WHEN e.review_status = 'untranslated' AND e.missing_on_disk = 0 THEN 1 ELSE 0 END) AS untran,
                     (SELECT COUNT(DISTINCT s.entry_id) FROM staged_edits s
                         JOIN entries e2 ON e2.id = s.entry_id
                         WHERE e2.file_id = e.file_id AND e2.scene_label IS e.scene_label AND s.state = 'pending') AS staged,
-                    SUM(CASE WHEN e.qa_status != 'ok' THEN 1 ELSE 0 END) AS qa_issues
+                    SUM(CASE WHEN e.qa_status != 'ok' AND e.missing_on_disk = 0 THEN 1 ELSE 0 END) AS qa_issues
              FROM entries e
              JOIN files f ON f.id = e.file_id
              GROUP BY e.file_id, e.scene_label
@@ -351,6 +352,9 @@ impl ProjectDb {
         if filter.only_bookmarked {
             clauses.push("e.bookmarked != 0".to_string());
         }
+        if filter.exclude_missing {
+            clauses.push("e.missing_on_disk = 0".to_string());
+        }
 
         let where_sql = if clauses.is_empty() {
             String::new()
@@ -367,7 +371,8 @@ impl ProjectDb {
         let sql = format!(
             "SELECT e.id, e.file_id, e.order_index, e.tl_id, e.block_kind, e.scene_label,
                     e.speaker_tag, e.original_text, e.current_text, e.rev, e.context_json,
-                    e.review_status, e.qa_status, e.qa_json, e.bookmarked, e.updated_at
+                    e.review_status, e.qa_status, e.qa_json, e.bookmarked, e.updated_at,
+                    e.missing_on_disk
              FROM entries e
              {where_sql}
              ORDER BY e.file_id ASC, e.order_index ASC
@@ -393,7 +398,8 @@ impl ProjectDb {
         let mut stmt = self.conn.prepare(
             "SELECT e.id, e.file_id, e.order_index, e.tl_id, e.block_kind, e.scene_label,
                     e.speaker_tag, e.original_text, e.current_text, e.rev, e.context_json,
-                    e.review_status, e.qa_status, e.qa_json, e.bookmarked, e.updated_at
+                    e.review_status, e.qa_status, e.qa_json, e.bookmarked, e.updated_at,
+                    e.missing_on_disk
              FROM entries_fts f
              JOIN entries e ON e.id = f.rowid
              WHERE entries_fts MATCH ?1
@@ -425,7 +431,8 @@ impl ProjectDb {
             .query_row(
                 "SELECT e.id, e.file_id, e.order_index, e.tl_id, e.block_kind, e.scene_label,
                         e.speaker_tag, e.original_text, e.current_text, e.rev, e.context_json,
-                        e.review_status, e.qa_status, e.qa_json, e.bookmarked, e.updated_at
+                        e.review_status, e.qa_status, e.qa_json, e.bookmarked, e.updated_at,
+                    e.missing_on_disk
                  FROM entries e
                  WHERE e.id = ?1",
                 [entry_id],
@@ -541,6 +548,7 @@ fn map_entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
         qa_issues,
         bookmarked: r.get::<_, i64>(14)? != 0,
         updated_at: r.get(15)?,
+        missing_on_disk: r.get::<_, i64>(16)? != 0,
         pending_staged: Vec::new(),
     })
 }

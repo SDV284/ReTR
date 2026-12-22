@@ -225,6 +225,8 @@ export interface EntryRow {
   qa_status: QaStatus;
   qa_issues: QaIssue[];
   bookmarked: boolean;
+  /** Блока больше нет в tl/*.rpy: перевод хранится в базе, но на диск не пишется. */
+  missing_on_disk?: boolean;
   updated_at: number;
   pending_staged: StagedEditRow[];
 }
@@ -239,6 +241,7 @@ export interface EntryFilter {
   only_conflicts: boolean;
   only_qa_issues: boolean;
   only_bookmarked: boolean;
+  exclude_missing?: boolean;
   offset?: number | null;
   limit?: number | null;
 }
@@ -362,6 +365,8 @@ export interface ImportReport {
   entries_updated: number;
   characters_seeded: number;
   conflicts?: string[];
+  encoding_errors?: string[];
+  entries_missing?: number;
 }
 
 export interface TlPrepReport {
@@ -392,10 +397,19 @@ export interface ExportSkippedEntry {
   reason: ExportSkipReason;
 }
 
+export type ExportFailReason = "external_modified" | "invalid_encoding" | "other";
+
+export interface ExportFailedFile {
+  rel_tl_path: string;
+  reason: ExportFailReason;
+  message: string;
+}
+
 export interface ExportReport {
   files_exported: number;
   entries_written: number;
   skipped_entries?: ExportSkippedEntry[];
+  failed_files?: ExportFailedFile[];
 }
 
 export interface RetrProjectState {
@@ -409,6 +423,7 @@ export interface RetrProjectState {
   files: FileSummary[];
   checkpoints: CheckpointRow[];
   external_modified: string[];
+  import_encoding_errors?: string[];
 }
 
 export interface RecentProjectSummary {

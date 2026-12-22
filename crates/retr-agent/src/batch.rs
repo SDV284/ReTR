@@ -115,6 +115,7 @@ pub fn plan_batch_chunks(
         } else {
             None
         },
+        exclude_missing: true,
         ..Default::default()
     })?;
 

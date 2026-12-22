@@ -28,6 +28,8 @@ pub struct ActiveRetrProject {
     pub db_path: PathBuf,
     pub tl_dir: PathBuf,
     pub db: ProjectDb,
+    /// Файлы не в UTF-8, пропущенные первичным импортом при открытии.
+    pub import_encoding_errors: Vec<String>,
 }
 
 impl ActiveRetrProject {
@@ -49,6 +51,8 @@ pub struct RetrProjectState {
     pub files: Vec<FileSummary>,
     pub checkpoints: Vec<CheckpointRow>,
     pub external_modified: Vec<String>,
+    #[serde(default)]
+    pub import_encoding_errors: Vec<String>,
 }
 
 /// Элемент списка недавних проектов в боковой панели Agent Focus.
@@ -264,6 +268,7 @@ fn build_state_snapshot(proj: &ActiveRetrProject) -> Result<RetrProjectState, Ap
         files,
         checkpoints,
         external_modified,
+        import_encoding_errors: proj.import_encoding_errors.clone(),
     })
 }
 
@@ -280,6 +285,7 @@ fn open_project_sync(game_root: &Path, target_lang: &str) -> Result<ActiveRetrPr
     let _ = write_last_lang(game_root, target_lang);
 
     let ov = db.overview()?;
+    let mut import_encoding_errors = Vec::new();
     // Если языковая БД ещё пустая и на диске есть tl-файлы этого языка — импортируем их сразу.
     if ov.total_entries == 0 && dir_has_rpy_files(&tl_dir) {
         let ctx_opt = if context_path.is_file() {
@@ -287,7 +293,7 @@ fn open_project_sync(game_root: &Path, target_lang: &str) -> Result<ActiveRetrPr
         } else {
             None
         };
-        db.import_tl_dir(&tl_dir, ctx_opt)?;
+        import_encoding_errors = db.import_tl_dir(&tl_dir, ctx_opt)?.encoding_errors;
     }
 
     Ok(ActiveRetrProject {
@@ -297,6 +303,7 @@ fn open_project_sync(game_root: &Path, target_lang: &str) -> Result<ActiveRetrPr
         db_path,
         tl_dir,
         db,
+        import_encoding_errors,
     })
 }
 
@@ -723,7 +730,7 @@ pub async fn retr_accept_single(
         let auto_exported = if auto_export && report.accepted_count > 0 {
             proj.db
                 .export_dirty_files(&proj.tl_dir, false)
-                .map(|rep| rep.skipped_entries.is_empty())
+                .map(|rep| rep.is_complete())
                 .unwrap_or(false)
         } else {
             false
@@ -752,7 +759,7 @@ pub async fn retr_accept_scope(
         let auto_exported = if auto_export && report.accepted_count > 0 {
             proj.db
                 .export_dirty_files(&proj.tl_dir, false)
-                .map(|rep| rep.skipped_entries.is_empty())
+                .map(|rep| rep.is_complete())
                 .unwrap_or(false)
         } else {
             false

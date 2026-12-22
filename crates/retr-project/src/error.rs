@@ -71,6 +71,9 @@ pub enum ProjectError {
         actual_sha256: String,
     },
 
+    #[error("файл `{rel_tl_path}` не в кодировке UTF-8 — ReTR его не меняет. Пересохраните файл в UTF-8 и повторите импорт")]
+    InvalidEncoding { rel_tl_path: String },
+
     #[error("{}", format_rollback_conflicts(.conflicts))]
     RollbackConflict {
         checkpoint_id: i64,

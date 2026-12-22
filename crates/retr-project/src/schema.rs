@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::error::Result;
 
-pub const SCHEMA_VERSION: &str = "3";
+pub const SCHEMA_VERSION: &str = "4";
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS project_meta (
@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS entries (
     qa_status       TEXT NOT NULL DEFAULT 'ok',
     qa_json         TEXT NOT NULL DEFAULT '[]',
     bookmarked      INTEGER NOT NULL DEFAULT 0,
+    missing_on_disk INTEGER NOT NULL DEFAULT 0,
     updated_at      INTEGER NOT NULL,
     UNIQUE(file_id, tl_id, order_index)
 );
@@ -287,6 +288,20 @@ pub fn configure_and_migrate(conn: &Connection) -> Result<()> {
     if !session_cols.iter().any(|c| c == "compacted_until_msg_id") {
         conn.execute(
             "ALTER TABLE chat_sessions ADD COLUMN compacted_until_msg_id INTEGER",
+            [],
+        )?;
+    }
+    // Миграция v3 -> v4: признак строки, блок которой исчез из `tl/*.rpy`.
+    let has_missing_col: bool = {
+        let mut stmt = conn.prepare("PRAGMA table_info(entries)")?;
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        cols.iter().any(|c| c == "missing_on_disk")
+    };
+    if !has_missing_col {
+        conn.execute(
+            "ALTER TABLE entries ADD COLUMN missing_on_disk INTEGER NOT NULL DEFAULT 0",
             [],
         )?;
     }

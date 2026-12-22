@@ -20,6 +20,7 @@ import type {
   EntryAttachment,
   EntryFilter,
   EntryRow,
+  ExportFailedFile,
   ExportSkippedEntry,
   GlossaryTermInput,
   HarnessAuthEvent,
@@ -269,6 +270,30 @@ function formatSkippedEntriesSummary(skipped: ExportSkippedEntry[]): string {
   return `Пропущено реплик при Sync: ${skipped.length} (${preview}${more}). Файл остался несинхронизированным.`;
 }
 
+function previewPaths(paths: string[]): string {
+  const more = paths.length > 3 ? ` и ещё ${paths.length - 3}` : "";
+  return `${paths.slice(0, 3).join(", ")}${more}`;
+}
+
+function formatFailedFilesSummary(failed: ExportFailedFile[]): string {
+  const parts: string[] = [];
+  const pathsOf = (reason: ExportFailedFile["reason"]) =>
+    failed.filter((f) => f.reason === reason).map((f) => f.rel_tl_path);
+  const external = pathsOf("external_modified");
+  if (external.length > 0) parts.push(`изменены вне ReTR: ${previewPaths(external)}`);
+  const encoding = pathsOf("invalid_encoding");
+  if (encoding.length > 0) parts.push(`не в UTF-8: ${previewPaths(encoding)}`);
+  const other = failed.filter((f) => f.reason === "other");
+  if (other.length > 0) {
+    parts.push(`ошибка записи: ${previewPaths(other.map((f) => `${f.rel_tl_path} (${f.message})`))}`);
+  }
+  return `Не синхронизировано файлов: ${failed.length} (${parts.join("; ")}).`;
+}
+
+function formatEncodingErrors(paths: string[]): string {
+  return `Файлы не в UTF-8 пропущены при импорте (${paths.length}): ${previewPaths(paths)}. Пересохраните их в UTF-8 и подготовьте проект заново.`;
+}
+
 function errMsg(e: unknown): string {
   return e instanceof IpcError ? e.message : String(e);
 }
@@ -295,6 +320,8 @@ function buildEntryFilter(
     only_conflicts: preset === "conflicts",
     only_qa_issues: preset === "qa",
     only_bookmarked: preset === "bookmarked",
+    // Счётчики не учитывают исчезнувшие с диска строки, поэтому рабочие фильтры их тоже скрывают.
+    exclude_missing: preset === "untranslated" || preset === "qa",
     offset: null,
     limit: null,
   };
@@ -981,6 +1008,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         ],
       });
       syncBackendUnsavedState(get());
+      const badEncoding = state.import_encoding_errors ?? [];
+      if (badEncoding.length > 0) {
+        useUiStore.getState().pushToast("error", formatEncodingErrors(badEncoding));
+      }
       await Promise.all([
         get().loadRecentProjects(),
         get().loadBible(),
@@ -1822,6 +1853,13 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         return { status: "error", message: "Активный проект изменился во время синхронизации." };
       }
       const skipped = res.report.skipped_entries ?? [];
+      const failed = res.report.failed_files ?? [];
+      const problems = [
+        failed.length > 0 ? formatFailedFilesSummary(failed) : "",
+        skipped.length > 0 ? formatSkippedEntriesSummary(skipped) : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
       set((s) => ({
         lastExportSkipped: skipped,
         project: s.project
@@ -1836,17 +1874,25 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ...s.activityFeed,
           mkActivity(
             "system",
-            skipped.length > 0
-              ? `${formatSkippedEntriesSummary(skipped)} Записано строк: ${res.report.entries_written}.`
+            problems
+              ? `${problems} Записано строк: ${res.report.entries_written}.`
               : `Синхронизация в game/tl/ завершена: обновлено файлов ${res.report.files_exported}, записано строк ${res.report.entries_written}.`,
             ["export_tl"],
           ),
         ],
       }));
-      if (skipped.length > 0) {
-        const msg = formatSkippedEntriesSummary(skipped);
+      if (failed.some((f) => f.reason === "external_modified")) {
+        const msg = `${problems} Проверьте внешние изменения или подтвердите перезапись.`;
         useUiStore.getState().pushToast("warning", msg);
-        return { status: "skipped", message: msg, skippedEntries: skipped };
+        return { status: "conflict", message: msg };
+      }
+      if (failed.length > 0) {
+        useUiStore.getState().pushToast("error", problems);
+        return { status: "error", message: problems };
+      }
+      if (skipped.length > 0) {
+        useUiStore.getState().pushToast("warning", problems);
+        return { status: "skipped", message: problems, skippedEntries: skipped };
       }
       if (countDirtyManualDrafts(get()) > 0 || get().pendingDraftSavesCount > 0) {
         const msg = "Во время синхронизации появились новые несохранённые правки — повторите Sync.";
@@ -1988,6 +2034,19 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         .pushToast(
           "warning",
           `При импорте обнаружены конфликты с локальными правками (${tlRep.import_report.conflicts.length}): ${tlRep.import_report.conflicts.slice(0, 3).join(", ")}. Локальные изменения сохранены.`,
+        );
+    }
+    const encodingErrors = tlRep?.import_report?.encoding_errors ?? [];
+    if (encodingErrors.length > 0) {
+      useUiStore.getState().pushToast("error", formatEncodingErrors(encodingErrors));
+    }
+    const missingCount = tlRep?.import_report?.entries_missing ?? 0;
+    if (missingCount > 0) {
+      useUiStore
+        .getState()
+        .pushToast(
+          "warning",
+          `Строк больше нет в файлах игры: ${missingCount}. Их переводы сохранены в базе и отмечены «нет на диске».`,
         );
     }
     const projectName = cur.gameRoot.split(/[\\/]/).filter(Boolean).pop() ?? cur.gameRoot;

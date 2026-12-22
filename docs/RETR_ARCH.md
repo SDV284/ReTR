@@ -87,8 +87,8 @@
    - запускает `retr-unrpyc` пачками (с `CREATE_NO_WINDOW` на Windows) для генерации недостающих `game/tl/<lang>/*.rpy` (merge-семантика — существующие переводы не затираются) и `.retr/cache/context.json`;
    - `retr-project::import` индексирует `tl`-файлы, привязывает AST-ремарки и `Character(...)` и вычисляет `disk_sha256`.
 2. При синхронизации (`export_tl` в `crates/retr-project/src/export.rs`):
-   - сверяется `disk_sha256` файла; при внешнем изменении без `force_overwrite_external` возвращается `E_CONFLICT`;
-   - сопоставление строк идёт по `tl_id` (и по `original_text` для `strings`), что защищает от сдвига строк при `force_overwrite_external = true`; несопоставленные или неоднозначные строки попадают в `skipped_entries` и не снимают `dirty_export` файла;
+   - сверяется `disk_sha256` файла; файл с внешним изменением (без `force_overwrite_external`), не в UTF-8 или с ошибкой записи попадает в `failed_files` и не мешает остальным;
+   - сопоставление строк идёт по `tl_id` (и по `original_text` для `strings`), что защищает от сдвига строк при `force_overwrite_external = true`; несопоставленные или неоднозначные строки попадают в `skipped_entries` и не снимают `dirty_export` файла; строка, которой нет в файле, сообщается один раз, получает `missing_on_disk` и следующий Sync не блокирует;
    - модифицируются только изменённые span'ы через `rpy-core`, запись выполняется атомарно через уникальный temp-файл с запретом записи в symlink.
 
 ---
@@ -98,7 +98,7 @@
 ### 4.1. Основные таблицы SQLite (WAL, `foreign_keys = ON`)
 - **`project_meta`** — `schema_version`, `game_root`, `source_lang`, `target_lang`, `style_rules_md`, `bible_write_policy`, `last_exported_at`.
 - **`files`** — индекс `game/tl/<lang>/*.rpy` (`rel_tl_path`, `source_rpy_path`, `disk_sha256`, `dirty_export`).
-- **`entries`** (Слой 1) — `file_id`, `order_index`, `tl_id`, `block_kind`, `scene_label`, `speaker_tag`, `original_text`, `current_text`, `rev`, `context_json`, `review_status` (`untranslated | draft | ai_reviewed | approved`), `qa_status` (`ok | warning | error`), `qa_json`, `bookmarked` + виртуальная таблица FTS5.
+- **`entries`** (Слой 1) — `file_id`, `order_index`, `tl_id`, `block_kind`, `scene_label`, `speaker_tag`, `original_text`, `current_text`, `rev`, `context_json`, `review_status` (`untranslated | draft | ai_reviewed | approved`), `qa_status` (`ok | warning | error`), `qa_json`, `bookmarked`, `missing_on_disk` (блок исчез из файла: перевод хранится, но не экспортируется, не входит в счётчики и пакетный перевод) + виртуальная таблица FTS5.
 - **`staged_edits`** (Слой 2) — `entry_id`, `run_id`, `base_rev`, `proposed_text`, `reason`, `qa_status`, `qa_json`, `state` (`pending | accepted | rejected | superseded`).
 - **`characters`**, **`glossary`** — Библия перевода (карточки персонажей с `addressing_json`, глоссарий с `forbidden_json`).
 - **`checkpoints`**, **`checkpoint_deltas`**, **`bible_revisions`** — транзакционные снимки для отката в 1 клик как мерджей реплик, так и правок Библии/QA-правил (группировка изменений Библии по `run_id`).
