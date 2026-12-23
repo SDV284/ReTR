@@ -8,6 +8,7 @@ import {
   inferHarnessKind,
   makeNewHarnessProfile,
   presetForKind,
+  worksWithoutLogin,
 } from "../../utils/harnessPresets";
 import { Wordmark } from "../brand/Wordmark";
 import { HarnessAuthBox } from "../common/HarnessAuthBox";
@@ -101,7 +102,9 @@ function CliWizardDialog() {
     }
     const hasExplicitSource = Boolean(activeHarnessId || activeEndpointId);
     if (!openApiSettings && !hasExplicitSource) {
-      const firstReady = harnesses.find((h) => h.installed && h.auth_status === "authenticated");
+      const firstReady =
+        harnesses.find((h) => h.installed && h.auth_status === "authenticated") ??
+        harnesses.find((h) => h.installed && worksWithoutLogin(h));
       if (firstReady) {
         await setActiveHarness(firstReady.id);
       }
@@ -328,7 +331,7 @@ function CliWizardDialog() {
                     const kind = inferHarnessKind(h);
                     const authUi = harnessAuthState[h.id];
                     const badge = h.installed
-                      ? authStatusBadge(h.auth_status)
+                      ? authStatusBadge(h.auth_status, worksWithoutLogin(h))
                       : { label: "✕ Не установлен", cls: "err" as const };
                     const isActive = activeHarnessId === h.id;
 

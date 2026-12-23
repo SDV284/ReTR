@@ -9,7 +9,9 @@ import {
   isExperimentalHarnessKind,
   makeNewHarnessProfile,
   presetForKind,
+  worksWithoutLogin,
 } from "../../utils/harnessPresets";
+import { useModelLabel } from "../agent/useModelLabel";
 import { HarnessAuthBox } from "../common/HarnessAuthBox";
 import { IconTrash, IconSync, IconCheck } from "../common/Icons";
 import { SettingIcon, confirmRemoval } from "./controls";
@@ -50,6 +52,7 @@ export function CliConnections({ manage }: { manage: boolean }) {
   const deleteHarness = useRetrStore((s) => s.deleteHarness);
   const checkHarnessAuth = useRetrStore((s) => s.checkHarnessAuth);
   const loginHarness = useRetrStore((s) => s.loginHarness);
+  const modelLabel = useModelLabel();
   const cancelHarnessLogin = useRetrStore((s) => s.cancelHarnessLogin);
   const logoutHarness = useRetrStore((s) => s.logoutHarness);
   const fetchHarnessModels = useRetrStore((s) => s.fetchHarnessModels);
@@ -148,7 +151,7 @@ export function CliConnections({ manage }: { manage: boolean }) {
     const loadErr = harnessModelsError[h.id] ?? null;
     const authUi = harnessAuthState[h.id];
     const authBadge = h.installed
-      ? authStatusBadge(h.auth_status)
+      ? authStatusBadge(h.auth_status, worksWithoutLogin(h))
       : { label: "✕ Не установлен", cls: "err" as const };
     const isExp = isExperimentalHarnessKind(inferHarnessKind(h));
     const filteredModels = loaded.filter((m) => {
@@ -170,7 +173,7 @@ export function CliConnections({ manage }: { manage: boolean }) {
           <div className="source-name">
             <strong title={h.name}>{h.name}</strong>
             <span>
-              {driverKindLabel(h.driver_kind)} · {h.default_model || "Модель CLI"}
+              {driverKindLabel(h.driver_kind)} · {h.default_model ? modelLabel(h.default_model, h.id) : "Модель CLI"}
               {isExp ? " · Экспериментальный" : ""}
             </span>
           </div>
@@ -331,8 +334,8 @@ export function CliConnections({ manage }: { manage: boolean }) {
               {h.binary_path ?? "Не найден в PATH"}
             </span>
             <div style={{ display: "inline-flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
-              <span className="hud-mono">
-                {h.default_model ? h.default_model : "модель: по умолчанию"}
+              <span title={h.default_model || undefined}>
+                {h.default_model ? modelLabel(h.default_model, h.id) : "модель: по умолчанию"}
               </span>
               <span
                 className={`badge ${h.strict_isolation ? "ok" : "warn"}`}

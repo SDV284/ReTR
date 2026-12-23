@@ -138,10 +138,21 @@ export function makeNewHarnessProfile(
   };
 }
 
-export function authStatusBadge(status?: HarnessAuthStatus): {
+/** OpenCode работает и без аккаунта: с бесплатными моделями Zen и локальными серверами. */
+export function worksWithoutLogin(h: Pick<HarnessDetectedInfo, "id" | "kind" | "driver_kind">): boolean {
+  return inferHarnessKind(h) === "opencode";
+}
+
+export function authStatusBadge(
+  status?: HarnessAuthStatus,
+  loginOptional = false,
+): {
   label: string;
   cls: "ok" | "warn" | "err" | "";
 } {
+  if (loginOptional && status === "unauthenticated") {
+    return { label: "Без входа", cls: "" };
+  }
   switch (status) {
     case "authenticated":
       return { label: "✓ Авторизован", cls: "ok" };

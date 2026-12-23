@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { HarnessDetectedInfo, Settings } from "../../api/types";
+import { HarnessAuthBox } from "../common/HarnessAuthBox";
 import { OnboardingWizard } from "./OnboardingWizard";
 import { useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
@@ -8,6 +9,7 @@ import { useSettingsStore } from "../../store/settings";
 const mocks = vi.hoisted(() => ({
   retrHarnessesDetect: vi.fn(),
   settingsSet: vi.fn(),
+  retrHarnessAuthSubmitInput: vi.fn(),
 }));
 
 vi.mock("../../api/ipc", () => ({
@@ -122,5 +124,40 @@ describe("OnboardingWizard active source", () => {
     fireEvent.click(screen.getByTestId("onboarding-finish-btn"));
     await waitFor(() => expect(setActiveHarness).toHaveBeenCalledWith("opencode"));
     await waitFor(() => expect(mocks.settingsSet).toHaveBeenCalledWith({ onboarding_completed: true }));
+  });
+});
+
+describe("Claude Code login", () => {
+  it("shows the code field and sends the pasted code", async () => {
+    mocks.retrHarnessAuthSubmitInput.mockResolvedValue(undefined);
+    const url = "https://claude.ai/oauth/authorize?x";
+    useRetrStore.setState({ harnessAuthState: {} } as never);
+    const emit = (state: "running" | "awaiting_input", needsInput: boolean) =>
+      useRetrStore.getState().handleHarnessAuthEvent({
+        harness_id: "claude",
+        state,
+        message: "Вход",
+        url: needsInput ? url : null,
+        needs_input: needsInput,
+        auth: null,
+      });
+    const Box = () => (
+      <HarnessAuthBox
+        harnessId="claude"
+        authUi={useRetrStore((s) => s.harnessAuthState.claude)}
+      />
+    );
+    render(<Box />);
+    act(() => emit("running", false));
+    expect(screen.queryByTestId("harness-auth-code-input-claude")).toBeNull();
+    act(() => emit("awaiting_input", true));
+    fireEvent.change(screen.getByTestId("harness-auth-code-input-claude"), {
+      target: { value: " abc#xyz " },
+    });
+    fireEvent.click(screen.getByTestId("harness-auth-code-submit-claude"));
+    await waitFor(() =>
+      expect(mocks.retrHarnessAuthSubmitInput).toHaveBeenCalledWith("claude", "abc#xyz"),
+    );
+    await waitFor(() => expect(screen.queryByTestId("harness-auth-code-input-claude")).toBeNull());
   });
 });

@@ -280,6 +280,16 @@ async fn opencode_acp_local_model_and_mcp() {
         if sid.is_some() {
             assert_eq!(turn.external_session_id, sid);
         }
+        // Инструменты сервер вызывает только в первом ходе.
+        if sid.is_none() {
+            assert!(
+                turn.timeline_blocks
+                    .iter()
+                    .any(|b| b["name"] == "stage_edits" && b["ok"] == true),
+                "{:?}",
+                turn.timeline_blocks
+            );
+        }
         sid = turn.external_session_id;
         assert!(sid.is_some());
         let row = db.get_entry(entry).unwrap();

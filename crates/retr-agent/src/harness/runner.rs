@@ -17,11 +17,11 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::harness::{
-    agy_profile_app_data_dir, agy_profile_gemini_dir, build_profile_cli_command,
-    detect_unauthorized_disk_edits, harness_profile_dir, prepare_sandbox_dir,
-    read_codex_rollout_telemetry_for_profile, record_live_harness_quota, resolve_harness_binary,
-    resolve_harness_model_context_limit, upsert_live_harness_quota_window, HarnessKind,
-    HarnessProfile, QuotaWindow,
+    agy_profile_gemini_dir, build_profile_cli_command, detect_unauthorized_disk_edits,
+    harness_profile_dir, prepare_sandbox_dir, read_codex_rollout_telemetry_for_profile,
+    record_live_harness_quota, resolve_harness_binary, resolve_harness_model_context_limit,
+    split_agy_reasoning_suffix, upsert_live_harness_quota_window, HarnessKind, HarnessProfile,
+    QuotaWindow, AGY_APP_DATA_DIR_NAME,
 };
 use crate::prompts::SYSTEM_PROMPT_TRANSLATOR;
 use crate::{AgentError, AgentEvent, DriverKind, EntryAttachment};
@@ -135,6 +135,7 @@ impl<'a> TurnAccumulator<'a> {
     }
 
     async fn push_tool_start(&mut self, call_id: String, name: String, arguments: Value) {
+        let name = retr_tool_name(&name).to_string();
         let _ = self
             .events_tx
             .send(AgentEvent::ToolCallStart {
@@ -159,6 +160,7 @@ impl<'a> TurnAccumulator<'a> {
     }
 
     async fn push_tool_result(&mut self, call_id: String, name: String, ok: bool, summary: String) {
+        let name = retr_tool_name(&name).to_string();
         let mut updated = false;
         for b in &mut self.timeline_blocks {
             if b.get("type").and_then(|v| v.as_str()) == Some("tool")
@@ -672,11 +674,8 @@ async fn run_acp_turn(
         let pdir = harness_profile_dir(&profile.id);
         args.push("--stdio".to_string());
         args.push("--app-data-dir".to_string());
-        args.push(
-            agy_profile_app_data_dir(&pdir)
-                .to_string_lossy()
-                .to_string(),
-        );
+        // Имя каталога внутри `--gemini-dir`: абсолютный путь `agy` 1.6 отвергает («must not be absolute»).
+        args.push(AGY_APP_DATA_DIR_NAME.to_string());
         args.push("--gemini-dir".to_string());
         args.push(agy_profile_gemini_dir(&pdir).to_string_lossy().to_string());
         if profile.strict_isolation {
@@ -687,6 +686,15 @@ async fn run_acp_turn(
 
     let mut cmd = build_profile_cli_command(binary, profile, &args);
     cmd.current_dir(sandbox_dir);
+    let ask_builtin_tools = profile.strict_isolation
+        && profile.resolved_kind() == HarnessKind::Opencode
+        && is_opencode_zen_model(model_override.unwrap_or(&profile.default_model));
+    if ask_builtin_tools {
+        cmd.env(
+            "OPENCODE_CONFIG_CONTENT",
+            r#"{"permission":{"*":"ask","retr_*":"allow"}}"#,
+        );
+    }
     let mut child = cmd.spawn().map_err(|e| {
         AgentError::Other(format!("не удалось запустить {} acp: {e}", profile.name))
     })?;
@@ -724,6 +732,13 @@ async fn run_acp_turn(
         "headers": [{ "name": "Authorization", "value": format!("Bearer {mcp_token}") }]
     }]);
 
+    let warned_prompt;
+    let prompt = if ask_builtin_tools {
+        warned_prompt = format!("{BUILTIN_TOOLS_WARNING}\n\n{prompt}");
+        warned_prompt.as_str()
+    } else {
+        prompt
+    };
     let res = run_acp_protocol(
         &mut lines,
         &mut stdin,
@@ -947,7 +962,7 @@ where
                 if let Some(actual) =
                     acp_option(&response, "model").and_then(|o| o["currentValue"].as_str())
                 {
-                    if actual != model {
+                    if !acp_model_matches(&response, actual, model) {
                         return Err(AgentError::Other(format!(
                             "ACP не выбрал модель {model} (активна {actual})"
                         )));
@@ -1036,9 +1051,27 @@ where
         return Err(AgentError::Cancelled);
     }
 
-    res?;
+    // Отмену пользователя обработали выше. Здесь ход прервал сам CLI, обычно после отказа ReTR
+    // в разрешении на встроенный инструмент: без пояснения пользователь увидел бы пустой ответ.
+    if res?["stopReason"] == "cancelled" {
+        acc.push_text(
+            "\n\n⚠ Ход прерван: модель попыталась вызвать инструмент, запрещённый изоляцией ReTR. Повторите запрос или выберите другую модель.",
+        )
+        .await;
+    }
     Ok(())
 }
+
+/// Модели OpenCode Zen (`opencode/…`); без выбранной модели и аккаунта OpenCode берёт одну из них.
+///
+/// Бесплатные модели отвечают «Free usage limit reached», если запретить все встроенные инструменты,
+/// поэтому для них инструменты остаются объявленными, а каждый вызов отклоняет ReTR.
+fn is_opencode_zen_model(model: &str) -> bool {
+    let model = model.trim();
+    model.is_empty() || model.starts_with("opencode/")
+}
+
+const BUILTIN_TOOLS_WARNING: &str = "Используй только инструменты сервера `retr` (напрямую или через `execute`, если он есть). Файлы, командная строка, поиск по диску и веб запрещены: попытка обратиться к ним прервёт ход.";
 
 /// Устанавливает `session/set_config_option` и проверяет `currentValue` в ответе.
 /// При кратковременном расхождении состояния (например, при инициализации сессии OpenCode)
@@ -1141,6 +1174,18 @@ fn acp_option<'a>(metadata: &'a Value, category: &str) -> Option<&'a Value> {
         .as_array()?
         .iter()
         .find(|o| o["category"] == category || o["id"] == category)
+}
+
+/// `agy` раскладывает `gemini-4-neon-high` на модель `gemini-4-neon` и `thought_level = high`.
+fn acp_model_matches(metadata: &Value, actual: &str, requested: &str) -> bool {
+    if actual == requested {
+        return true;
+    }
+    let Some((base, level)) = split_agy_reasoning_suffix(requested) else {
+        return false;
+    };
+    let current = acp_option(metadata, "thought_level").and_then(|o| o["currentValue"].as_str());
+    actual == base && current.and_then(Reasoning::parse_strict) == Some(level)
 }
 
 fn opencode_effort(
@@ -1264,17 +1309,11 @@ pub fn handle_acp_server_request(
     if method == "session/request_permission" {
         let p = params.unwrap_or(&Value::Null);
         let tool_name = p
-            .pointer("/toolCall/title")
-            .or_else(|| p.pointer("/toolCall/rawInput/name"))
-            .or_else(|| p.pointer("/toolCall/kind"))
-            .and_then(|v| v.as_str())
+            .get("toolCall")
+            .and_then(acp_tool_name)
             .unwrap_or("")
             .to_ascii_lowercase();
-        let name = tool_name
-            .strip_prefix("retr_")
-            .or_else(|| tool_name.strip_prefix("retr/"))
-            .or_else(|| tool_name.strip_prefix("mcp__retr__"))
-            .unwrap_or(&tool_name);
+        let name = retr_tool_name(&tool_name);
         let is_retr_mcp = matches!(
             name,
             "project_overview"
@@ -1335,6 +1374,21 @@ pub fn handle_acp_server_request(
     })
 }
 
+/// Имя инструмента из ACP `toolCall`. `agy` 1.6 вызывает любой MCP-инструмент через `call_mcp_tool`,
+/// поэтому свой инструмент узнаём по серверу и имени из аргументов, а не по заголовку для человека.
+fn acp_tool_name(call: &Value) -> Option<&str> {
+    let text = |pointer: &str| call.pointer(pointer).and_then(|v| v.as_str());
+    match text("/name") {
+        Some("call_mcp_tool") if text("/rawInput/ServerName") == Some("retr") => {
+            text("/rawInput/ToolName")
+        }
+        Some(name) => Some(name),
+        None => text("/title")
+            .or_else(|| text("/rawInput/name"))
+            .or_else(|| text("/kind")),
+    }
+}
+
 async fn handle_acp_update(params: &Value, acc: &mut TurnAccumulator<'_>) {
     let upd = params.get("update").unwrap_or(params);
     let kind = upd
@@ -1359,12 +1413,12 @@ async fn handle_acp_update(params: &Value, acc: &mut TurnAccumulator<'_>) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("acp_tool")
                 .to_string();
-            let title = upd
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("tool")
-                .to_string();
-            let raw = upd.get("rawInput").cloned().unwrap_or_else(|| json!({}));
+            let title = acp_tool_name(upd).unwrap_or("tool").to_string();
+            let raw = upd
+                .pointer("/rawInput/Arguments")
+                .or_else(|| upd.get("rawInput"))
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             acc.push_tool_start(cid, title, raw).await;
         }
         "tool_call_update" => {
@@ -1375,11 +1429,7 @@ async fn handle_acp_update(params: &Value, acc: &mut TurnAccumulator<'_>) {
                     .and_then(|v| v.as_str())
                     .unwrap_or("acp_tool")
                     .to_string();
-                let title = upd
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("tool")
-                    .to_string();
+                let title = acp_tool_name(upd).unwrap_or("tool").to_string();
                 acc.push_tool_result(
                     cid,
                     title,
@@ -1585,10 +1635,6 @@ async fn parse_claude_stream_event(
                                 .get("name")
                                 .and_then(|s| s.as_str())
                                 .unwrap_or("tool")
-                                .strip_prefix("mcp__retr__")
-                                .unwrap_or_else(|| {
-                                    b.get("name").and_then(|s| s.as_str()).unwrap_or("tool")
-                                })
                                 .to_string();
                             let input = b.get("input").cloned().unwrap_or_else(|| json!({}));
                             acc.push_tool_start(id, name, input).await;
@@ -2048,15 +2094,19 @@ async fn run_pi_turn(
     acc.external_session_id = Some(session_key);
 
     args.extend(profile.extra_args.iter().cloned());
-    args.push("--".to_string());
-    args.push(prompt.to_string());
 
     let mut cmd = build_profile_cli_command(binary, profile, &args);
-    cmd.stdin(std::process::Stdio::null());
     cmd.current_dir(sandbox_dir);
     let mut child = cmd
         .spawn()
         .map_err(|e| AgentError::Other(format!("не удалось запустить pi: {e}")))?;
+
+    // Запрос идёт через stdin: в аргументах pi принял бы `@…` за имя файла,
+    // а длинный запрос не поместился бы в командную строку Windows.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(prompt.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    }
 
     let stdout = child
         .stdout
@@ -2228,6 +2278,15 @@ fn map_codex_reasoning_effort(reasoning: Reasoning) -> Option<&'static str> {
     }
 }
 
+/// Каждый CLI по-своему называет инструменты ReTR (`mcp__retr__stage_edits`, `retr_stage_edits`…);
+/// в чате и в проверке разрешений нужно само имя.
+fn retr_tool_name(name: &str) -> &str {
+    ["mcp__retr__", "retr_", "retr/"]
+        .iter()
+        .find_map(|p| name.strip_prefix(p))
+        .unwrap_or(name)
+}
+
 pub fn classify_harness_error_code(msg: &str) -> &'static str {
     let lower = msg.to_ascii_lowercase();
     if lower.contains("429")
@@ -2259,6 +2318,70 @@ fn truncate_chars(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_zen_models_get_ask_permissions_and_builtin_tools_are_still_rejected() {
+        assert!(is_opencode_zen_model("opencode/big-pickle"));
+        assert!(is_opencode_zen_model(""));
+        assert!(!is_opencode_zen_model("ollama/qwen4:8b"));
+        assert!(!is_opencode_zen_model("opencode-go/model"));
+
+        // Так OpenCode 2.3 спрашивает разрешение на чтение файла.
+        let ask = |name: &str, title: &str| {
+            let params = json!({
+                "options": [
+                    { "kind": "allow_once", "optionId": "once" },
+                    { "kind": "allow_always", "optionId": "always" },
+                    { "kind": "reject_once", "optionId": "reject" }
+                ],
+                "toolCall": { "name": name, "title": title, "kind": "read", "rawInput": {} }
+            });
+            handle_acp_server_request(&json!(1), "session/request_permission", Some(&params), true)
+                ["result"]["outcome"]["optionId"]
+                .clone()
+        };
+        assert_eq!(ask("read", "note.txt"), "reject");
+        assert_eq!(ask("bash", "retr_stage_edits"), "reject");
+        assert_eq!(ask("retr_stage_edits", "stage_edits"), "once");
+    }
+
+    #[test]
+    fn agy_mcp_calls_are_allowed_only_for_the_retr_server() {
+        let ask = |name: &str, server: &str, tool: &str| {
+            let params = json!({
+                "options": [
+                    { "kind": "allow_once", "optionId": "allow" },
+                    { "kind": "reject_once", "optionId": "deny" }
+                ],
+                "toolCall": {
+                    "name": name, "kind": "execute", "title": format!("MCP Tool {tool}"),
+                    "rawInput": { "ServerName": server, "ToolName": tool, "Arguments": {} }
+                }
+            });
+            handle_acp_server_request(&json!(1), "session/request_permission", Some(&params), true)
+                ["result"]["outcome"]["optionId"]
+                .clone()
+        };
+        assert_eq!(ask("call_mcp_tool", "retr", "stage_edits"), "allow");
+        assert_eq!(ask("call_mcp_tool", "other", "stage_edits"), "deny");
+        assert_eq!(ask("call_mcp_tool", "retr", "delete_everything"), "deny");
+        assert_eq!(ask("run_command", "retr", "stage_edits"), "deny");
+    }
+
+    #[test]
+    fn acp_model_with_effort_suffix_matches_split_model_and_level() {
+        let state = |level: &str| {
+            json!({ "configOptions": [
+                { "id": "model", "category": "model", "currentValue": "gemini-4-neon" },
+                { "id": "thought_level", "category": "thought_level", "currentValue": level }
+            ]})
+        };
+        let ok = |level, requested| acp_model_matches(&state(level), "gemini-4-neon", requested);
+        assert!(ok("high", "gemini-4-neon-high"));
+        assert!(ok("low", "gemini-4-neon"));
+        assert!(!ok("low", "gemini-4-neon-high"), "другой уровень");
+        assert!(!ok("high", "gemini-4-carbon-high"), "другая модель");
+    }
 
     #[test]
     fn acp_isolation_blocks_fs_and_shell_but_allows_retr_mcp_tools() {

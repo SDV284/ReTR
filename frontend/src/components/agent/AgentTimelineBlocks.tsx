@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { StreamBlock } from "../../store/retr";
 import { IconCheck, IconCopy, IconSparkles } from "../common/Icons";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { useModelLabel } from "./useModelLabel";
 
 interface ToolItem {
   id?: string;
@@ -232,6 +233,7 @@ export function AgentTimeline({
   copyText,
 }: AgentTimelineProps) {
   const [copied, setCopied] = useState(false);
+  const modelLabel = useModelLabel();
 
   useEffect(() => {
     if (!copied) return;
@@ -286,7 +288,7 @@ export function AgentTimeline({
           <strong className="msg-agent-author">ReTR</strong>
           {model && (
             <span className="msg-meta-model" title={`Модель ответа: ${model}`} data-testid="msg-model-label">
-              {model}
+              {modelLabel(model)}
             </span>
           )}
           {!isStreaming && durLabel && (
@@ -409,7 +411,7 @@ export function AgentTimeline({
             )}
             {model && (
               <span className="msg-meta-model" title={`Модель ответа: ${model}`} data-testid="msg-model-label">
-                {model}
+                {modelLabel(model)}
               </span>
             )}
           </div>

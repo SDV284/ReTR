@@ -16,6 +16,7 @@ import type {
 } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { buildModelOptions, protocolShortLabel } from "../../utils/endpointModels";
+import { worksWithoutLogin } from "../../utils/harnessPresets";
 
 export interface ModelPickerPopoverProps {
   compact?: boolean;
@@ -48,6 +49,10 @@ interface DisplayReasoningOption {
   desc: string;
   isDefault?: boolean;
   modelIdOverride?: string | null;
+}
+
+export function reasoningLabel(mode: ReasoningMode): string {
+  return REASONING_META[mode]?.label ?? mode;
 }
 
 export function reasoningShortLabel(mode: ReasoningMode): string {
@@ -798,7 +803,10 @@ export function ModelPickerPopover({
                       {harnesses.map((h) => {
                         const isActive = activeHarness?.id === h.id;
                         const dotClass = isActive ? "on" : h.installed ? "installed" : "";
-                        const unauth = h.installed && h.auth_status === "unauthenticated";
+                        const unauth =
+                          h.installed &&
+                          h.auth_status === "unauthenticated" &&
+                          !worksWithoutLogin(h);
                         return (
                           <button
                             key={h.id}

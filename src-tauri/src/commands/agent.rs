@@ -873,12 +873,13 @@ pub async fn retr_harness_auth_login<R: Runtime>(
         let app_cb = app_bg.clone();
         let hid_cb = hid.clone();
         let opened_browser = Arc::new(AtomicBool::new(false));
+        let open_browser = profile.resolved_kind().login_needs_browser_open();
         let res = run_harness_login(
             &profile,
             provider.as_deref(),
             Some(stdin_rx),
             move |line, url, needs_input| {
-                if needs_input {
+                if needs_input && open_browser {
                     if let Some(ref u) = url {
                         if !opened_browser.swap(true, Ordering::SeqCst) {
                             let _ = app_cb.opener().open_url(u, None::<&str>);

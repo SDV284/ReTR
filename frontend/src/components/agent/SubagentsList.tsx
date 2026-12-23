@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ChatSessionRow } from "../../api/types";
 import { type SessionStreamState, useRetrStore } from "../../store/retr";
+import { useModelLabel } from "./useModelLabel";
 import { IconBranch, IconChevronDown, IconChevronRight } from "../common/Icons";
 
 export function isSubagentRunning(
@@ -80,6 +81,8 @@ export function SubagentsList({
   const streamingBySession = useRetrStore((s) => s.streamingBySession);
   const cancelAgentTurn = useRetrStore((s) => s.cancelAgentTurn);
 
+  const modelLabel = useModelLabel();
+
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
 
   const sessionById = useMemo(() => {
@@ -148,7 +151,7 @@ export function SubagentsList({
                   ·
                 </span>
                 <span className="subagent-meta-model" title={`Модель: ${actualModel}`}>
-                  {actualModel}
+                  {modelLabel(actualModel, s.profile_id)}
                 </span>
               </>
             )}

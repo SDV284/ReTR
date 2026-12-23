@@ -3,6 +3,7 @@ import type { Settings, HarnessModelInfo, ModelSlot, ReasoningMode } from "../..
 import { useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
 import { buildModelOptions } from "../../utils/endpointModels";
+import { useModelLabel } from "../agent/useModelLabel";
 
 const REASONING_LABELS: Record<ReasoningMode, string> = {
   auto: "Авто",
@@ -45,6 +46,7 @@ export function AgentSettings({ settings }: { settings: Settings }) {
   const endpoints = useRetrStore((s) => s.endpoints);
   const endpointModels = useRetrStore((s) => s.endpointModels);
   const harnesses = useRetrStore((s) => s.harnesses);
+  const modelLabel = useModelLabel();
   const harnessModels = useRetrStore((s) => s.harnessModels);
   const harnessModelsLoading = useRetrStore((s) => s.harnessModelsLoading);
   const fetchHarnessModels = useRetrStore((s) => s.fetchHarnessModels);
@@ -347,7 +349,7 @@ export function AgentSettings({ settings }: { settings: Settings }) {
                     {hModelsLoading
                       ? "Загрузка моделей CLI…"
                       : slotHarness.default_model
-                        ? `По умолчанию (${slotHarness.default_model})`
+                        ? `По умолчанию (${modelLabel(slotHarness.default_model, slotHarness.id)})`
                         : "По умолчанию CLI"}
                   </option>
                   {slot.model &&

@@ -104,6 +104,17 @@ impl HarnessKind {
         }
     }
 
+    /// CLI ждёт код из браузера на stdin (`agy` — всегда, `claude` — если страница входа показала код).
+    fn login_accepts_code(self) -> bool {
+        matches!(self, HarnessKind::Antigravity | HarnessKind::ClaudeCode)
+    }
+
+    /// Ссылку входа должен открыть ReTR: `agy login --no-browser` сам браузер не открывает.
+    /// `claude auth login` открывает его сам, и второе окно не нужно.
+    pub fn login_needs_browser_open(self) -> bool {
+        self == HarnessKind::Antigravity
+    }
+
     /// Обратно-совместимое определение `HarnessKind` для старых профилей без поля `kind`.
     pub fn infer(id: &str, driver_kind: DriverKind) -> Self {
         let lower = id.trim().to_ascii_lowercase();
@@ -394,9 +405,12 @@ pub fn agy_profile_gemini_dir(dir: &Path) -> PathBuf {
     dir.join("home").join(".gemini")
 }
 
+/// Имя `appDataDir` внутри `.gemini` (так его принимает `agy acp --app-data-dir`).
+pub const AGY_APP_DATA_DIR_NAME: &str = "antigravity-cli";
+
 /// Единый путь `appDataDir` внутри изолированного профиля Antigravity (`agy login`, `agy usage`, `agy models`, `agy acp`).
 pub fn agy_profile_app_data_dir(dir: &Path) -> PathBuf {
-    agy_profile_gemini_dir(dir).join("antigravity-cli")
+    agy_profile_gemini_dir(dir).join(AGY_APP_DATA_DIR_NAME)
 }
 
 /// Создаёт структуру изолированного профиля для указанного `HarnessKind`.
@@ -553,6 +567,14 @@ pub fn build_profile_cli_command(
                 effective_args.push("-c".to_string());
                 effective_args.push("cli_auth_credentials_store=\"file\"".to_string());
             }
+            if profile.strict_isolation {
+                // Плагины и коннекторы ChatGPT для перевода не нужны. Кроме того, при старте Codex
+                // синхронизирует плагины через `git`, и этот процесс остаётся висеть после выхода CLI.
+                for feature in ["plugins", "remote_plugin", "apps"] {
+                    effective_args.push("-c".to_string());
+                    effective_args.push(format!("features.{feature}=false"));
+                }
+            }
             effective_args.extend(args.iter().cloned());
         }
         HarnessKind::Opencode => {
@@ -579,11 +601,11 @@ pub fn build_profile_cli_command(
     }
 
     let mut cmd = build_cli_command(binary, &effective_args);
+    for key in stripped_env_keys(kind) {
+        cmd.env_remove(key);
+    }
     if kind == HarnessKind::Opencode {
         cmd.current_dir(&dir);
-        for key in OPENCODE_STRIPPED_ENV_KEYS {
-            cmd.env_remove(key);
-        }
         if profile.strict_isolation && args.first().map(String::as_str) == Some("acp") {
             cmd.env(
                 "OPENCODE_CONFIG_CONTENT",
@@ -597,9 +619,9 @@ pub fn build_profile_cli_command(
     cmd
 }
 
-/// Переменные окружения хоста, которые должны очищаться для герметичной изоляции профилей OpenCode:
-/// внешние конфиги OpenCode и унаследованные облачные ключи провайдеров.
-pub const OPENCODE_STRIPPED_ENV_KEYS: &[&str] = &[
+/// Переменные окружения хоста, которые убираются для герметичной изоляции профилей: внешние конфиги
+/// OpenCode и ключи провайдеров. Иначе CLI тратил бы системный ключ вместо аккаунта из профиля ReTR.
+pub const STRIPPED_ENV_KEYS: &[&str] = &[
     "OPENCODE_CONFIG",
     "OPENCODE_CONFIG_DIR",
     "OPENCODE_CONFIG_CONTENT",
@@ -632,7 +654,59 @@ pub const OPENCODE_STRIPPED_ENV_KEYS: &[&str] = &[
     "GITHUB_TOKEN",
     "GH_TOKEN",
     "COPILOT_GITHUB_TOKEN",
+    // Claude Code, Codex, Antigravity
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_OAUTH_TOKEN",
+    "ANTHROPIC_IDENTITY_TOKEN_FILE",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CODEX_API_KEY",
+    "CODEX_ACCESS_TOKEN",
+    "GOOGLE_API_KEY",
+    // Остальные провайдеры pi
+    "AI_GATEWAY_API_KEY",
+    "ANT_LING_API_KEY",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "BASETEN_API_KEY",
+    "CLOUDFLARE_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "HF_TOKEN",
+    "KIMI_API_KEY",
+    "META_API_KEY",
+    "MINIMAX_API_KEY",
+    "MINIMAX_CN_API_KEY",
+    "MOONSHOT_API_KEY",
+    "NVIDIA_API_KEY",
+    "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+    "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+    "QWEN_TOKEN_PLAN_TEAM_API_KEY",
+    "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+    "RADIUS_API_KEY",
+    "TYPESAFE_API_KEY",
+    "XIAOMI_API_KEY",
+    "XIAOMI_TOKEN_PLAN_AMS_API_KEY",
+    "XIAOMI_TOKEN_PLAN_CN_API_KEY",
+    "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
+    "ZAI_API_KEY",
+    "ZAI_CODING_CN_API_KEY",
 ];
+
+/// Из-за этих переменных OpenCode и pi показывают платные модели Google Vertex без всякого входа.
+/// Antigravity они могут быть нужны для рабочего аккаунта Google.
+const VERTEX_ENV_KEYS: &[&str] = &[
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_VERTEX_PROJECT",
+    "GCP_PROJECT",
+    "GCLOUD_PROJECT",
+];
+
+fn stripped_env_keys(kind: HarnessKind) -> impl Iterator<Item = &'static str> {
+    let vertex = if kind == HarnessKind::Antigravity {
+        &[]
+    } else {
+        VERTEX_ENV_KEYS
+    };
+    STRIPPED_ENV_KEYS.iter().chain(vertex).copied()
+}
 
 pub fn default_binary_name(profile: &HarnessProfile) -> &str {
     profile.resolved_kind().default_binary()
@@ -1384,103 +1458,146 @@ fn read_codex_models_from_dir(dir: &Path) -> Vec<HarnessModelInfo> {
 }
 
 /// Читает каталог моделей Claude Code строго из изолированного профиля ReTR (`<profile_dir>/cache/model-catalog`).
-/// Если профиль новый и кэш ещё не создан, возвращает актуальный стартовый список моделей Claude.
+/// Если профиль новый и кэша ещё нет, возвращает короткие алиасы.
 fn read_claude_models_for_profile(profile: &HarnessProfile) -> Vec<HarnessModelInfo> {
-    let dir = harness_profile_dir(&profile.id);
-    let models = read_claude_models_from_dir(&dir);
-    if !models.is_empty() {
-        return models;
+    read_claude_models_from_dir(&harness_profile_dir(&profile.id))
+}
+
+/// Парсит ответ `claude` на управляющий запрос `initialize` (`response.response.models[]`).
+fn parse_claude_initialize_models(raw_line: &str) -> Option<Vec<HarnessModelInfo>> {
+    let v: serde_json::Value = serde_json::from_str(raw_line.trim()).ok()?;
+    let rows = v.pointer("/response/response/models")?.as_array()?;
+    let text = |m: &serde_json::Value, key: &str| {
+        m.get(key)
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    };
+    // Строка `default` повторяет одну из моделей; берём её последней, чтобы название было от самой модели.
+    let (defaults, named): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .partition(|m| m.get("value").and_then(|s| s.as_str()) == Some("default"));
+    let mut out = Vec::new();
+    for (m, is_default) in named
+        .into_iter()
+        .map(|m| (m, false))
+        .chain(defaults.into_iter().map(|m| (m, true)))
+    {
+        // Полный ID вместо алиаса: по нему видно версию и определяется контекст.
+        let resolved = text(m, "resolvedModel");
+        let Some(id) = resolved.or_else(|| text(m, "value").filter(|_| !is_default)) else {
+            continue;
+        };
+        // «Opus» + «Opus 5.6 · For complex work…» → «Opus 5.6».
+        let display_name = if is_default {
+            None
+        } else {
+            let short = text(m, "displayName");
+            let versioned = text(m, "description")
+                .and_then(|d| d.split(" · ").next().map(|s| s.trim().to_string()));
+            match (short, versioned) {
+                (Some(s), Some(v)) if v.starts_with(&s) => Some(v),
+                (s, _) => s,
+            }
+        };
+        let mut reasoning_levels: Vec<HarnessReasoningOption> = Vec::new();
+        for value in m
+            .get("supportedEffortLevels")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.as_str().and_then(Reasoning::parse_strict))
+            .filter(|r| *r != Reasoning::Auto)
+        {
+            if !reasoning_levels.iter().any(|o| o.value == value) {
+                reasoning_levels.push(HarnessReasoningOption {
+                    value,
+                    description: None,
+                    model_id_override: None,
+                });
+            }
+        }
+        push_unique_model(
+            &mut out,
+            HarnessModelInfo {
+                context_limit: heuristic_context_limit(&id),
+                display_name,
+                disabled: false,
+                badge: None,
+                supports_reasoning: m.get("supportsEffort").and_then(|b| b.as_bool()),
+                reasoning_levels,
+                default_reasoning: None,
+                id,
+            },
+        );
     }
-    vec![
-        HarnessModelInfo {
-            id: "claude-sonnet-4-6".into(),
-            display_name: Some("Claude Sonnet 4.6".into()),
-            context_limit: Some(200_000),
-            disabled: false,
-            badge: None,
-            supports_reasoning: Some(true),
-            reasoning_levels: vec![
-                HarnessReasoningOption {
-                    value: Reasoning::Low,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::Medium,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::High,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::Max,
-                    description: None,
-                    model_id_override: None,
-                },
-            ],
-            default_reasoning: Some(Reasoning::Medium),
-        },
-        HarnessModelInfo {
-            id: "claude-opus-4-6".into(),
-            display_name: Some("Claude Opus 4.6".into()),
-            context_limit: Some(200_000),
-            disabled: false,
-            badge: None,
-            supports_reasoning: Some(true),
-            reasoning_levels: vec![
-                HarnessReasoningOption {
-                    value: Reasoning::Low,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::Medium,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::High,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::Max,
-                    description: None,
-                    model_id_override: None,
-                },
-            ],
-            default_reasoning: Some(Reasoning::High),
-        },
-        HarnessModelInfo {
-            id: "claude-haiku-4-5".into(),
-            display_name: Some("Claude Haiku 4.5".into()),
-            context_limit: Some(200_000),
-            disabled: false,
-            badge: None,
-            supports_reasoning: Some(true),
-            reasoning_levels: vec![
-                HarnessReasoningOption {
-                    value: Reasoning::Low,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::Medium,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::High,
-                    description: None,
-                    model_id_override: None,
-                },
-            ],
-            default_reasoning: Some(Reasoning::Low),
-        },
+    (!out.is_empty()).then_some(out)
+}
+
+/// Спрашивает у `claude` список моделей аккаунта управляющим запросом `initialize`:
+/// сообщение модели не отправляется, лимиты не тратятся.
+async fn fetch_claude_models_live(
+    bin: &Path,
+    profile: &HarnessProfile,
+) -> Option<Vec<HarnessModelInfo>> {
+    let args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--strict-mcp-config",
     ]
+    .map(ToString::to_string);
+    let mut cmd = build_profile_cli_command(bin, profile, &args);
+    cmd.current_dir(harness_profile_dir(&profile.id));
+    let mut child = cmd.spawn().ok()?;
+    let mut stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+    let request = concat!(
+        r#"{"type":"control_request","request_id":"retr-models","request":{"subtype":"initialize"}}"#,
+        "\n"
+    );
+    let models = if stdin.write_all(request.as_bytes()).await.is_ok() && stdin.flush().await.is_ok()
+    {
+        let mut lines = BufReader::new(stdout).lines();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line.contains("control_response") {
+                    return parse_claude_initialize_models(&line);
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
+    drop(stdin);
+    let _ = child.kill().await;
+    models
+}
+
+/// Объединяет живой список с кэшем каталога: кэш подробнее (точный контекст, старые модели),
+/// живой список свежее. Алиасы из запасного списка при живом ответе не нужны.
+fn merge_claude_models(
+    live: Vec<HarnessModelInfo>,
+    cached: Vec<HarnessModelInfo>,
+) -> Vec<HarnessModelInfo> {
+    let mut out: Vec<HarnessModelInfo> = live
+        .into_iter()
+        .map(|m| cached.iter().find(|c| c.id == m.id).cloned().unwrap_or(m))
+        .collect();
+    for m in cached {
+        if !is_claude_short_alias(&m.id) {
+            push_unique_model(&mut out, m);
+        }
+    }
+    out
 }
 
 fn read_claude_models_from_dir(dir: &Path) -> Vec<HarnessModelInfo> {
@@ -1694,7 +1811,7 @@ fn opencode_auth(json: &[u8]) -> Option<HarnessAuthInfo> {
         return Some(HarnessAuthInfo {
             status: HarnessAuthStatus::Unauthenticated,
             account: None,
-            detail: Some("Нет подключённых аккаунтов OpenCode".into()),
+            detail: Some("Бесплатные модели OpenCode и локальные модели работают без входа".into()),
         });
     }
     let labels: Vec<_> = rows
@@ -1795,6 +1912,9 @@ fn pi_full_reasoning_levels() -> Vec<HarnessReasoningOption> {
 fn parse_pi_models_output(raw_stdout: &str) -> Vec<HarnessModelInfo> {
     let clean = strip_ansi(raw_stdout);
     let mut models = Vec::new();
+    // Модели идут только после заголовка таблицы `provider  model  context  max-out  thinking  images`.
+    // Без него это сообщение («No models available. Use /login…»), а не список.
+    let mut in_table = false;
     for line in clean.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('[') || trimmed.starts_with("---") {
@@ -1802,18 +1922,15 @@ fn parse_pi_models_output(raw_stdout: &str) -> Vec<HarnessModelInfo> {
         }
         let cols: Vec<&str> = trimmed.split_whitespace().collect();
         if cols.len() >= 2 {
-            // Заголовок таблицы `provider  model  context  max-out  thinking  images` (в любом регистре)
             if cols[0].eq_ignore_ascii_case("provider") && cols[1].eq_ignore_ascii_case("model") {
+                in_table = true;
                 continue;
             }
-            if cols[0].starts_with('(') || cols[0].ends_with(':') {
+            if !in_table || cols[0].starts_with('(') || cols[0].ends_with(':') {
                 continue;
             }
-            let cand = if cols[1].contains('/') {
-                cols[1].to_string()
-            } else {
-                format!("{}/{}", cols[0], cols[1])
-            };
+            // Провайдер нужен всегда: у OpenRouter и подобных ID модели сам содержит `/`.
+            let cand = format!("{}/{}", cols[0], cols[1]);
             let context_limit = cols.get(2).and_then(|c| parse_compact_token_count(c));
             let thinking_col = cols.get(4).map(|s| s.to_ascii_lowercase());
             let (supports_reasoning, reasoning_levels) = match thinking_col.as_deref() {
@@ -1834,8 +1951,6 @@ fn parse_pi_models_output(raw_stdout: &str) -> Vec<HarnessModelInfo> {
                     default_reasoning: None,
                 },
             );
-        } else if cols.len() == 1 && cols[0].contains('/') {
-            push_unique_model(&mut models, HarnessModelInfo::simple(cols[0]));
         }
     }
     models
@@ -1947,6 +2062,10 @@ fn insert_agy_model_row(
             if existing.display_name.is_none() && clean_name.is_some() {
                 existing.display_name = clean_name;
             }
+            // Сам `agy` без явного уровня берёт high; порядок строк в `agy models` этого не показывает.
+            if level == Reasoning::High {
+                existing.default_reasoning = Some(level);
+            }
             if !existing.reasoning_levels.iter().any(|o| o.value == level) {
                 existing.reasoning_levels.push(HarnessReasoningOption {
                     value: level,
@@ -1967,7 +2086,6 @@ fn insert_agy_model_row(
                     description: None,
                     model_id_override: Some(raw_id.to_string()),
                 }],
-                // `agy models` выводит приоритетный вариант первым (напр. `gemini-4-neon-high`).
                 default_reasoning: Some(level),
             });
         }
@@ -2099,7 +2217,14 @@ pub async fn list_harness_models(
             }
             Ok(parse_agy_models_output(&stdout))
         }
-        HarnessKind::ClaudeCode => Ok(read_claude_models_for_profile(profile)),
+        HarnessKind::ClaudeCode => {
+            let live = fetch_claude_models_live(&bin, profile).await;
+            let cached = read_claude_models_for_profile(profile);
+            Ok(match live {
+                Some(live) => merge_claude_models(live, cached),
+                None => cached,
+            })
+        }
         HarnessKind::Codex => {
             if let Some(live) = fetch_codex_models_live(&bin, profile).await {
                 if !live.is_empty() {
@@ -2226,7 +2351,8 @@ fn now_unix_secs() -> i64 {
 
 fn heuristic_context_limit(model_name: &str) -> Option<i64> {
     let lower = model_name.trim().to_ascii_lowercase();
-    if lower.contains("gemini-")
+    if lower.ends_with("[1m]")
+        || lower.contains("gemini-")
         || lower.contains("claude-sonnet-5")
         || lower.contains("claude-opus-5")
         || lower.contains("claude-haiku-5")
@@ -3028,6 +3154,52 @@ pub fn extract_first_url(text: &str) -> Option<String> {
     None
 }
 
+/// Подсказки CLI, которые ReTR показывает своим текстом по-русски.
+fn is_login_prompt_noise(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    [
+        "open this url",
+        "paste the authorization",
+        "opening browser to sign in",
+        "if the browser didn't open",
+        "paste code here",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p))
+}
+
+/// `claude auth login` принимает только `код#state`; из вставленного адреса страницы собираем его сами.
+fn normalize_login_code(kind: HarnessKind, input: &str) -> String {
+    let input = input.trim();
+    if kind == HarnessKind::ClaudeCode && input.starts_with("http") {
+        let query = input.split_once('?').map_or("", |(_, q)| q);
+        let query = query.split('#').next().unwrap_or_default();
+        let param = |name: &str| {
+            query
+                .split('&')
+                .filter_map(|p| p.split_once('='))
+                .find(|(k, v)| *k == name && !v.is_empty())
+                .map(|(_, v)| v)
+        };
+        if let (Some(code), Some(state)) = (param("code"), param("state")) {
+            return format!("{code}#{state}");
+        }
+    }
+    input.to_string()
+}
+
+/// Причина неудачного входа для пользователя: код выхода сам по себе ничего не объясняет.
+fn describe_login_failure(name: &str, code: i32, last_error: Option<&str>) -> String {
+    match last_error {
+        Some(e) if e.contains("code wasn't accepted") => {
+            "Код не подошёл: он неполный, устарел или уже использован. Войдите заново и вставьте новый код."
+                .into()
+        }
+        Some(e) => format!("Вход для «{name}» не удался: {e}"),
+        None => format!("Вход для «{name}» завершился с кодом {code}"),
+    }
+}
+
 fn parse_claude_auth_status_json(raw: &str) -> Option<HarnessAuthInfo> {
     let clean = strip_ansi(raw);
     let v: serde_json::Value = serde_json::from_str(clean.trim()).ok()?;
@@ -3418,6 +3590,8 @@ pub async fn check_harness_auth(profile: &HarnessProfile) -> HarnessAuthInfo {
 /// - Для `Antigravity` запускает `agy login --no-browser` с файловым хранилищем токенов (`SSH_CONNECTION`),
 ///   чтобы `agy` никогда не открывал браузер с подменённым `USERPROFILE` и не писал в общий Windows Credential Manager;
 ///   ReTR сам открывает полученный OAuth URL в реальном браузере пользователя и передаёт вставленный код через `stdin_rx`.
+/// - `ClaudeCode` сам открывает браузер и обычно завершает вход через `localhost`; если страница вместо этого
+///   показала код, он вставляется в ReTR и тоже передаётся через `stdin_rx`.
 /// - Для `Codex` / `ClaudeCode` (и `Pi` с указанным `provider_arg`) запускает команду входа напрямую
 ///   с изолированными env и стримит строки/URL в `on_output`.
 /// - Для интерактивных TUI-мастеров (`Opencode` и `Pi` без указанного провайдера) открывает
@@ -3449,14 +3623,19 @@ where
     if matches!(kind, HarnessKind::Opencode) || (kind == HarnessKind::Pi && clean_prov.is_none()) {
         spawn_interactive_login_terminal(&bin, profile, &dir, false)?;
         on_output(
-            "Открыто окно терминала для входа в изолированный профиль ReTR. Завершите вход в окне и нажмите «Проверить».".into(),
+            if kind == HarnessKind::Pi {
+                "Открыто окно терминала с pi. Введите в нём /login, выберите провайдера и завершите вход, затем нажмите «Проверить»."
+            } else {
+                "Открыто окно терминала для входа в изолированный профиль ReTR. Завершите вход в окне и нажмите «Проверить»."
+            }
+            .into(),
             None,
             false,
         );
         return Ok(check_harness_auth(profile).await);
     }
 
-    let needs_code_input = kind == HarnessKind::Antigravity;
+    let needs_code_input = kind.login_accepts_code();
     let args: Vec<String> = match kind {
         HarnessKind::Codex => vec!["login".into()],
         HarnessKind::ClaudeCode => vec!["auth".into(), "login".into()],
@@ -3483,7 +3662,7 @@ where
         Some(tokio::spawn(async move {
             if let (Some(mut writer), Some(ref mut rx)) = (child_stdin, &mut rx) {
                 while let Some(code) = rx.recv().await {
-                    let line = format!("{}\n", code.trim());
+                    let line = format!("{}\n", normalize_login_code(kind, &code));
                     if writer.write_all(line.as_bytes()).await.is_err() {
                         break;
                     }
@@ -3496,7 +3675,7 @@ where
     };
 
     on_output(
-        if needs_code_input {
+        if kind == HarnessKind::Antigravity {
             format!(
                 "Запрашиваю ссылку входа Google для изолированного профиля «{}»…",
                 profile.name
@@ -3514,8 +3693,14 @@ where
     let on_output = std::sync::Arc::new(on_output);
     let captured_email: std::sync::Arc<Mutex<Option<String>>> =
         std::sync::Arc::new(Mutex::new(None));
+    let last_error: std::sync::Arc<Mutex<Option<String>>> = std::sync::Arc::new(Mutex::new(None));
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    let code_hint = if kind == HarnessKind::ClaudeCode {
+        "Войдите в аккаунт Claude в открывшемся браузере. Обычно вход завершается сам. Если страница показала код, вставьте его ниже:"
+    } else {
+        "Ссылка входа открыта в вашем основном браузере. Войдите в нужный Google-аккаунт, скопируйте код авторизации (или полный URL страницы) и вставьте его ниже:"
+    };
 
     let cb_out = on_output.clone();
     let email_out = captured_email.clone();
@@ -3532,17 +3717,8 @@ where
                     }
                     let url = extract_first_url(&clean);
                     if needs_code_input && url.is_some() {
-                        cb_out(
-                            "Ссылка входа открыта в вашем основном браузере. Войдите в нужный Google-аккаунт, скопируйте код авторизации (или полный URL страницы) и вставьте его ниже:".into(),
-                            url,
-                            true,
-                        );
-                    } else if needs_code_input
-                        && (clean.to_ascii_lowercase().starts_with("open this url")
-                            || clean
-                                .to_ascii_lowercase()
-                                .starts_with("paste the authorization"))
-                    {
+                        cb_out(code_hint.into(), url, true);
+                    } else if needs_code_input && is_login_prompt_noise(&clean) {
                         // Заменяем сырые английские подсказки CLI нашей локализованной подсказкой выше.
                     } else {
                         cb_out(clean, url, false);
@@ -3554,6 +3730,7 @@ where
 
     let cb_err = on_output.clone();
     let email_err = captured_email.clone();
+    let last_error_task = last_error.clone();
     let err_task = tokio::spawn(async move {
         if let Some(s) = stderr {
             let mut lines = BufReader::new(s).lines();
@@ -3567,6 +3744,9 @@ where
                     }
                     let url = extract_first_url(&clean);
                     let ask_input = needs_code_input && url.is_some();
+                    if let Ok(mut g) = last_error_task.lock() {
+                        *g = Some(clean.clone());
+                    }
                     cb_err(clean, url, ask_input);
                 }
             }
@@ -3616,10 +3796,11 @@ where
         }
     }
     if !status.success() && auth.status != HarnessAuthStatus::Authenticated {
-        return Err(format!(
-            "Вход для «{}» завершился с кодом {}",
-            profile.name,
-            status.code().unwrap_or(-1)
+        let last_error = last_error.lock().ok().and_then(|g| g.clone());
+        return Err(describe_login_failure(
+            &profile.name,
+            status.code().unwrap_or(-1),
+            last_error.as_deref(),
         ));
     }
     Ok(auth)
@@ -3671,11 +3852,7 @@ fn spawn_interactive_login_terminal(
 ) -> Result<(), String> {
     let kind = profile.resolved_kind();
     let envs = profile_env_vars_for_dir(kind, dir);
-    let unset_keys: &[&str] = if kind == HarnessKind::Opencode {
-        OPENCODE_STRIPPED_ENV_KEYS
-    } else {
-        &[]
-    };
+    let unset_keys: Vec<&str> = stripped_env_keys(kind).collect();
     let cli_args = match kind {
         HarnessKind::Opencode if logout => "--standalone auth logout".to_string(),
         HarnessKind::Opencode => "--standalone auth login".to_string(),
@@ -3689,7 +3866,7 @@ fn spawn_interactive_login_terminal(
     {
         let title = format!("ReTR Login - {}", profile.name);
         let script_content =
-            render_windows_login_cmd_script(binary, &cli_args, &title, &envs, unset_keys);
+            render_windows_login_cmd_script(binary, &cli_args, &title, &envs, &unset_keys);
         let script_path = dir.join("retr-login.cmd");
         std::fs::write(&script_path, script_content).map_err(|e| {
             format!(
@@ -3832,8 +4009,13 @@ mod tests {
             Some(r"node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js")
         );
 
-        let pi_out = "[llama-cpp] failed\nprovider  model                          context  max-out  thinking  images\nstrata    qwen4-35b-a3b-gsq-rco-q2_k_xl  262.1K   16.4K    yes       yes\nlocal     plain-model                    128K     4K       no        no\n";
-        let pi_models = parse_pi_models_output(pi_out);
+        let pi_out = "[llama-cpp] failed\nprovider  model                          context  max-out  thinking  images\nstrata    qwen4-35b-a3b-gsq-rco-q2_k_xl  262.1K   16.4K    yes       yes\nlocal     plain-model                    128K     4K       no        no\nopenrouter  deepseek/chat                 64K      4K       no        no\n";
+        let mut pi_models = parse_pi_models_output(pi_out);
+        assert_eq!(pi_models.pop().unwrap().id, "openrouter/deepseek/chat");
+        assert!(parse_pi_models_output(
+            "No models available. Use /login to log into a provider. See:\n  /usr/lib/pi/docs/providers.md\n"
+        )
+        .is_empty());
         assert_eq!(pi_models.len(), 2);
         assert_eq!(pi_models[0].id, "strata/qwen4-35b-a3b-gsq-rco-q2_k_xl");
         assert_eq!(pi_models[0].context_limit, Some(262_100));
@@ -3880,6 +4062,7 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
         assert_eq!(agy_models[1].supports_reasoning, Some(false));
         assert_eq!(agy_models[3].id, "claude-opus-5-5");
         assert_eq!(agy_models[3].reasoning_levels.len(), 2);
+        assert_eq!(agy_models[3].default_reasoning, Some(Reasoning::High));
 
         let base = std::env::temp_dir().join(format!("retr_harness_test_{}", std::process::id()));
         let codex_tmp = base.join("codex");
@@ -4184,6 +4367,194 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
             extract_first_url("Open https://auth.openai.com/device?code=1234 in your browser."),
             Some("https://auth.openai.com/device?code=1234".to_string())
         );
+    }
+
+    #[test]
+    fn claude_models_come_from_the_cli_with_versions_and_merge_with_the_cache() {
+        let raw = r#"{"type":"control_response","response":{"subtype":"success","request_id":"retr-models","response":{"models":[
+            {"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","description":"Use the default model"},
+            {"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"Opus 5.6 · For complex work · $4/$20","supportsEffort":true,"supportedEffortLevels":["low","high","max"]},
+            {"value":"sonnet[1m]","resolvedModel":"claude-sonnet-4-6[1m]","displayName":"Sonnet (1M)","description":"For long sessions"},
+            {"value":"custom","displayName":"Custom"}]}}}"#
+            .replace('\n', "");
+        let live = parse_claude_initialize_models(&raw).unwrap();
+        let ids: Vec<_> = live.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["claude-opus-5-6", "claude-sonnet-4-6[1m]", "custom"]);
+        assert_eq!(live[0].display_name.as_deref(), Some("Opus 5.6"));
+        assert_eq!(live[0].context_limit, Some(1_000_000));
+        assert_eq!(live[0].reasoning_levels.len(), 3);
+        assert_eq!(live[1].display_name.as_deref(), Some("Sonnet (1M)"));
+        assert_eq!(live[1].context_limit, Some(1_000_000));
+
+        // Модель аккаунта, которой нет в списке отдельно, не теряется.
+        let only_default = r#"{"response":{"response":{"models":[{"value":"default","resolvedModel":"claude-x"}]}}}"#;
+        assert_eq!(
+            parse_claude_initialize_models(only_default).unwrap()[0].id,
+            "claude-x"
+        );
+        assert!(parse_claude_initialize_models(r#"{"type":"control_response"}"#).is_none());
+
+        let mut exact = HarnessModelInfo::simple("claude-opus-5-6");
+        exact.context_limit = Some(777);
+        let cached = vec![
+            exact,
+            HarnessModelInfo::simple("claude-opus-5-5"),
+            HarnessModelInfo::simple("sonnet"),
+        ];
+        let merged = merge_claude_models(live, cached);
+        let ids: Vec<_> = merged.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "claude-opus-5-6",
+                "claude-sonnet-4-6[1m]",
+                "custom",
+                "claude-opus-5-5"
+            ]
+        );
+        assert_eq!(merged[0].context_limit, Some(777));
+    }
+
+    #[test]
+    fn provider_keys_from_the_system_do_not_reach_any_cli() {
+        for kind in [
+            HarnessKind::Antigravity,
+            HarnessKind::ClaudeCode,
+            HarnessKind::Codex,
+            HarnessKind::Opencode,
+            HarnessKind::Pi,
+        ] {
+            let profile = HarnessProfile::from_kind(kind, format!("env-test-{kind:?}"), "Env");
+            let cmd = build_profile_cli_command(Path::new("cli"), &profile, &[]);
+            let _ = std::fs::remove_dir_all(harness_profile_dir(&profile.id));
+            for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"] {
+                assert!(
+                    cmd.as_std()
+                        .get_envs()
+                        .any(|(k, v)| k == key && v.is_none()),
+                    "{kind:?}: {key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn claude_login_code_is_taken_from_a_pasted_address() {
+        let k = HarnessKind::ClaudeCode;
+        assert_eq!(normalize_login_code(k, " abc#xyz \n"), "abc#xyz");
+        assert_eq!(
+            normalize_login_code(k, "https://example.com/callback?code=abc&state=xyz"),
+            "abc#xyz"
+        );
+        // Адрес без кода и ввод для agy передаются как есть.
+        for (kind, raw) in [
+            (k, "https://example.com/callback?state=xyz"),
+            (HarnessKind::Antigravity, "https://e.com/cb?code=a&state=b"),
+        ] {
+            assert_eq!(normalize_login_code(kind, raw), raw);
+        }
+    }
+
+    /// Поддельный `claude`, который ведёт себя как настоящий: печатает ссылку, ждёт код на stdin
+    /// и завершается с ошибкой, если код не подошёл.
+    fn fake_claude(dir: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        #[cfg(windows)]
+        let (name, body) = (
+            "claude.cmd",
+            concat!(
+                "@echo off\r\n",
+                "if \"%2\"==\"status\" goto status\r\n",
+                "echo Opening browser to sign in...\r\n",
+                "echo If the browser didn't open, visit:\r\n",
+                "echo https://claude.ai/oauth/authorize?x\r\n",
+                "set /p CODE=Paste code here if prompted: \r\n",
+                "if \"%CODE%\"==\"good#state\" goto ok\r\n",
+                "echo Couldn't log in: That code wasn't accepted. 1>&2\r\n",
+                "exit /b 1\r\n",
+                ":ok\r\n",
+                "echo ok> \"%~dp0logged-in\"\r\n",
+                "exit /b 0\r\n",
+                ":status\r\n",
+                "if exist \"%~dp0logged-in\" (echo {\"loggedIn\":true}) else (echo {\"loggedIn\":false})\r\n",
+            ),
+        );
+        #[cfg(not(windows))]
+        let (name, body) = (
+            "claude",
+            r#"#!/bin/sh
+here=$(dirname "$0")
+if [ "$2" = status ]; then
+  if [ -e "$here/logged-in" ]; then echo '{"loggedIn":true}'; else echo '{"loggedIn":false}'; fi
+  exit 0
+fi
+echo "Opening browser to sign in..."
+echo "If the browser didn't open, visit:"
+echo "https://claude.ai/oauth/authorize?x"
+printf 'Paste code here if prompted > '
+read -r code
+if [ "$code" = "good#state" ]; then touch "$here/logged-in"; exit 0; fi
+echo "Couldn't log in: That code wasn't accepted." >&2
+exit 1
+"#,
+        );
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    #[tokio::test]
+    async fn claude_login_asks_for_a_code_and_passes_it_to_the_cli() {
+        let id = format!("claude-login-test-{}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("retr_{id}"));
+        let mut profile = HarnessProfile::from_kind(HarnessKind::ClaudeCode, &id, "Claude Test");
+        profile.binary_override = Some(fake_claude(&dir).to_string_lossy().into_owned());
+
+        let mut results = Vec::new();
+        for code in ["bad", "https://example.com/callback?code=good&state=state"] {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let events = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let seen = events.clone();
+            let result = run_harness_login(
+                &profile,
+                None,
+                Some(rx),
+                move |line, url, needs_input| {
+                    if needs_input {
+                        assert_eq!(url.as_deref(), Some("https://claude.ai/oauth/authorize?x"));
+                        tx.try_send(code.to_string()).unwrap();
+                    }
+                    seen.lock().unwrap().push((line, needs_input));
+                },
+                CancellationToken::new(),
+            )
+            .await;
+            let events = events.lock().unwrap();
+            assert_eq!(events.iter().filter(|(_, ask)| *ask).count(), 1);
+            assert!(
+                !events
+                    .iter()
+                    .any(|(l, _)| l.contains("Paste code") || l.contains("browser")),
+                "сырые подсказки CLI: {events:?}"
+            );
+            results.push(result);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(harness_profile_dir(&id));
+
+        assert!(results[0].as_ref().unwrap_err().contains("Код не подошёл"));
+        assert_eq!(
+            results[1].as_ref().unwrap().status,
+            HarnessAuthStatus::Authenticated
+        );
+        // Настоящий `claude` открывает браузер сам, `agy` — нет.
+        assert!(!HarnessKind::ClaudeCode.login_needs_browser_open());
+        assert!(HarnessKind::Antigravity.login_needs_browser_open());
     }
 
     #[test]
