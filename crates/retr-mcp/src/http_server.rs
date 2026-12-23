@@ -1,4 +1,4 @@
-//! Локальный Streamable HTTP MCP Server (`127.0.0.1:<ephemeral_port>` + Bearer-токен, RETR_ARCH §6.2).
+//! Локальный Streamable HTTP MCP Server (`127.0.0.1:<ephemeral_port>` + Bearer-токен).
 //!
 //! Реализован напрямую поверх `tokio::net::TcpListener` (без тяжёлых web-фреймворков),
 //! поддерживает JSON-RPC 2.0 `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.

@@ -1,4 +1,4 @@
-//! Запуск sidecar-декомпилятора unrpyc (RETR_ARCH §2.1).
+//! Запуск sidecar-декомпилятора unrpyc.
 //!
 //! Бинарник собирается PyInstaller'ом из `sidecar/unrpyc/retr_unrpyc.py`
 //! и подключается через `bundle.externalBin` (`src-tauri/sidecar/retr-unrpyc`).

@@ -1,4 +1,4 @@
-//! Типы данных проектной БД ReTR (RETR_ARCH §4).
+//! Типы данных проектной БД ReTR.
 
 use std::collections::BTreeMap;
 
@@ -6,7 +6,7 @@ use retr_qa::{BlockKind, GlossaryTerm, QaIssue, QaStatus};
 use serde::{Deserialize, Serialize};
 
 /// Статус литературной вычитки (`entries.review_status`).
-/// Строго отделён от технического `qa_status` (RETR_ARCH §4.1).
+/// Строго отделён от технического `qa_status`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewStatus {
@@ -36,7 +36,7 @@ impl ReviewStatus {
     }
 }
 
-/// Политика записи в Библию перевода для агентов (RETR_ARCH §4.1).
+/// Политика записи в Библию перевода для агентов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BibleWritePolicy {
@@ -501,7 +501,7 @@ pub struct RollbackConflictEntry {
     pub current_status: String,
 }
 
-/// Действие резолва QA-находки (RETR_ARCH §5.1).
+/// Действие резолва QA-находки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QaAction {

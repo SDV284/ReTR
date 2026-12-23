@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // Режим stdio-моста MCP для CLI-harness'ов (RETR_ARCH §6.2):
+    // Режим stdio-моста MCP для CLI-harness'ов:
     // `retr --mcp-stdio --endpoint http://127.0.0.1:<port>/mcp --token <tok>`
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--mcp-stdio") {

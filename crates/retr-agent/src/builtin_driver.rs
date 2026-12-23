@@ -1,5 +1,5 @@
 //! Встроенный стриминговый агент `BuiltinApiDriver` поверх единого `API Endpoint` и `retr-mcp`
-//! (RETR_ARCH §7.2) + компактный inline `Ctrl+K` редактор.
+//! + компактный inline `Ctrl+K` редактор.
 
 use std::path::Path;
 use std::sync::Arc;

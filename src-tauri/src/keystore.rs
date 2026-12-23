@@ -10,7 +10,7 @@ use crate::lock;
 
 pub const KEYRING_SERVICE: &str = "retr";
 
-/// Известные провайдеры (id совпадают с ARCH §5.4).
+/// Известные провайдеры (id стабильны).
 pub const PROVIDERS: &[&str] = &["gemini", "openai_compat"];
 
 pub fn is_known_provider(id: &str) -> bool {

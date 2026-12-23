@@ -1,4 +1,4 @@
-//! Схема `.retr/project.db` (SQLite WAL + FTS5, RETR_ARCH §4).
+//! Схема `.retr/project.db` (SQLite WAL + FTS5).
 
 use rusqlite::Connection;
 

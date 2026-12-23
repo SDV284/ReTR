@@ -1,4 +1,4 @@
-//! Проектная БД ReTR на SQLite WAL + FTS5 (RETR_ARCH §4, §4.1).
+//! Проектная БД ReTR на SQLite WAL + FTS5.
 //!
 //! Обеспечивает:
 //! - хранение текущего слоя (`entries` с `rev`) и предложенных правок (`staged_edits` с
@@ -704,7 +704,7 @@ translate russian strings:
         assert_eq!(st1.error_count, 1);
         assert_eq!(st1.stale_count, 0);
 
-        // Инвариант RETR_ARCH §4.1: ретрай в рамках того же run_id заменяет (superseded) старую попытку!
+        // Инвариант: ретрай в рамках того же run_id заменяет (superseded) старую попытку!
         let st_retry = db
             .stage_edits(
                 Some(run1),
@@ -898,7 +898,7 @@ translate russian strings:
         db.recompute_all_qa().unwrap();
         assert_eq!(db.get_entry(e2).unwrap().qa_status, QaStatus::Warning);
 
-        // 2. Предохранитель §5.1: агент НЕ может молча подавить Error (QA_VAR_MISMATCH) ни правилом, ни resolve!
+        // 2. Предохранитель: агент НЕ может молча подавить Error (QA_VAR_MISMATCH) ни правилом, ни resolve!
         db.update_entry_text(e0, "Доброе утро!", None).unwrap();
         assert_eq!(db.get_entry(e0).unwrap().qa_status, QaStatus::Error);
 

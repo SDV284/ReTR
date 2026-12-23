@@ -1,5 +1,5 @@
 //! Lossless-синхронизация `entries` обратно в `game/tl/<lang>/*.rpy` через `rpy-core`
-//! с проверкой `disk_sha256` (RETR_ARCH §4.1, §6.2) и честным отчётом о несопоставленных репликах.
+//! с проверкой `disk_sha256` и честным отчётом о несопоставленных репликах.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -268,7 +268,7 @@ fn match_entries_to_doc(
 }
 
 impl ProjectDb {
-    /// Проверяет целостность файлов на диске (`disk_sha256` tripwire, RETR_ARCH §6.2).
+    /// Проверяет целостность файлов на диске (`disk_sha256` tripwire).
     /// Возвращает список относительных путей, изменённых вне ReTR.
     pub fn check_external_modifications(&self, tl_dir: &Path) -> Result<Vec<String>> {
         let mut stmt = self

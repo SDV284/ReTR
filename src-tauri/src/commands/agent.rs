@@ -537,7 +537,7 @@ pub async fn retr_endpoint_set_active(
     build_endpoints_list(&state)
 }
 
-// ── 1b. External CLI/ACP Harnesses (RETR_ARCH §7.2–7.4) ──────────────────────
+// ── 1b. External CLI/ACP Harnesses ──────────────────────
 
 fn build_fast_detected_info(
     profile: &HarnessProfile,
@@ -1112,7 +1112,7 @@ pub async fn retr_endpoint_probe_models_info(
     Ok(client.list_models_info().await?)
 }
 
-// ── 2. QA Resolutions & Suppression Rules (RETR_ARCH §5.1) ──────────────────
+// ── 2. QA Resolutions & Suppression Rules ──────────────────
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retr_resolve_qa_issue(
@@ -1209,7 +1209,7 @@ pub async fn retr_delete_qa_rule(
     })
 }
 
-// ── 3. Multi-Sessions & Subagent Transcripts (RETR_ARCH §8.2) ───────────────
+// ── 3. Multi-Sessions & Subagent Transcripts ───────────────
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retr_list_sessions(

@@ -1,4 +1,4 @@
-//! Подключение внешних CLI/ACP harness'ов (RETR_ARCH §6.2, §7.2–7.4):
+//! Подключение внешних CLI/ACP harness'ов:
 //! автодетект в `PATH`, профили настроек, изолированный `sandbox` + integrity tripwire
 //! и драйверы для Antigravity (`agy acp`), OpenCode (`opencode acp`), Claude Code, Codex и pi.
 
@@ -321,7 +321,7 @@ pub fn merge_with_default_harnesses(saved: &[HarnessProfile]) -> Vec<HarnessProf
     out
 }
 
-// ── Полная изоляция профилей внешних CLI (RETR_ARCH §7.2) ───────────────────
+// ── Полная изоляция профилей внешних CLI ───────────────────
 
 fn profiles_base_dir_lock() -> &'static Mutex<Option<PathBuf>> {
     static BASE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
@@ -2249,7 +2249,7 @@ pub fn prepare_sandbox_dir(db_path: &Path, session_id: i64) -> Result<PathBuf, s
     Ok(dir)
 }
 
-/// Слой 4 изоляции (integrity tripwire, RETR_ARCH §6.2):
+/// Слой 4 изоляции (integrity tripwire):
 /// проверяет, не модифицировал ли внешний агент файлы `game/tl/<lang>/*.rpy` на диске напрямую
 /// в обход ReTR MCP `stage_edits`.
 pub fn detect_unauthorized_disk_edits(db_path: &Path, tl_dir: &Path) -> Vec<String> {

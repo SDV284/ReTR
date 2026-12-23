@@ -1,4 +1,4 @@
-//! ReTR MCP Server (`crates/retr-mcp`, RETR_ARCH §6).
+//! ReTR MCP Server (`crates/retr-mcp`).
 //!
 //! Единый предметный API из 16 инструментов для встроенного `BuiltinApiDriver` (in-process)
 //! и внешних harness'ов (локальный Streamable HTTP `127.0.0.1:<port>` + stdio-мост).

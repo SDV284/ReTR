@@ -1,4 +1,4 @@
-//! Реализация 8 детерминированных правил QA (RETR_ARCH §5).
+//! Реализация 8 детерминированных правил QA.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;

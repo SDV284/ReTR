@@ -1,4 +1,4 @@
-//! Чтение заголовка и индекса RPA-2.0/RPA-3.0 (ARCH §4).
+//! Чтение заголовка и индекса RPA-2.0/RPA-3.0.
 //!
 //! Формат:
 //! - Первая строка: `RPA-2.0 <16-hex offset>\n` или `RPA-3.0 <16-hex offset> <8-hex key>\n`.
@@ -79,7 +79,7 @@ fn parse_header_line(line: &[u8]) -> Result<(RpaVersion, u64, u32), RpaError> {
     }
     let magic = &line[..8];
     // Совместимые варианты RPA-3.x читаются как 3.0. Отличие может быть в XOR'е
-    // prefix (3.2/3.3) — при встрече в реальных играх расширить здесь (ARCH §4).
+    // prefix (3.2/3.3) — при встрече в реальных играх расширить здесь.
     let version = if magic == MAGIC_RPA2 {
         RpaVersion::Rpa2
     } else if magic == MAGIC_RPA3

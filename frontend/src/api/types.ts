@@ -1,4 +1,4 @@
-/** Зеркало IPC-типов Rust (RETR_ARCH). Формат проводов — snake_case. */
+/** Зеркало IPC-типов Rust. Формат проводов — snake_case. */
 
 export type ModeMethod = "auto" | "manual";
 
@@ -48,7 +48,6 @@ export interface Settings {
   default_reasoning: ReasoningMode;
   openai_base_url: string | null;
   use_detected_target_lang: boolean;
-  auto_prepare_project: boolean;
   auto_export_on_merge: boolean;
   context_lines: number;
   request_delay_ms: number;

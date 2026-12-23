@@ -1,5 +1,5 @@
 //! Единый профиль `API Endpoint` с поддержкой OpenAI-compatible, Google Gemini Native
-//! и Anthropic Messages (SSE-стриминг, tool calling, usage, локальные модели без ключа — RETR_ARCH §7.1).
+//! и Anthropic Messages (SSE-стриминг, tool calling, usage, локальные модели без ключа).
 
 use std::collections::BTreeMap;
 use std::time::Duration;

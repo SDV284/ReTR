@@ -1,4 +1,4 @@
-//! Stdio-мост MCP (`retr --mcp-stdio --endpoint <url> --token <tok>`, RETR_ARCH §6.2).
+//! Stdio-мост MCP (`retr --mcp-stdio --endpoint <url> --token <tok>`).
 //!
 //! Читает JSON-RPC 2.0 сообщения построчно из `stdin`, проксирует на локальный Streamable HTTP MCP
 //! с `Authorization: Bearer <token>` и пишет ответы в `stdout`.

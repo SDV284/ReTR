@@ -1,4 +1,4 @@
-"""ReTR — генератор game/tl/<lang>/*.rpy и context.json напрямую из AST .rpyc (RETR_ARCH §3.1).
+"""ReTR — генератор game/tl/<lang>/*.rpy и context.json напрямую из AST .rpyc.
 
 Готовые `tl_id` берутся из самого `.rpyc`: во втором слоте Ren'Py хранит AST, где они уже вычислены
 с учётом версии и настроек игры. Если слота нет (Ren'Py 6, повреждённый файл), `tl_id` вычисляется

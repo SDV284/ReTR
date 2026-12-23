@@ -1,4 +1,4 @@
-//! JSON Schema определения 15 предметных MCP-инструментов ReTR (RETR_ARCH §6.1).
+//! JSON Schema определения 16 предметных MCP-инструментов ReTR.
 
 use rpy_ai::ToolDefinition;
 use serde_json::json;

@@ -1,5 +1,5 @@
 //! Персистентные мульти-сессии чата (`chat_sessions`), полные транскрипты субагентов
-//! (`chat_messages`) и очередь `batch_jobs` / `batch_chunks` (RETR_ARCH §4, §7.3, §8.2).
+//! (`chat_messages`) и очередь `batch_jobs` / `batch_chunks`.
 
 use rusqlite::{params, OptionalExtension};
 
@@ -525,7 +525,7 @@ impl ProjectDb {
         })
     }
 
-    // ── Batch Jobs & Chunks (RETR_ARCH §4, §7.3) ─────────────────────────────
+    // ── Batch Jobs & Chunks ─────────────────────────────
 
     /// Создаёт задачу массового перевода `batch_jobs` вместе с упорядоченными `batch_chunks`.
     pub fn create_batch_job(

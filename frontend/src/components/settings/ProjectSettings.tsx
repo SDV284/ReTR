@@ -32,14 +32,6 @@ export function ProjectSettings({ settings }: { settings: Settings }) {
         />
       </div>
       <label className="set-row">
-        <span>Автоподготовка проекта (.rpa / .rpyc → tl)</span>
-        <input
-          type="checkbox"
-          checked={settings.auto_prepare_project}
-          onChange={(e) => void setPatch({ auto_prepare_project: e.target.checked })}
-        />
-      </label>
-      <label className="set-row">
         <span>Записывать принятые правки в game/tl/ автоматически</span>
         <input
           type="checkbox"

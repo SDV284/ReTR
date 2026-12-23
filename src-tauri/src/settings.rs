@@ -1,4 +1,4 @@
-//! Настройки (ARCH §7): JSON в app config dir, схема v4, pull-модель,
+//! Настройки: JSON в app config dir, схема v4, pull-модель,
 //! односторонняя best-effort миграция не-ключевых полей из legacy.
 
 use std::path::PathBuf;
@@ -143,7 +143,6 @@ pub struct Settings {
     pub default_reasoning: Reasoning,
     pub openai_base_url: Option<String>,
     pub use_detected_target_lang: bool,
-    pub auto_prepare_project: bool,
     /// Автоматически синхронизировать dirty-файлы в `game/tl/` после Merge.
     pub auto_export_on_merge: bool,
     pub context_lines: u32,
@@ -177,13 +176,13 @@ pub struct Settings {
     pub crash_reports: bool,
     /// Недавние проекты переводов для боковой панели Agent Focus.
     pub recent_projects: Vec<RecentProjectEntry>,
-    /// Единые профили API Endpoints (OpenAI-compat / Gemini / Anthropic / Local — RETR_ARCH §7.1).
+    /// Единые профили API Endpoints (OpenAI-compat / Gemini / Anthropic / Local).
     pub api_endpoints: Vec<ApiEndpoint>,
     /// ID активного API Endpoint для чата и батч-перевода.
     pub active_endpoint_id: Option<String>,
     /// Пройден ли мастер первоначальной настройки (выбор и вход в харнессы / API Endpoints).
     pub onboarding_completed: bool,
-    /// Профили внешних CLI/ACP harness'ов (экземпляры/аккаунты с полной изоляцией — RETR_ARCH §7.2).
+    /// Профили внешних CLI/ACP harness'ов (экземпляры/аккаунты с полной изоляцией).
     pub external_harnesses: Vec<HarnessProfile>,
     /// ID активного внешнего harness'а (если `Some`, чат и батч идут через него вместо API Endpoint).
     pub active_harness_id: Option<String>,
@@ -210,7 +209,6 @@ impl Default for Settings {
             default_reasoning: Reasoning::Auto,
             openai_base_url: None,
             use_detected_target_lang: true,
-            auto_prepare_project: true,
             auto_export_on_merge: false,
             context_lines: 15,
             request_delay_ms: 1000,
@@ -318,9 +316,6 @@ impl SettingsStore {
             .and_then(|v| v.as_bool())
         {
             s.use_detected_target_lang = v;
-        }
-        if let Some(v) = value.get("auto_prepare_project").and_then(|v| v.as_bool()) {
-            s.auto_prepare_project = v;
         }
         if let Some(v) = value.get("context_lines").and_then(|v| v.as_u64()) {
             s.context_lines = v as u32;

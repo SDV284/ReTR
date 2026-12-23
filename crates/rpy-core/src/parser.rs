@@ -370,7 +370,7 @@ pub(crate) fn build_items(
                     };
                     let name = c[2].to_string();
                     stack.push((indent, Ctx::Define { name, keyword }));
-                    // ARCH §3.2: однострочное присваивание извлекается сразу.
+                    // Однострочное присваивание извлекается сразу.
                     if let Some(dc) = RE_DEFINE_ASSIGN.captures(line) {
                         let raw = RawItem {
                             kind: ItemKind::Variable,

@@ -189,7 +189,6 @@
       "modeAuto": "Auto (use detected mode)",
       "modeManual": "Manual (ask on open)",
       "useDetectedTarget": "Use detected target language",
-      "autoPrepare": "Auto-prepare project on open",
       "allowEmpty": "Allow empty strings",
       "appearanceSection": "Appearance",
       "uiLanguage": "Interface language",

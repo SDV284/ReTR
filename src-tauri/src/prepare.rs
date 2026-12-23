@@ -1,6 +1,6 @@
 //! Подготовка проекта: распаковка `.rpa` (нативно, rpy-rpa) и декомпиляция
 //! `.rpyc` (sidecar unrpyc). Отчёт совместим по смыслу с legacy
-//! `project_utils.prepare_project_files` (Фаза 3, ARCH §5.3/§6.5).
+//! `project_utils.prepare_project_files` (Фаза 3).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,10 +14,10 @@ use tokio_util::sync::CancellationToken;
 use crate::error::AppError;
 use crate::sidecar;
 
-/// Таймаут на весь проект (ARCH §6.5).
+/// Таймаут на весь проект.
 pub const PROJECT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// Отчёт подготовки (ARCH §5.3 PrepReport).
+/// Отчёт подготовки (PrepReport).
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct PrepReport {
     pub rpa_processed: usize,
@@ -41,7 +41,7 @@ pub struct PrepareConfig {
     pub force: bool,
     /// Путь к бинарнику unrpyc; None — декомпиляция недоступна.
     pub unrpyc_bin: Option<PathBuf>,
-    /// Параллельность декомпиляции (ARCH: min(cpus, 4)).
+    /// Параллельность декомпиляции (min(cpus, 4)).
     pub parallelism: usize,
     pub file_timeout: Duration,
     pub total_timeout: Duration,
@@ -102,7 +102,7 @@ fn file_label(path: &Path) -> String {
 }
 
 fn push_detail(details: &mut Vec<String>, detail: String) {
-    // Деталей в отчёте держим разумный лимит (фронт показывает ≤10, ARCH §5.3).
+    // Деталей в отчёте держим разумный лимит (фронт показывает ≤10).
     if details.len() < 100 {
         details.push(detail);
     }
@@ -306,7 +306,7 @@ pub async fn prepare_project(
     report
 }
 
-/// Отчёт нового `tl`-конвейера ReTR (RETR_ARCH §3.1):
+/// Отчёт нового `tl`-конвейера ReTR:
 /// изолированная распаковка `.rpa` в `.retr/cache/unpacked/` → `retr-unrpyc --generate-tl` → SQLite `.retr/project.db`.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct TlPrepReport {
@@ -382,7 +382,7 @@ fn reset_dir(dir: &Path) -> Result<(), AppError> {
         .map_err(|e| AppError::Internal(format!("{}: {e}", dir.display())))
 }
 
-/// Полный цикл импорта игры без замусоривания `game/` (RETR_ARCH §3.1):
+/// Полный цикл импорта игры без замусоривания `game/`:
 /// 1. Извлекает скрипты (`.rpyc`/`.rpy`) из `.rpa` в `<game_root>/.retr/cache/unpacked/` (маркеры в `.retr/cache/markers/`).
 /// 2. Собирает overlay-манифест `.rpyc` (`game/` поверх `.retr/cache/unpacked/`, пропуская `tl/`).
 /// 3. Прогоняет `.rpyc` через `retr-unrpyc --generate-tl <lang> --out <game>/tl/<lang> --context-out .retr/cache/context.json`

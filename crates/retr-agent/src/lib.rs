@@ -1,4 +1,4 @@
-//! ReTR Agent Engine (`crates/retr-agent`, RETR_ARCH §7.2–7.3).
+//! ReTR Agent Engine (`crates/retr-agent`).
 //!
 //! Содержит:
 //! - `BuiltinApiDriver`: интерактивный стриминговый цикл поверх единого `API Endpoint` и 13 инструментов `retr-mcp`;

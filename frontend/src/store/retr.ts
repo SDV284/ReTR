@@ -354,7 +354,6 @@ interface RetrState {
   sidebarCollapsed: boolean;
   subagentsPanelOpen: boolean;
   batchModalOpen: boolean;
-  hudOpen: boolean;
   quotasModalOpen: boolean;
   bibleDrawerOpen: boolean;
   bibleInitialSpeaker: string | null;
@@ -456,8 +455,6 @@ interface RetrState {
   setSubagentsPanelOpen: (open: boolean) => void;
   toggleSubagentsPanel: () => void;
   setBatchModalOpen: (open: boolean) => void;
-  setHudOpen: (open: boolean) => void;
-  toggleHud: () => void;
   setQuotasModalOpen: (open: boolean) => void;
   setBibleDrawerOpen: (open: boolean, speakerTag?: string | null) => void;
   setSettingsOpen: (open: boolean, tab?: SettingsTab, connectionsFilter?: ConnectionsFilter) => void;
@@ -637,7 +634,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   sidebarCollapsed: false,
   subagentsPanelOpen: false,
   batchModalOpen: false,
-  hudOpen: false,
   quotasModalOpen: false,
   bibleDrawerOpen: false,
   bibleInitialSpeaker: null,
@@ -719,7 +715,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     }
     set({
       uiMode: mode,
-      hudOpen: false,
     });
     const cur = get();
     const projKey = makeProjectKey(cur.project);
@@ -749,7 +744,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   openStartScreen: () => {
     const cur = get();
     if (hasOpenModalDialog(cur)) return;
-    set({ startScreenMode: "open", hudOpen: false });
+    set({ startScreenMode: "open" });
   },
 
   returnToWork: () => {
@@ -766,15 +761,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   toggleSubagentsPanel: () => set((s) => ({ subagentsPanelOpen: !s.subagentsPanelOpen })),
   setBatchModalOpen: (open) => set({ batchModalOpen: open }),
 
-  setHudOpen: (open) => set({ hudOpen: open }),
-  toggleHud: () => set((s) => ({ hudOpen: !s.hudOpen })),
-  setQuotasModalOpen: (open) => set({ quotasModalOpen: open, hudOpen: false }),
+  setQuotasModalOpen: (open) => set({ quotasModalOpen: open }),
 
   setBibleDrawerOpen: (open, speakerTag = null) => {
     set({
       bibleDrawerOpen: open,
       bibleInitialSpeaker: open ? speakerTag : null,
-      hudOpen: false,
     });
     if (open && get().project) {
       void get().loadBible();
@@ -816,7 +808,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   openProjectStagedReview: async () => {
     set({
       uiMode: "workbench",
-      hudOpen: false,
       selectedFileId: null,
       selectedSceneLabel: undefined,
       searchQuery: "",
@@ -829,7 +820,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   openProjectQaReview: async () => {
     set({
       uiMode: "workbench",
-      hudOpen: false,
       selectedFileId: null,
       selectedSceneLabel: undefined,
       searchQuery: "",
@@ -845,21 +835,18 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       settingsTab: tab,
       settingsConnectionsFilter:
         connectionsFilter ?? (open ? s.settingsConnectionsFilter : "all"),
-      hudOpen: false,
     })),
   setSettingsConnectionsFilter: (filter) => set({ settingsConnectionsFilter: filter }),
   setOnboardingOpen: (open) =>
     set((s) => ({
       onboardingOpen: open,
       onboardingReturnTarget: open ? s.onboardingReturnTarget : null,
-      hudOpen: false,
     })),
   openOnboardingWizard: (returnTarget = null) =>
     set({
       settingsOpen: false,
       onboardingOpen: true,
       onboardingReturnTarget: returnTarget,
-      hudOpen: false,
     }),
   closeOnboardingWizard: (opts) => {
     const target = get().onboardingReturnTarget;
@@ -870,7 +857,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         settingsOpen: true,
         settingsTab: "connections",
         settingsConnectionsFilter: "endpoints",
-        hudOpen: false,
       });
       return;
     }
@@ -881,14 +867,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         settingsOpen: true,
         settingsTab: target.settingsTab,
         settingsConnectionsFilter: target.connectionsFilter,
-        hudOpen: false,
       });
       return;
     }
     set({
       onboardingOpen: false,
       onboardingReturnTarget: null,
-      hudOpen: false,
     });
   },
 
@@ -1332,7 +1316,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   jumpToEntry: async (fileId, entryId, preset = "all") => {
     set({
       uiMode: "workbench",
-      hudOpen: false,
       selectedFileId: fileId,
       selectedSceneLabel: undefined,
       filterPreset: preset,

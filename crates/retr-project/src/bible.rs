@@ -1,5 +1,5 @@
 //! Библия перевода (правила стиля, персонажи, глоссарий) с версионированием и откатом
-//! (`bible_revisions` + `checkpoints`, RETR_ARCH §4, §4.1).
+//! (`bible_revisions` + `checkpoints`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

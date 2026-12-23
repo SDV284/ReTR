@@ -2,7 +2,6 @@
 //!
 //! Модули (Фаза 3): [`error`], [`header`] (заголовок + индекс), [`pickle_subset`]
 //! (подмножество pickle для индекса), [`extract`] (извлечение на диск).
-//! Спецификация: `ARCH.md` §4.
 
 pub mod error;
 pub mod extract;

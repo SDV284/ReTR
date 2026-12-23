@@ -1,4 +1,4 @@
-//! Реестр длительных job'ов: JobId -> CancellationToken (ARCH §6.4).
+//! Реестр длительных job'ов: JobId -> CancellationToken.
 //!
 //! Отмена проверяется между элементарными шагами job'а; побочные эффекты уже
 //! запущенных шагов не откатываются (как в legacy).
@@ -58,7 +58,7 @@ impl JobRegistry {
     }
 }
 
-/// Payload события `job://progress` (ARCH §5.6).
+/// Payload события `job://progress`.
 #[derive(Clone, Debug, Serialize)]
 pub struct JobProgressPayload {
     pub job_id: JobId,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ReTR — sidecar-обёртка unrpyc (RETR_ARCH §2.1, §3.1).
+"""ReTR — sidecar-обёртка unrpyc.
 
 Режимы запуска:
 

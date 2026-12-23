@@ -24,7 +24,9 @@
 Готовые установщики и подписанные артефакты обновлений доступны в [GitHub Releases](https://github.com/SDV284/ReTR/releases):
 
 - **Windows:** NSIS-установщик (`-setup.exe`).
-- **Linux:** `.deb` и `.AppImage` (`chmod +x *.AppImage && ./ReTR_*.AppImage`).
+- **Linux:** `.deb`, `.rpm` и `.AppImage` (`chmod +x *.AppImage && ./ReTR_*.AppImage`).
+
+Новые версии выходят как **ночные сборки** (`ReTR Nightly`): если за сутки были изменения, утром появляется новая. Они обновляются по каналу Nightly, старые сборки остаются в списке релизов. Канал можно сменить в **Настройки → О приложении**.
 
 Сборки для macOS больше не выпускаются.
 
@@ -58,7 +60,7 @@ npx --prefix frontend tauri dev
 
 # Сборка sidecar (опционально)
 pwsh -File sidecar/build/build.ps1   # Windows
-bash sidecar/build/build.sh          # Linux / macOS
+bash sidecar/build/build.sh          # Linux
 
 # Проверки и тесты
 cargo fmt --all --check
@@ -67,9 +69,8 @@ cargo test --workspace
 npm --prefix frontend run typecheck && npm --prefix frontend run lint && npm --prefix frontend run test && npm --prefix frontend run build
 ```
 
-Подробнее об архитектуре и дорожной карте:
-- [docs/RETR_ARCH.md](docs/RETR_ARCH.md) — актуальная архитектура, инварианты и MCP-контракт;
-- [docs/TODO.md](docs/TODO.md) — дорожная карта (`v1.0.0`, `v1.1.0+` и техдолг);
+Другие документы:
+- [docs/ARCH.md](docs/ARCH.md) — краткий обзор архитектуры;
 - [CHANGELOG.md](CHANGELOG.md) — история версий;
 - [CONTRIBUTING.md](CONTRIBUTING.md) — правила контрибуции и релизный процесс.
 

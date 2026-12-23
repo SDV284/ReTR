@@ -1,4 +1,4 @@
-//! Исполнитель ходов для внешних CLI/ACP harness'ов (RETR_ARCH §6.2, §7.2):
+//! Исполнитель ходов для внешних CLI/ACP harness'ов:
 //! - `AcpDriver` (`agy acp`, `opencode acp`);
 //! - `ClaudeCodeDriver` (`claude -p --output-format stream-json`);
 //! - `CodexDriver` (`codex exec --json`);

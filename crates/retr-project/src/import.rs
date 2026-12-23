@@ -1,4 +1,4 @@
-//! Импорт `game/tl/<lang>/**/*.rpy` + `.retr/cache/context.json` в SQLite (RETR_ARCH §3.1, §4).
+//! Импорт `game/tl/<lang>/**/*.rpy` + `.retr/cache/context.json` в SQLite.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

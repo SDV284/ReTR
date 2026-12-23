@@ -1,4 +1,4 @@
-//! Команды ReTR Stage 2 поверх `retr-project` (SQLite WAL + FTS5) и `retr-qa` (RETR_ARCH §4–5, §8–9).
+//! Команды ReTR Stage 2 поверх `retr-project` (SQLite WAL + FTS5) и `retr-qa`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;

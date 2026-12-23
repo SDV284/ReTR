@@ -73,7 +73,7 @@ impl Reasoning {
     }
 }
 
-/// Классифицированная ошибка ИИ/перевода (ARCH §5 коды: E_AUTH, E_NETWORK,
+/// Классифицированная ошибка ИИ/перевода (коды: E_AUTH, E_NETWORK,
 /// E_RATE_LIMIT, E_MODEL_NOT_FOUND, E_BLOCKED).
 #[derive(Debug, Error, PartialEq, Eq, Clone)]
 pub enum AiError {
@@ -93,7 +93,7 @@ pub enum AiError {
 }
 
 impl AiError {
-    /// Стабильный код для фронтенда (зеркало AppError, ARCH §5).
+    /// Стабильный код для фронтенда (зеркало AppError).
     pub fn code(&self) -> &'static str {
         match self {
             Self::Auth(_) => "E_AUTH",

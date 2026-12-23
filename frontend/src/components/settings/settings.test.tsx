@@ -38,7 +38,6 @@ const baseSettings = {
   default_reasoning: "auto",
   openai_base_url: null,
   use_detected_target_lang: true,
-  auto_prepare_project: true,
   auto_export_on_merge: false,
   context_lines: 15,
   request_delay_ms: 1000,

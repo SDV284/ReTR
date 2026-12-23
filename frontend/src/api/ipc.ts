@@ -1,4 +1,4 @@
-/** Типизированные обёртки invoke (RETR_ARCH). Аргументы — snake_case, как в Rust. */
+/** Типизированные обёртки invoke. Аргументы — snake_case, как в Rust. */
 
 import { invoke } from "@tauri-apps/api/core";
 import { getActiveProjectKeyForIpc, setActiveProjectKeyForIpc } from "./projectScope";
@@ -61,7 +61,7 @@ import type {
   UpdateEntryResult,
 } from "./types";
 
-/** Ошибка бэкенда: `{ code, message }` (коды ARCH §5). */
+/** Ошибка бэкенда: `{ code, message }` (стабильные коды). */
 export class IpcError extends Error {
   readonly code: string;
 

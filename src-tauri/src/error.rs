@@ -1,4 +1,4 @@
-//! Единый тип ошибки на границе IPC (ARCH §5): `{ code, message }`.
+//! Единый тип ошибки на границе IPC: `{ code, message }`.
 
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -34,7 +34,7 @@ pub enum AppError {
 }
 
 impl AppError {
-    /// Стабильный строковый код для фронтенда (ARCH §5).
+    /// Стабильный строковый код для фронтенда.
     pub fn code(&self) -> &'static str {
         match self {
             Self::Io(_) => "E_IO",

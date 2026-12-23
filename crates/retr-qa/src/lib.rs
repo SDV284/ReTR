@@ -1,4 +1,4 @@
-//! Детерминированный QA-линтер для Ren'Py-переводов (RETR_ARCH §5).
+//! Детерминированный QA-линтер для Ren'Py-переводов.
 //!
 //! Синхронно проверяет пары `(original_text, translated_text)` за миллисекунды:
 //! - `QA_VAR_MISMATCH` (Error): расхождение мультимножества `[var]` / `[var!t]`.
@@ -84,7 +84,7 @@ impl BlockKind {
     }
 }
 
-/// Стабильные коды правил QA (RETR_ARCH §5).
+/// Стабильные коды правил QA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum QaCode {
@@ -126,7 +126,7 @@ impl QaCode {
         }
     }
 
-    /// Критические ошибки, способные сломать Ren'Py (RETR_ARCH §5.1).
+    /// Критические ошибки, способные сломать Ren'Py.
     pub fn is_error(self) -> bool {
         matches!(
             self,
@@ -138,7 +138,7 @@ impl QaCode {
     }
 }
 
-/// Правило подавления Warning-QA (RETR_ARCH §5.1).
+/// Правило подавления Warning-QA.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QaSuppressionRule {
     pub qa_code: String,
@@ -195,7 +195,7 @@ pub struct QaReport {
     pub issues: Vec<QaIssue>,
 }
 
-/// Прогоняет все детерминированные правила RETR_ARCH §5 над одной строкой.
+/// Прогоняет все детерминированные правила над одной строкой.
 pub fn lint_entry(input: &QaInput<'_>) -> QaReport {
     let mut issues = Vec::new();
 
