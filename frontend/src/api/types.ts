@@ -154,6 +154,14 @@ export interface EntryContext {
   stage_directions: string[];
 }
 
+/** Непересекающиеся состояния строк: сумма равна `total_entries`. */
+export interface LineProgress {
+  staged: number;
+  untranslated: number;
+  draft: number;
+  approved: number;
+}
+
 export interface ProjectOverview {
   source_lang: string;
   target_lang: string;
@@ -170,6 +178,7 @@ export interface ProjectOverview {
   qa_error_count: number;
   characters_count: number;
   glossary_count: number;
+  progress: LineProgress;
 }
 
 export interface FileSummary {
@@ -182,6 +191,7 @@ export interface FileSummary {
   untranslated_count: number;
   pending_staged_count: number;
   qa_issue_count: number;
+  progress: LineProgress;
 }
 
 export interface SceneSummary {
@@ -192,6 +202,7 @@ export interface SceneSummary {
   untranslated_count: number;
   pending_staged_count: number;
   qa_issue_count: number;
+  progress: LineProgress;
 }
 
 export interface StagedEditRow {

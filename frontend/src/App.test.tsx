@@ -58,6 +58,7 @@ const sampleProject: RetrProjectState = {
     qa_error_count: 0,
     characters_count: 3,
     glossary_count: 1,
+    progress: { staged: 2, untranslated: 2, draft: 5, approved: 1 },
   },
   files: [
     {
@@ -70,6 +71,7 @@ const sampleProject: RetrProjectState = {
       untranslated_count: 4,
       pending_staged_count: 2,
       qa_issue_count: 1,
+      progress: { staged: 2, untranslated: 2, draft: 6, approved: 0 },
     },
   ],
   checkpoints: [],
@@ -2202,8 +2204,8 @@ describe("ReTR", () => {
 
     apiMocks.retrProjectState.mockResolvedValue(twoFilesProject);
     apiMocks.retrListScenes.mockResolvedValue([
-      { file_id: 1, rel_tl_path: "fileA.rpy", scene_label: "intro", total_entries: 1, untranslated_count: 1, pending_staged_count: 1, qa_issue_count: 0 },
-      { file_id: 1, rel_tl_path: "fileA.rpy", scene_label: null, total_entries: 1, untranslated_count: 1, pending_staged_count: 0, qa_issue_count: 0 },
+      { file_id: 1, rel_tl_path: "fileA.rpy", scene_label: "intro", total_entries: 1, untranslated_count: 1, pending_staged_count: 1, qa_issue_count: 0, progress: { staged: 1, untranslated: 0, draft: 0, approved: 0 } },
+      { file_id: 1, rel_tl_path: "fileA.rpy", scene_label: null, total_entries: 1, untranslated_count: 1, pending_staged_count: 0, qa_issue_count: 0, progress: { staged: 0, untranslated: 1, draft: 0, approved: 0 } },
     ]);
 
     let resolveSlowA!: (rows: unknown[]) => void;

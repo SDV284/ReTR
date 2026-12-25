@@ -61,6 +61,8 @@ fn mcp_exposes_16_tools_and_never_leaks_absolute_paths() {
         .call_tool("s1", None, "project_overview", json!({}))
         .unwrap();
     let scenes = svc.call_tool("s1", None, "list_scenes", json!({})).unwrap();
+    assert!(ov["overview"].get("progress").is_none());
+    assert!(scenes["scenes"][0].get("progress").is_none());
     let file_id = scenes["scenes"][0]["file_id"].as_i64().unwrap();
     let read = svc
         .call_tool("s1", None, "read_scene", json!({ "file_id": file_id }))

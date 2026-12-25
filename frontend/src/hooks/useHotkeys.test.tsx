@@ -65,6 +65,7 @@ describe("useHotkeys (layout-independent via e.code)", () => {
           qa_error_count: 0,
           characters_count: 0,
           glossary_count: 0,
+          progress: { staged: 0, untranslated: 0, draft: 1, approved: 0 },
         },
         files: [],
         checkpoints: [],

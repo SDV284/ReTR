@@ -63,6 +63,7 @@ const baseOverview: ProjectOverview = {
   qa_error_count: 0,
   characters_count: 1,
   glossary_count: 0,
+  progress: { staged: 0, untranslated: 1, draft: 0, approved: 0 },
 };
 
 const sampleEntry: EntryRow = {
@@ -104,6 +105,7 @@ const sampleState: RetrProjectState = {
       untranslated_count: 1,
       pending_staged_count: 0,
       qa_issue_count: 0,
+      progress: { staged: 0, untranslated: 1, draft: 0, approved: 0 },
     },
   ],
   checkpoints: [],

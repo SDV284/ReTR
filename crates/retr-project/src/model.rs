@@ -121,6 +121,27 @@ pub struct ProjectOverview {
     pub qa_error_count: usize,
     pub characters_count: usize,
     pub glossary_count: usize,
+    pub progress: LineProgress,
+}
+
+/// Непересекающееся разбиение строк по состоянию, для полосок прогресса.
+/// Строка с непринятым предложением считается только в `staged`, остальные по своему статусу.
+/// Строк, которых больше нет на диске, здесь нет: сумма всегда равна `total_entries`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineProgress {
+    pub staged: usize,
+    pub untranslated: usize,
+    pub draft: usize,
+    pub approved: usize,
+}
+
+impl std::ops::AddAssign for LineProgress {
+    fn add_assign(&mut self, other: Self) {
+        self.staged += other.staged;
+        self.untranslated += other.untranslated;
+        self.draft += other.draft;
+        self.approved += other.approved;
+    }
 }
 
 /// Сводка по одному файлу в `game/tl/<lang>/`.
@@ -135,6 +156,7 @@ pub struct FileSummary {
     pub untranslated_count: usize,
     pub pending_staged_count: usize,
     pub qa_issue_count: usize,
+    pub progress: LineProgress,
 }
 
 /// Сводка по сцене (`label`) внутри файла.
@@ -147,6 +169,7 @@ pub struct SceneSummary {
     pub untranslated_count: usize,
     pub pending_staged_count: usize,
     pub qa_issue_count: usize,
+    pub progress: LineProgress,
 }
 
 /// Предложенная правка из `staged_edits`.

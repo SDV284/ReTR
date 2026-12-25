@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use retr_project::{
     ensure_lang_db_path, find_existing_db_path_for_lang, has_any_project_db,
     legacy_project_db_path, project_db_path_for_lang, BibleWritePolicy, CharacterCard, EntryFilter,
-    ExportFailReason, ExportSkipReason, GlossaryTermInput, MergeScope, ProjectDb, ProjectError,
-    QaAction, QaSuppressionRuleInput, RejectTarget, ReviewStatus, StageEditInput,
+    ExportFailReason, ExportSkipReason, GlossaryTermInput, LineProgress, MergeScope, ProjectDb,
+    ProjectError, QaAction, QaSuppressionRuleInput, RejectTarget, ReviewStatus, StageEditInput,
 };
 use retr_qa::QaStatus;
 
@@ -1674,5 +1674,72 @@ fn locked_file_is_reported_and_keeps_its_content() {
     assert!(std::fs::read_to_string(&tl_file)
         .unwrap()
         .contains("Здравствуй!"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn progress_counts_every_live_line_exactly_once() {
+    const BLOCKS: &str = "translate russian a_1:\n\n    # m \"One\"\n    m \"Один\"\n\n\
+translate russian a_2:\n\n    # m \"Two\"\n    m \"\"\n\n\
+translate russian a_3:\n\n    # m \"Three\"\n    m \"Три\"\n\n\
+translate russian a_4:\n\n    # m \"Four\"\n    m \"\"\n\n\
+translate russian a_5:\n\n    # m \"Five\"\n    m \"Пять\"\n";
+    let (dir, tl_dir, mut db) = setup_tl(
+        "progress",
+        &[
+            ("day1.rpy", BLOCKS.as_bytes()),
+            ("day2.rpy", TWO_BLOCKS.as_bytes()),
+        ],
+    );
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    let id = |db: &ProjectDb, tl_id: &str| entry_by_tl_id(db, tl_id).id;
+    let (approved, draft) = (id(&db, "a_1"), id(&db, "a_3"));
+    db.approve_entries(&[approved]).unwrap();
+    let stage = |entry_id: i64, text: &str| StageEditInput {
+        entry_id,
+        proposed_text: text.into(),
+        expected_rev: None,
+        reason: None,
+    };
+    // Предложения к пустой строке (два варианта), к черновику и к строке, которая исчезнет.
+    let (two, ghost) = (id(&db, "a_2"), id(&db, "a_5"));
+    db.stage_edits(None, &[stage(two, "Два"), stage(ghost, "Пятёрка")])
+        .unwrap();
+    db.stage_edits(None, &[stage(two, "Двойка")]).unwrap();
+    db.stage_edits(None, &[stage(draft, "Тройка")]).unwrap();
+    let without_last = BLOCKS.split("translate russian a_5").next().unwrap();
+    std::fs::write(tl_dir.join("day1.rpy"), without_last).unwrap();
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    assert!(entry_by_tl_id(&db, "a_5").missing_on_disk);
+    assert_eq!(
+        entry_by_tl_id(&db, "a_4").review_status,
+        ReviewStatus::Untranslated
+    );
+
+    let sum = |p: LineProgress| p.staged + p.untranslated + p.draft + p.approved;
+    let files = db.list_files().unwrap();
+    assert_eq!(
+        files[0].progress,
+        LineProgress {
+            staged: 2,
+            untranslated: 1,
+            draft: 0,
+            approved: 1
+        }
+    );
+    let mut total = LineProgress::default();
+    for f in &files {
+        assert_eq!(sum(f.progress), f.total_entries, "{}", f.rel_tl_path);
+        total += f.progress;
+    }
+    let overview = db.overview().unwrap();
+    assert_eq!(overview.progress, total);
+    assert_eq!(sum(overview.progress), overview.total_entries);
+    for file_id in [None, Some(files[0].id)] {
+        for scene in db.list_scenes(file_id).unwrap() {
+            assert_eq!(sum(scene.progress), scene.total_entries);
+        }
+    }
+    drop(db);
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -82,6 +82,15 @@ pub struct McpService {
     subagent_cancel: Option<SubagentCancelFn>,
 }
 
+/// Разбиение `progress` нужно только интерфейсу: модели хватает обычных счётчиков.
+fn without_progress(summary: &impl serde::Serialize) -> Value {
+    let mut value = json!(summary);
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("progress");
+    }
+    value
+}
+
 impl McpService {
     /// Для in-memory БД и unit-тестов.
     pub fn from_shared(db: Arc<Mutex<ProjectDb>>) -> Self {
@@ -193,7 +202,7 @@ impl McpService {
                 })
                 .collect();
             Ok(json!({
-                "overview": ov,
+                "overview": without_progress(&ov),
                 "files": files,
             }))
         })
@@ -218,6 +227,7 @@ impl McpService {
             if only_qa_issues {
                 scenes.retain(|s| s.qa_issue_count > 0);
             }
+            let scenes: Vec<Value> = scenes.iter().map(without_progress).collect();
             Ok(json!({ "scenes": scenes }))
         })
     }

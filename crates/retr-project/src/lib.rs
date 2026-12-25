@@ -106,6 +106,39 @@ impl ProjectDb {
         Ok(count as usize)
     }
 
+    /// Прогресс строк по парам `(файл, метка)`. Сводки по файлу и проекту складываются из него.
+    fn line_progress(
+        &self,
+        file_id: Option<i64>,
+    ) -> Result<HashMap<(i64, Option<String>), LineProgress>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT e.file_id, e.scene_label,
+                    SUM(p.entry_id IS NOT NULL),
+                    SUM(p.entry_id IS NULL AND e.review_status = 'untranslated'),
+                    SUM(p.entry_id IS NULL AND e.review_status NOT IN ('untranslated', 'approved')),
+                    SUM(p.entry_id IS NULL AND e.review_status = 'approved')
+             FROM entries e
+             LEFT JOIN (SELECT DISTINCT entry_id FROM staged_edits WHERE state = 'pending') p
+                    ON p.entry_id = e.id
+             WHERE e.missing_on_disk = 0 AND (?1 IS NULL OR e.file_id = ?1)
+             GROUP BY e.file_id, e.scene_label",
+        )?;
+        let rows = stmt
+            .query_map([file_id], |r| {
+                Ok((
+                    (r.get(0)?, r.get(1)?),
+                    LineProgress {
+                        staged: r.get::<_, i64>(2)? as usize,
+                        untranslated: r.get::<_, i64>(3)? as usize,
+                        draft: r.get::<_, i64>(4)? as usize,
+                        approved: r.get::<_, i64>(5)? as usize,
+                    },
+                ))
+            })?
+            .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+        Ok(rows)
+    }
+
     /// Сводная статистика проекта (инструмент `project_overview`).
     pub fn overview(&self) -> Result<ProjectOverview> {
         let source_lang = self
@@ -169,6 +202,10 @@ impl ProjectDb {
         let glossary_count: i64 =
             self.conn
                 .query_row("SELECT COUNT(*) FROM glossary", [], |r| r.get(0))?;
+        let mut progress = LineProgress::default();
+        for part in self.line_progress(None)?.into_values() {
+            progress += part;
+        }
 
         Ok(ProjectOverview {
             source_lang,
@@ -186,11 +223,16 @@ impl ProjectDb {
             qa_error_count: qa_error_count as usize,
             characters_count: characters_count as usize,
             glossary_count: glossary_count as usize,
+            progress,
         })
     }
 
     /// Список файлов проекта со счётчиками `+N` (staged) и `⚠ K` (QA).
     pub fn list_files(&self) -> Result<Vec<FileSummary>> {
+        let mut progress: HashMap<i64, LineProgress> = HashMap::new();
+        for ((file_id, _), part) in self.line_progress(None)? {
+            *progress.entry(file_id).or_default() += part;
+        }
         let mut stmt = self.conn.prepare(
             "SELECT f.id, f.rel_tl_path, f.source_rpy_path, f.disk_sha256,
                     (f.dirty_export != 0 AND f.disk_sha256 != ''),
@@ -205,8 +247,9 @@ impl ProjectDb {
         )?;
         let rows = stmt
             .query_map([], |r| {
+                let id = r.get(0)?;
                 Ok(FileSummary {
-                    id: r.get(0)?,
+                    id,
                     rel_tl_path: r.get(1)?,
                     source_rpy_path: r.get(2)?,
                     disk_sha256: r.get(3)?,
@@ -215,6 +258,7 @@ impl ProjectDb {
                     untranslated_count: r.get::<_, i64>(6)? as usize,
                     pending_staged_count: r.get::<_, i64>(7)? as usize,
                     qa_issue_count: r.get::<_, i64>(8)? as usize,
+                    progress: progress.get(&id).copied().unwrap_or_default(),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -223,6 +267,7 @@ impl ProjectDb {
 
     /// Список сцен (`label`) с опциональным фильтром по файлу.
     pub fn list_scenes(&self, file_id: Option<i64>) -> Result<Vec<SceneSummary>> {
+        let progress = self.line_progress(file_id)?;
         let sql = if file_id.is_some() {
             "SELECT e.file_id, f.rel_tl_path, e.scene_label,
                     SUM(CASE WHEN e.missing_on_disk = 0 THEN 1 ELSE 0 END) AS total,
@@ -251,14 +296,18 @@ impl ProjectDb {
         };
         let mut stmt = self.conn.prepare(sql)?;
         let map_row = |r: &rusqlite::Row<'_>| {
+            let key = (r.get(0)?, r.get(2)?);
+            let progress = progress.get(&key).copied().unwrap_or_default();
+            let (file_id, scene_label) = key;
             Ok(SceneSummary {
-                file_id: r.get(0)?,
+                file_id,
                 rel_tl_path: r.get(1)?,
-                scene_label: r.get(2)?,
+                scene_label,
                 total_entries: r.get::<_, i64>(3)? as usize,
                 untranslated_count: r.get::<_, i64>(4)? as usize,
                 pending_staged_count: r.get::<_, i64>(5)? as usize,
                 qa_issue_count: r.get::<_, i64>(6)? as usize,
+                progress,
             })
         };
         let rows = if let Some(fid) = file_id {

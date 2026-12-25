@@ -62,6 +62,7 @@ const projectAlpha: RetrProjectState = {
     qa_error_count: 0,
     characters_count: 1,
     glossary_count: 0,
+    progress: { staged: 0, untranslated: 4, draft: 5, approved: 1 },
   },
   files: [
     {
@@ -74,6 +75,7 @@ const projectAlpha: RetrProjectState = {
       untranslated_count: 4,
       pending_staged_count: 0,
       qa_issue_count: 0,
+      progress: { staged: 0, untranslated: 4, draft: 6, approved: 0 },
     },
   ],
   checkpoints: [],
