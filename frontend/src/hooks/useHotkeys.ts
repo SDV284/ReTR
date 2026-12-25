@@ -52,6 +52,15 @@ export function useHotkeys(): void {
           e.preventDefault();
           const agent = state.uiMode === "agent";
           const current = agent ? state.agentTool : state.editorTool;
+          // Развёрнутая Библия сворачивается обратно в панель.
+          if (state.bibleDrawerOpen) {
+            void state.leaveBible().then((left) => {
+              if (!left) return;
+              if (agent) state.setAgentTool("bible");
+              else state.setEditorTool("bible");
+            });
+            return;
+          }
           const next = current === "bible" && !state.toolsHidden ? null : "bible";
           if (agent) state.setAgentTool(next);
           else state.setEditorTool(next);
@@ -63,15 +72,18 @@ export function useHotkeys(): void {
       if (!e.shiftKey && code === "KeyL") {
         if (state.project && state.uiMode === "workbench") {
           e.preventDefault();
-          const shown = state.editorTool === "chat" && !state.toolsHidden;
-          state.setEditorTool(shown ? null : "chat");
+          const shown =
+            state.editorTool === "chat" && !state.toolsHidden && !state.bibleDrawerOpen;
+          const toggle = () => state.setEditorTool(shown ? null : "chat");
+          if (state.bibleDrawerOpen) void state.leaveBible().then((left) => left && toggle());
+          else toggle();
         }
         return;
       }
 
       // Ctrl+K — правка выбранной реплики с ИИ
       if (!e.shiftKey && code === "KeyK") {
-        if (state.project && state.uiMode === "workbench" && state.selectedEntryId !== null) {
+        if (state.project && state.uiMode === "workbench" && !state.bibleDrawerOpen && state.selectedEntryId !== null) {
           e.preventDefault();
           state.setInlineEditEntryId(
             state.inlineEditEntryId === state.selectedEntryId ? null : state.selectedEntryId,

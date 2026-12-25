@@ -168,12 +168,16 @@ export function isStartScreenVisible(
   return !state.project;
 }
 
-export function hasOpenModalDialog(state: Pick<RetrState, "bibleDrawerOpen">): boolean {
-  if (state.bibleDrawerOpen) return true;
-  if (typeof document !== "undefined" && document.querySelector('[aria-modal="true"]')) {
-    return true;
-  }
-  return false;
+export function hasOpenModalDialog(): boolean {
+  return typeof document !== "undefined" && document.querySelector('[aria-modal="true"]') !== null;
+}
+
+/** Открытая Библия спрашивает про несохранённое, прежде чем её закроют. */
+let bibleGuard: (() => Promise<boolean>) | null = null;
+let leavingBible = false;
+
+export function setBibleGuard(guard: (() => Promise<boolean>) | null): void {
+  bibleGuard = guard;
 }
 
 export function sameEntriesScope(
@@ -239,9 +243,9 @@ export function countDirtyManualDrafts(
 }
 
 function syncBackendUnsavedState(
-  state: Pick<RetrState, "drafts" | "entries" | "pendingDraftSavesCount">,
+  state: Pick<RetrState, "drafts" | "entries" | "pendingDraftSavesCount" | "bibleDirty">,
 ): void {
-  const unsavedDrafts = countDirtyManualDrafts(state);
+  const unsavedDrafts = countDirtyManualDrafts(state) + (state.bibleDirty ? 1 : 0);
   const pendingSaves = state.pendingDraftSavesCount;
   if (unsavedDrafts === lastSyncedUnsavedDrafts && pendingSaves === lastSyncedPendingSaves) {
     return;
@@ -355,6 +359,10 @@ interface RetrState {
   batchOpen: boolean;
   bibleDrawerOpen: boolean;
   bibleInitialSpeaker: string | null;
+  /** В открытой Библии есть несохранённые изменения. */
+  bibleDirty: boolean;
+  /** Чат, в котором агент собирает Библию. */
+  bibleBuildSessionId: number | null;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   homeError: HomeError | null;
@@ -450,6 +458,9 @@ interface RetrState {
   toggleTools: () => void;
   setBatchOpen: (open: boolean) => void;
   setBibleDrawerOpen: (open: boolean, speakerTag?: string | null) => void;
+  /** Закрыть Библию, предложив сохранить правки. `false`, если остались в ней. */
+  leaveBible: () => Promise<boolean>;
+  setBibleDirty: (dirty: boolean) => void;
   /** Без `tab` остаётся последний открытый раздел. */
   setSettingsOpen: (open: boolean, tab?: SettingsTab) => void;
   clearHomeError: () => void;
@@ -627,6 +638,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   batchOpen: false,
   bibleDrawerOpen: false,
   bibleInitialSpeaker: null,
+  bibleDirty: false,
+  bibleBuildSessionId: null,
   settingsOpen: false,
   settingsTab: "connections",
   homeError: null,
@@ -698,6 +711,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     if (mode === "workbench" && !get().project) {
       return;
     }
+    if (get().bibleDrawerOpen && !isStartScreenVisible(get())) {
+      void get()
+        .leaveBible()
+        .then((left) => left && get().setUiMode(mode));
+      return;
+    }
     set({
       uiMode: mode,
     });
@@ -727,8 +746,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   openStartScreen: () => {
-    const cur = get();
-    if (hasOpenModalDialog(cur)) return;
+    if (hasOpenModalDialog()) return;
     set({ startScreenMode: "open", settingsOpen: false });
   },
 
@@ -752,7 +770,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   setEditorTool: (tool) =>
     set(tool ? { editorTool: tool, toolsHidden: false } : { editorTool: null }),
   toggleTools: () => set((s) => ({ toolsHidden: !s.toolsHidden })),
-  setBatchOpen: (open) => set(open ? { batchOpen: true, uiMode: "agent" } : { batchOpen: false }),
+  setBatchOpen: (open) => {
+    const show = () => set(open ? { batchOpen: true, uiMode: "agent" } : { batchOpen: false });
+    if (!open || !get().bibleDrawerOpen) show();
+    else
+      void get()
+        .leaveBible()
+        .then((left) => left && show());
+  },
 
   setBibleDrawerOpen: (open, speakerTag = null) => {
     set({
@@ -762,6 +787,25 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     if (open && get().project) {
       void get().loadBible();
     }
+  },
+
+  leaveBible: async () => {
+    if (!get().bibleDrawerOpen) return true;
+    if (leavingBible) return false;
+    leavingBible = true;
+    try {
+      if (bibleGuard && !(await bibleGuard())) return false;
+      get().setBibleDrawerOpen(false);
+      return true;
+    } finally {
+      leavingBible = false;
+    }
+  },
+
+  setBibleDirty: (dirty) => {
+    if (get().bibleDirty === dirty) return;
+    set({ bibleDirty: dirty });
+    syncBackendUnsavedState(get());
   },
 
   setComposerDraft: (key, text) =>
@@ -876,6 +920,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       get().returnToWork();
       return true;
     }
+    if (get().bibleDrawerOpen && !(await get().leaveBible())) return false;
     // Перед переключением проекта/языка фиксируем несохранённые черновики и ждём активные записи
     // в текущий проект, чтобы данные не потерялись и не попали в чужую БД (R1).
     if (
@@ -923,6 +968,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         qaEntries: [],
         qaRules: [],
         bible: null,
+        bibleBuildSessionId: null,
         inlineEditEntryId: null,
         lastExportSkipped: [],
         sessions: [],
@@ -1086,6 +1132,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   selectFile: async (fileId, sceneLabel) => {
+    if (get().bibleDrawerOpen && !(await get().leaveBible())) return;
     set({
       selectedFileId: fileId,
       selectedSceneLabel: sceneLabel,
@@ -3002,6 +3049,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   selectSession: async (sessionId) => {
+    if (get().bibleDrawerOpen && !(await get().leaveBible())) return;
     const projKey = makeProjectKey(get().project);
     const reqId = ++messagesReqSeq;
     const sessionChanged = get().messagesSessionId !== sessionId;
@@ -3407,6 +3455,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const created = await get().createSession("Сборка Библии");
     if (!created) return;
     set((s) => ({
+      bibleBuildSessionId: created.id,
       streamingBySession: {
         ...s.streamingBySession,
         [created.id]: newStream(),
@@ -3420,6 +3469,11 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         reasoning: get().selectedReasoning,
       });
     } catch (e) {
+      set((s) => {
+        const next = { ...s.streamingBySession };
+        delete next[created.id];
+        return { streamingBySession: next, bibleBuildSessionId: null };
+      });
       useUiStore.getState().pushToast("error", errMsg(e));
     }
   },
@@ -3859,6 +3913,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         if (
           get().uiMode !== "agent" ||
           get().batchOpen ||
+          get().bibleDrawerOpen ||
           isStartScreenVisible(get()) ||
           get().activeSessionId !== ev.session_id
         ) {

@@ -10,7 +10,7 @@ import { api } from "./api/ipc";
 import { AgentView } from "./components/agent/AgentView";
 import { BatchPage } from "./components/agent/BatchPage";
 import { ProjectsSidebar } from "./components/agent/ProjectsSidebar";
-import { BibleDrawer } from "./components/bible/BibleEditor";
+import { BiblePage } from "./components/bible/BiblePage";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
 import { Toasts } from "./components/common/Toasts";
 import { EditorView } from "./components/editor/EditorView";
@@ -18,7 +18,12 @@ import { HomePage } from "./components/home/HomePage";
 import { TitleBar } from "./components/shell/TitleBar";
 import { AgentTools, EditorTools } from "./components/tools/ToolPanel";
 import { useHotkeys } from "./hooks/useHotkeys";
-import { countDirtyManualDrafts, isStartScreenVisible, useRetrStore } from "./store/retr";
+import {
+  countDirtyManualDrafts,
+  isStartScreenVisible,
+  makeProjectKey,
+  useRetrStore,
+} from "./store/retr";
 import { settingsRef, useSettingsStore } from "./store/settings";
 import { useUiStore } from "./store/ui";
 import { checkForUpdatesOnStart } from "./updates";
@@ -29,6 +34,7 @@ export default function App() {
 
   const uiMode = useRetrStore((s) => s.uiMode);
   const project = useRetrStore((s) => s.project);
+  const bibleOpen = useRetrStore((s) => s.bibleDrawerOpen);
   const batchOpen = useRetrStore((s) => s.batchOpen);
   const toolsHidden = useRetrStore((s) => s.toolsHidden);
   const atStart = useRetrStore(isStartScreenVisible);
@@ -86,6 +92,8 @@ export default function App() {
           exitDialogOpenRef.current = true;
           void (async () => {
             try {
+              const bibleDirty = useRetrStore.getState().bibleDirty;
+              if (bibleDirty && !(await useRetrStore.getState().leaveBible())) return;
               const storeState = useRetrStore.getState();
               const dirty = Math.max(
                 payload?.dirty_files ?? 0,
@@ -93,7 +101,7 @@ export default function App() {
               );
               const active = payload?.active_jobs ?? 0;
               const unsaved = Math.max(
-                payload?.unsaved_drafts ?? 0,
+                (payload?.unsaved_drafts ?? 0) - (bibleDirty ? 1 : 0),
                 countDirtyManualDrafts(storeState),
               );
               const pendingSaves = Math.max(
@@ -101,6 +109,10 @@ export default function App() {
                 storeState.pendingDraftSavesCount,
               );
               const needsSyncOrSave = dirty > 0 || unsaved > 0 || pendingSaves > 0;
+              if (!needsSyncOrSave && active === 0) {
+                await api.appExit();
+                return;
+              }
               const count = (n: number, one: string, few: string, many: string) =>
                 formatPlural(n, "ru", one, few, many);
               const details: Array<[string, string]> = [];
@@ -247,12 +259,18 @@ export default function App() {
             <ProjectsSidebar />
             {project && uiMode === "workbench" ? (
               <>
-                <EditorView />
+                {bibleOpen ? <BiblePage key={makeProjectKey(project)} /> : <EditorView />}
                 {!toolsHidden && <EditorTools />}
               </>
             ) : (
               <>
-                {batchOpen && project ? <BatchPage /> : <AgentView />}
+                {bibleOpen && project ? (
+                  <BiblePage key={makeProjectKey(project)} />
+                ) : batchOpen && project ? (
+                  <BatchPage />
+                ) : (
+                  <AgentView />
+                )}
                 {project && !toolsHidden && <AgentTools />}
               </>
             )}
@@ -260,7 +278,6 @@ export default function App() {
         )}
         {atStart && <HomePage />}
       </div>
-      <BibleDrawer />
       <ConfirmDialog />
       <Toasts />
     </div>

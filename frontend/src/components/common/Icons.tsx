@@ -301,3 +301,11 @@ export function IconChevronRight({ size = 12, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconCollapse({ size = 14, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className={className} aria-hidden="true">
+      <path d="M13.500 2.500 9 7M9 3v4h4M2.500 13.500 7 9M7 13V9H3" />
+    </svg>
+  );
+}

@@ -612,6 +612,14 @@ pub async fn retr_list_scenes(
     with_active_project(&state, |proj| Ok(proj.db.list_scenes(file_id)?))
 }
 
+/// Число реплик по говорящим активного проекта.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retr_speaker_counts(
+    state: State<'_, AppState>,
+) -> Result<std::collections::HashMap<String, usize>, AppError> {
+    with_active_project(&state, |proj| Ok(proj.db.speaker_counts()?))
+}
+
 /// Выборка строк с фильтрами (без сломанной 5k-пагинации).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retr_query_entries(

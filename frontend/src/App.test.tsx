@@ -83,6 +83,7 @@ const apiMocks = vi.hoisted(() => ({
   retrListRecentProjects: vi.fn(),
   retrProjectState: vi.fn(),
   retrListScenes: vi.fn(),
+  retrSpeakerCounts: vi.fn(),
   retrQueryEntries: vi.fn(),
   retrSearchEntries: vi.fn(),
   retrFindTmExact: vi.fn(),
@@ -188,6 +189,7 @@ beforeEach(() => {
   apiMocks.retrProjectState.mockResolvedValue(sampleProject);
   apiMocks.appSetUnsavedState.mockResolvedValue({});
   apiMocks.retrListScenes.mockResolvedValue([]);
+  apiMocks.retrSpeakerCounts.mockResolvedValue({});
   apiMocks.retrQueryEntries.mockResolvedValue([]);
   apiMocks.retrSearchEntries.mockResolvedValue([]);
   apiMocks.retrFindTmExact.mockResolvedValue(null);
@@ -1844,7 +1846,7 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("sidebar-session-1"));
     await waitFor(() => expect(composer.value).toBe("Черновик для чата 1"));
 
-    // Slash menu: /bi -> Escape keeps "/bi", typing again reopens, Enter opens full-size Bible modal
+    // Slash menu: /bi -> Escape keeps "/bi", typing again reopens, Enter opens the full-size Bible
     fireEvent.change(composer, { target: { value: "/bi" } });
     expect(screen.getByTestId("slash-command-menu")).toBeInTheDocument();
     expect(screen.getByTestId("slash-opt-bible")).toBeInTheDocument();
@@ -1856,7 +1858,7 @@ describe("ReTR", () => {
     fireEvent.change(composer, { target: { value: "/bib" } });
     expect(screen.getByTestId("slash-command-menu")).toBeInTheDocument();
     fireEvent.keyDown(composer, { key: "Enter" });
-    await waitFor(() => expect(screen.getByTestId("bible-modal")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("bible-editor")).toBeInTheDocument());
   });
 
   it("opens full-size Bible on selected speaker, preserves draft across tabs, guards unsaved close, and reflects update in Inspector", async () => {
@@ -1906,7 +1908,7 @@ describe("ReTR", () => {
     await useRetrStore.getState().selectEntry(101);
     fireEvent.click(screen.getByTestId("tool-bible"));
     fireEvent.click(await screen.findByRole("button", { name: "Изменить" }));
-    await waitFor(() => expect(screen.getByTestId("bible-modal")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("bible-editor")).toBeInTheDocument());
     const styleField = screen.getByTestId("bible-char-style") as HTMLTextAreaElement;
     expect(styleField.value).toBe("Говорит коротко.");
 
@@ -1925,7 +1927,7 @@ describe("ReTR", () => {
       expect(screen.getByText("Сохранить изменения в Библии?")).toBeInTheDocument(),
     );
     fireEvent.click(screen.getByRole("button", { name: "Остаться" }));
-    expect(screen.getByTestId("bible-modal")).toBeInTheDocument();
+    expect(screen.getByTestId("bible-editor")).toBeInTheDocument();
 
     // Save changes -> commits character atomically via retrSaveBibleBatch and updates Workbench Inspector
     fireEvent.click(screen.getByTestId("bible-save-btn"));
@@ -1945,7 +1947,7 @@ describe("ReTR", () => {
       ),
     );
     fireEvent.click(screen.getByTestId("bible-close-btn"));
-    await waitFor(() => expect(screen.queryByTestId("bible-modal")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("bible-editor")).toBeNull());
 
     expect(screen.getByTestId("panel-bible")).toHaveTextContent("Говорит коротко и с иронией.");
   });
@@ -2502,7 +2504,7 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByRole("button", { name: "Сохранить и закрыть" }));
     await waitFor(() => expect(apiMocks.retrSaveBibleBatch).toHaveBeenCalledTimes(1));
     // Modal stays open, DB untouched, draft still shows mira_new
-    expect(screen.getByTestId("bible-modal")).toBeInTheDocument();
+    expect(screen.getByTestId("bible-editor")).toBeInTheDocument();
     expect(liveChars.some((c) => c.tag === "mira")).toBe(true);
     expect(liveChars.some((c) => c.tag === "mira_new")).toBe(false);
     expect((screen.getByTestId("bible-char-tag") as HTMLInputElement).value).toBe("mira_new");
@@ -3167,6 +3169,86 @@ describe("ReTR", () => {
     expect(textarea.value).toBe("Первая правка + дописано во время ожидания");
   });
 
+  it("Bible page asks before leaving, saves with Ctrl+S and edits addressing and gender", async () => {
+    const card = (tag: string, name: string, over = {}) => ({
+      tag,
+      original_name: tag,
+      translated_name: name,
+      gender: null as string | null,
+      speech_style: null,
+      addressing: {} as Record<string, string>,
+      notes: null,
+      ...over,
+    });
+    const characters = [
+      card("mira", "Мира", { gender: "female", addressing: { Рен: "на «ты»" } }),
+      card("ren", "Рен"),
+    ];
+    const bible = {
+      style_rules_md: "",
+      write_policy: "checkpoint" as const,
+      characters,
+      glossary: [],
+    };
+    apiMocks.retrGetBible.mockResolvedValue(bible);
+    apiMocks.retrSaveBibleBatch.mockImplementation(async (batch) => ({
+      checkpoint_id: 1,
+      bible: {
+        ...bible,
+        characters: characters.map(
+          (c) =>
+            batch.characters.find((x: { previous_tag: string }) => x.previous_tag === c.tag)
+              ?.card ?? c,
+        ),
+      },
+      overview: sampleProject.overview,
+      checkpoints: [],
+    }));
+    const [first] = await apiMocks.retrListSessions();
+    apiMocks.retrListSessions.mockResolvedValue([first, { ...first, id: 2, title: "Второй" }]);
+
+    render(<App />);
+    fireEvent.click(await screen.findByTestId("bible-expand-btn"));
+    await screen.findByTestId("bible-editor");
+    const pressed = (name: string, within_: HTMLElement) =>
+      within(within_).getByRole("button", { name }).getAttribute("aria-pressed");
+
+    // «female» от агента показывается как «она», а собеседник по имени узнаётся
+    expect(screen.getByTestId("bible-char-gender-f")).toHaveAttribute("aria-pressed", "true");
+    const ren = screen.getByTestId("bible-addr-Рен");
+    expect(pressed("ты", ren)).toBe("true");
+    expect(screen.queryByTestId("bible-save-btn")).toBeNull();
+    fireEvent.click(within(ren).getByRole("button", { name: "вы" }));
+    const player = screen.getByTestId("bible-addr-[player]");
+    fireEvent.change(within(player).getByRole("textbox"), { target: { value: "командир" } });
+
+    // Уход в другой чат сначала спрашивает
+    fireEvent.click(screen.getByTestId("sidebar-session-2"));
+    fireEvent.click(await screen.findByRole("button", { name: "Остаться" }));
+    expect(screen.getByTestId("bible-editor")).toBeInTheDocument();
+    expect(useRetrStore.getState().bibleDirty).toBe(true);
+
+    // Ctrl+S записывает Библию, а не перевод в игру
+    fireEvent.keyDown(document.body, { ctrlKey: true, code: "KeyS", key: "s" });
+    await waitFor(() => expect(apiMocks.retrSaveBibleBatch).toHaveBeenCalledTimes(1));
+    expect(apiMocks.retrSaveBibleBatch.mock.calls[0][0].characters[0].card.addressing).toEqual({
+      Рен: "на «вы»",
+      "[player]": "командир",
+    });
+    expect(apiMocks.retrExportTl).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByTestId("bible-save-btn")).toBeNull());
+
+    // Без правок уходит сразу; другая кнопка справа тоже закрывает Библию
+    fireEvent.click(screen.getByTestId("sidebar-session-2"));
+    await waitFor(() => expect(screen.queryByTestId("bible-editor")).toBeNull());
+    expect(useRetrStore.getState().activeSessionId).toBe(2);
+    act(() => useRetrStore.getState().setBibleDrawerOpen(true));
+    await screen.findByTestId("bible-editor");
+    fireEvent.click(screen.getByTestId("tool-map"));
+    await waitFor(() => expect(screen.queryByTestId("bible-editor")).toBeNull());
+    expect(screen.getByTestId("panel-map")).toBeInTheDocument();
+  });
+
   it("R4: BatchModal exposes retry for partial failed batch and invokes retrBatchResume", async () => {
     const failedJob = {
       id: 12,
@@ -3270,7 +3352,7 @@ describe("ReTR", () => {
     }
   });
 
-  it("closes BibleDrawer and BatchModal on Escape, keeps TitleBar/Toasts interactive, and preserves draft", async () => {
+  it("closes the Bible and the batch page on Escape and preserves the entry draft", async () => {
     const entry = {
       id: 101,
       file_id: 1,
@@ -3319,17 +3401,14 @@ describe("ReTR", () => {
       fireEvent.change(ta, { target: { value: "Пойдём! (черновик)" } });
 
       act(() => useRetrStore.getState().setBibleDrawerOpen(true));
-      await waitFor(() => expect(screen.getByTestId("bible-modal")).toBeInTheDocument());
-      expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
-      // TitleBar must stay interactive while a modal is open
-      const titleBar = container.querySelector("header") as HTMLElement | null;
-      expect(titleBar?.inert).not.toBe(true);
+      await waitFor(() => expect(screen.getByTestId("bible-editor")).toBeInTheDocument());
+      // Библия занимает центр, а не висит окном поверх программы
       const body = container.querySelector(".retr-body") as HTMLElement | null;
-      expect(body?.inert).toBe(true);
+      expect(body?.inert).not.toBe(true);
+      expect(screen.queryByTestId("workbench-view")).toBeNull();
 
-      fireEvent.keyDown(window, { key: "Escape" });
-      await waitFor(() => expect(screen.queryByTestId("bible-modal")).toBeNull());
-      expect(body?.inert).toBe(false);
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByTestId("bible-editor")).toBeNull());
       const st = useRetrStore.getState();
       expect(
         st.drafts[101] === "Пойдём! (черновик)" ||

@@ -151,6 +151,7 @@ const apiMocks = vi.hoisted(() => ({
   retrOpenProject: vi.fn(),
   retrProjectState: vi.fn(),
   retrListScenes: vi.fn(),
+  retrSpeakerCounts: vi.fn(),
   retrQueryEntries: vi.fn(),
   retrSearchEntries: vi.fn(),
   retrFindTmExact: vi.fn(),
@@ -260,6 +261,7 @@ beforeEach(() => {
   apiMocks.retrOpenProject.mockResolvedValue(projectBeta);
   apiMocks.retrProjectState.mockResolvedValue(projectAlpha);
   apiMocks.retrListScenes.mockResolvedValue([]);
+  apiMocks.retrSpeakerCounts.mockResolvedValue({});
   apiMocks.retrQueryEntries.mockResolvedValue(sampleEntries);
   apiMocks.retrSearchEntries.mockResolvedValue([]);
   apiMocks.retrFindTmExact.mockResolvedValue(null);

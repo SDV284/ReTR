@@ -86,9 +86,9 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
                     "tag": { "type": "string" },
                     "original_name": { "type": "string" },
                     "translated_name": { "type": "string" },
-                    "gender": { "type": "string" },
+                    "gender": { "type": "string", "description": "f, m или nb" },
                     "speech_style": { "type": "string" },
-                    "addressing": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "addressing": { "type": "object", "description": "Тег собеседника (для игрока [player]) и форма: на «ты», на «вы» или как называет", "additionalProperties": { "type": "string" } },
                     "notes": { "type": "string" }
                 },
                 "required": ["tag", "original_name", "translated_name"]

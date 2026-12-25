@@ -152,7 +152,31 @@
   background: var(--s-cont);
 }
 
+.field textarea {
+  display: block;
+  width: 100%;
+  min-height: 60px;
+  padding: 5px 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--outline-strong);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 22px;
+  resize: vertical;
+  field-sizing: content;
+  outline: 0;
+}
+
+.field-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--warning);
+}
+
 .field input:focus,
+.field textarea:focus,
 .field select:focus {
   border-color: var(--text);
 }

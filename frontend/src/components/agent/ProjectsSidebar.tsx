@@ -163,6 +163,7 @@ function ActiveProject() {
   const removeRecentProject = useRetrStore((s) => s.removeRecentProject);
   const createSession = useRetrStore((s) => s.createSession);
   const setBatchOpen = useRetrStore((s) => s.setBatchOpen);
+  const leaveBible = useRetrStore((s) => s.leaveBible);
   const editor = useRetrStore((s) => s.uiMode === "workbench");
   const [open, setOpen] = useState(true);
 
@@ -238,6 +239,7 @@ function ActiveProject() {
             type="button"
             className="chat-item"
             onClick={async () => {
+              if (!(await leaveBible())) return;
               setBatchOpen(false);
               await createSession();
             }}
@@ -256,14 +258,14 @@ function ActiveProject() {
 function ProjectFiles() {
   const files = useRetrStore((s) => s.project?.files ?? []);
   const selected = useRetrStore((s) => s.selectedFileId);
-  const searching = useRetrStore((s) => s.searchQuery.trim() !== "");
+  const elsewhere = useRetrStore((s) => s.searchQuery.trim() !== "" || s.bibleDrawerOpen);
   const selectFile = useRetrStore((s) => s.selectFile);
   return (
     <div role="group" aria-label="Файлы проекта">
       <button
         type="button"
         className="chat-item is-all"
-        aria-current={(selected === null && !searching) || undefined}
+        aria-current={(selected === null && !elsewhere) || undefined}
         onClick={() => void selectFile(null, undefined)}
         data-testid="wb-file-all"
       >
@@ -274,7 +276,7 @@ function ProjectFiles() {
           key={f.id}
           type="button"
           className="file-item"
-          aria-current={(selected === f.id && !searching) || undefined}
+          aria-current={(selected === f.id && !elsewhere) || undefined}
           title={f.dirty_export ? `${f.rel_tl_path}, ещё не записан в игру` : f.rel_tl_path}
           onClick={() => void selectFile(f.id, undefined)}
           data-testid={`wb-file-${f.id}`}
@@ -289,7 +291,9 @@ function ProjectFiles() {
 }
 
 function useChatState(session: ChatSessionRow) {
-  const selected = useRetrStore((s) => !s.batchOpen && s.activeSessionId === session.id);
+  const selected = useRetrStore(
+    (s) => !s.batchOpen && !s.bibleDrawerOpen && s.activeSessionId === session.id,
+  );
   const running = useRetrStore(
     (s) => session.status === "running" || Boolean(s.streamingBySession[session.id]),
   );
@@ -393,7 +397,7 @@ function SubagentItem({ session }: { session: ChatSessionRow }) {
 
 function BatchLine() {
   const jobs = useRetrStore((s) => s.batchJobs);
-  const open = useRetrStore((s) => s.batchOpen);
+  const open = useRetrStore((s) => s.batchOpen && !s.bibleDrawerOpen);
   const setOpen = useRetrStore((s) => s.setBatchOpen);
   const left = useRetrStore((s) => s.project?.overview.progress.untranslated ?? 0);
   const job = jobs.find(isActiveBatch);

@@ -78,19 +78,28 @@ function ToolPanel<T extends ToolId>({
     () => partitionSubagents(sessions, streams).running.length,
     [sessions, streams],
   );
-  const current = tool && TOOLS[tool];
+  const bibleOpen = useRetrStore((s) => s.bibleDrawerOpen);
+  const leaveBible = useRetrStore((s) => s.leaveBible);
+  // Развёрнутая Библия занимает центр, панель на это время уходит.
+  const shown = bibleOpen ? null : tool;
+  const marked = bibleOpen ? "bible" : tool;
+  const current = shown && TOOLS[shown];
+  const press = async (id: T) => {
+    if (!bibleOpen) return onChange(tool === id ? null : id);
+    if (await leaveBible()) onChange(id);
+  };
 
   return (
     <>
       {current && (
         <aside
-          className={`tool-panel is-${tool}`}
+          className={`tool-panel is-${shown}`}
           aria-label={current.label}
-          data-testid={`panel-${tool}`}
+          data-testid={`panel-${shown}`}
         >
           <header>
             <h2>{current.label}</h2>
-            {tool === "bible" && (
+            {shown === "bible" && (
               <button
                 type="button"
                 className="tool"
@@ -121,8 +130,8 @@ function ToolPanel<T extends ToolId>({
           <button
             key={id}
             type="button"
-            aria-expanded={tool === id}
-            onClick={() => onChange(tool === id ? null : id)}
+            aria-expanded={marked === id}
+            onClick={() => void press(id)}
             data-testid={`tool-${id}`}
           >
             {TOOLS[id].icon}

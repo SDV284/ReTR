@@ -135,6 +135,7 @@ export const api = {
   retrProjectState: () => call<RetrProjectState | null>("retr_project_state"),
   retrListScenes: (fileId?: number | null) =>
     call<SceneSummary[]>("retr_list_scenes", { file_id: fileId ?? null }),
+  retrSpeakerCounts: () => call<Record<string, number>>("retr_speaker_counts"),
   retrQueryEntries: (filter: EntryFilter) => call<EntryRow[]>("retr_query_entries", { filter }),
   retrSearchEntries: (query: string, limit = 200) =>
     call<EntryRow[]>("retr_search_entries", { query, limit }),
