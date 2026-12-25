@@ -8,6 +8,7 @@ import "./styles/studio.css";
 import "./styles/titlebar.css";
 import "./styles/parts.css";
 import "./styles/home.css";
+import "./styles/agent.css";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

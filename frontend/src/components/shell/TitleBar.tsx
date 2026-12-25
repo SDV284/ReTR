@@ -8,6 +8,7 @@ import {
   IconMaximize,
   IconMinimize,
   IconPanelLeft,
+  IconPanelRight,
   IconExport,
   IconUpdate,
 } from "../common/Icons";
@@ -39,6 +40,8 @@ export function TitleBar() {
   const toggleSidebarCollapsed = useRetrStore((s) => s.toggleSidebarCollapsed);
   const setBibleDrawerOpen = useRetrStore((s) => s.setBibleDrawerOpen);
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
+  const toolsHidden = useRetrStore((s) => s.toolsHidden);
+  const toggleTools = useRetrStore((s) => s.toggleTools);
   const exportTl = useRetrStore((s) => s.exportTl);
 
   const availableUpdate = useUpdateStore((s) => s.available);
@@ -132,17 +135,19 @@ export function TitleBar() {
       <div className="tb-right" data-tauri-drag-region>
         {!atStart && project && (
           <>
-            <button
-              type="button"
-              className={`tb-tool-btn ${bibleDrawerOpen ? "active" : ""}`}
-              onClick={handleOpenBible}
-              title="Библия перевода (Ctrl+B)"
-              aria-label="Библия перевода"
-              data-testid="titlebar-bible-btn"
-            >
-              <IconBook size={16} />
-              <span className="tb-tool-label is-minor">Библия</span>
-            </button>
+            {uiMode === "workbench" && (
+              <button
+                type="button"
+                className={`tb-tool-btn ${bibleDrawerOpen ? "active" : ""}`}
+                onClick={handleOpenBible}
+                title="Библия перевода (Ctrl+B)"
+                aria-label="Библия перевода"
+                data-testid="titlebar-bible-btn"
+              >
+                <IconBook size={16} />
+                <span className="tb-tool-label is-minor">Библия</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -176,6 +181,20 @@ export function TitleBar() {
           >
             <IconUpdate size={16} />
             <span className="tb-tool-label is-minor">{availableUpdate.version}</span>
+          </button>
+        )}
+
+        {!atStart && project && uiMode === "agent" && (
+          <button
+            type="button"
+            className="tb-tool-btn"
+            onClick={toggleTools}
+            aria-pressed={toolsHidden}
+            title={toolsHidden ? "Показать инструменты" : "Скрыть инструменты"}
+            aria-label={toolsHidden ? "Показать инструменты" : "Скрыть инструменты"}
+            data-testid="tools-toggle-btn"
+          >
+            <IconPanelRight size={16} />
           </button>
         )}
 

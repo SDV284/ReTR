@@ -317,9 +317,9 @@ beforeEach(() => {
     uiMode: "agent",
     startScreenMode: "auto",
     sidebarCollapsed: false,
-    subagentsPanelOpen: false,
-    batchModalOpen: false,
-    quotasModalOpen: false,
+    agentTool: "bible",
+    toolsHidden: false,
+    batchOpen: false,
     bibleDrawerOpen: false,
     bibleInitialSpeaker: null,
     settingsOpen: false,
@@ -480,8 +480,8 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(screen.getByTestId("projects-sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("agent-no-project-stage")).toBeInTheDocument();
     expect(useRetrStore.getState().project).toBeNull();
-    expect(screen.getByTestId("agent-composer-input")).toBeDisabled();
-    expect(screen.queryByTestId("titlebar-bible-btn")).toBeNull();
+    expect(screen.queryByTestId("agent-composer-input")).toBeNull();
+    expect(screen.queryByTestId("tool-bible")).toBeNull();
     expect(screen.queryByTestId("titlebar-sync-btn")).toBeNull();
     expect(screen.getByTestId("mode-tab-workbench")).toBeDisabled();
 
@@ -496,7 +496,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     fireEvent.click(screen.getByRole("button", { name: "BetaVN" }));
     await waitFor(() => expect(useRetrStore.getState().project?.name).toBe("BetaVN"));
     expect(screen.queryByTestId("agent-no-project-stage")).toBeNull();
-    expect(screen.getByTestId("titlebar-bible-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("tool-bible")).toBeInTheDocument();
   });
 
   it("manages all subagent sessions (nested, orphan, excluding batch_worker) in Agent panel and Workbench tab", async () => {
@@ -554,18 +554,16 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     ]);
 
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("sidebar-subagents-btn")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("tool-subagents")).toBeInTheDocument());
 
-    // Collapse the project node in tree -> "Субагенты" row remains visible with running count = 1 (batch_worker excluded!)
-    fireEvent.click(screen.getByRole("button", { name: "AlphaVN" }));
-    expect(screen.getByTestId("sidebar-subagents-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-subagents-count")).toHaveTextContent("1");
+    // Кнопка инструмента показывает число работающих: воркеры пакетного перевода не в счёт
+    await waitFor(() =>
+      expect(screen.getByTestId("subagents-running")).toHaveAccessibleName("Работают: 1"),
+    );
 
-    // Opening panel preserves active chat (id=1)
-    const subBtn = screen.getByTestId("sidebar-subagents-btn");
-    subBtn.focus();
-    fireEvent.click(subBtn);
-    const panel = screen.getByTestId("agent-subagents-panel");
+    // Opening the panel preserves the active chat (id=1)
+    fireEvent.click(screen.getByTestId("tool-subagents"));
+    const panel = screen.getByTestId("panel-subagents");
     expect(useRetrStore.getState().activeSessionId).toBe(1);
 
     // Running first, then finished (nested & orphan included, batch_worker excluded)
@@ -579,17 +577,11 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(within(panel).getByTestId("agent-subagents-row-10")).toHaveTextContent("claude-sonnet-4");
     expect(within(panel).getByTestId("agent-subagents-status-10")).toHaveTextContent("Работает");
     expect(within(panel).getByTestId("agent-subagents-row-11")).toHaveTextContent("Проверка терминов");
-    expect(within(panel).getByTestId("agent-subagents-status-11")).toHaveTextContent("Завершён");
+    expect(within(panel).getByTestId("agent-subagents-status-11")).toHaveTextContent("Готово");
     expect(within(panel).getByTestId("agent-subagents-row-12")).toHaveTextContent(
-      "Родительский чат недоступен",
+      "Чат удалён",
     );
     expect(within(panel).getByTestId("agent-subagents-status-12")).toHaveTextContent("Ошибка");
-
-    // Collapsible history toggle hides and restores finished subagents
-    fireEvent.click(within(panel).getByTestId("agent-subagents-history-toggle"));
-    expect(within(panel).queryByTestId("agent-subagents-history-rows")).toBeNull();
-    fireEvent.click(within(panel).getByTestId("agent-subagents-history-toggle"));
-    expect(within(panel).getByTestId("agent-subagents-history-rows")).toBeInTheDocument();
 
     // Stop button exists ONLY for running subagent and does NOT open its history
     expect(within(panel).queryByTestId("agent-subagents-stop-11")).toBeNull();
@@ -602,18 +594,16 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       subSessions.map((s) => (s.id === 10 ? { ...s, status: "cancelled" } : s)),
     );
     eventRef.onAgent?.({ type: "subagent_cancelled", session_id: 10, title: "Проверка терминов" });
-    await waitFor(() => expect(screen.getByTestId("sidebar-subagents-count")).toHaveTextContent("0"));
+    await waitFor(() => expect(screen.queryByTestId("subagents-running")).toBeNull());
     expect(within(panel).getByTestId("agent-subagents-status-10")).toHaveTextContent("Остановлен");
 
     // Selecting orphan subagent opens its history and provides path back to main chat
     fireEvent.click(within(panel).getByTestId("agent-subagents-open-12"));
     await waitFor(() => expect(screen.getByText("История сессии #12")).toBeInTheDocument());
-    expect(screen.getByTestId("agent-child-back-btn")).toHaveTextContent("Основной чат");
+    expect(screen.getByTestId("agent-child-back-btn")).toHaveAccessibleName(/Основной чат/);
 
-    // Escape closes Agent subagents panel and returns focus to trigger
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("agent-subagents-panel")).toBeNull());
-    await waitFor(() => expect(screen.getByTestId("sidebar-subagents-btn")).toHaveFocus());
+    fireEvent.click(screen.getByTestId("tool-panel-close"));
+    expect(screen.queryByTestId("panel-subagents")).toBeNull();
 
     // Switch to Workbench -> Subagents tab shares the same list and opens history in Workbench Chat tab
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
@@ -634,7 +624,6 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     await useRetrStore.getState().openProject(projectBeta.game_root, projectBeta.target_lang);
     await waitFor(() => expect(useRetrStore.getState().project?.name).toBe("BetaVN"));
     expect(useRetrStore.getState().sessions.some((s) => s.id === 10)).toBe(false);
-    expect(useRetrStore.getState().subagentsPanelOpen).toBe(false);
   });
 
   it("manages program connections from their menu: long names, account check, install hint, keyboard", async () => {
@@ -811,7 +800,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     }
   });
 
-  it("closes narrow Agent subagents overlay when opening history and preserves full source/model title", async () => {
+  it("opens subagent history in a narrow window and preserves full source/model title", async () => {
     const longCliName = "Codex CLI — Очень Длинное Название Подключения Для Проверки Сжатия";
     const longModelId = "claude-sonnet-4-5-20250929-extended-thinking-enterprise-edition";
 
@@ -881,13 +870,10 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       expect(agentTrigger.getAttribute("title")).toContain(longCliName);
       expect(agentTrigger.getAttribute("title")).toContain(longModelId);
 
-      // Open narrow overlay and click subagent -> opens history AND closes overlay so history is readable
-      fireEvent.click(screen.getByTestId("sidebar-subagents-btn"));
-      const panel = await screen.findByTestId("agent-subagents-panel");
+      fireEvent.click(screen.getByTestId("tool-subagents"));
+      const panel = await screen.findByTestId("panel-subagents");
       fireEvent.click(within(panel).getByTestId("agent-subagents-open-14"));
-
       await waitFor(() => expect(screen.getByText("История узкого оверлея #14")).toBeInTheDocument());
-      await waitFor(() => expect(screen.queryByTestId("agent-subagents-panel")).toBeNull());
 
       // Workbench compact trigger also preserves full source name & model ID in title
       fireEvent.click(screen.getByTestId("agent-child-back-btn"));

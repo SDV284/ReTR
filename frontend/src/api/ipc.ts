@@ -169,8 +169,12 @@ export const api = {
       override_text: overrideText ?? null,
       mark_approved: markApproved,
     }),
-  retrAcceptScope: (scope: MergeScope, cleanOnly: boolean) =>
-    callScoped<MergeActionResult>("retr_accept_scope", { scope, clean_only: cleanOnly }),
+  retrAcceptScope: (scope: MergeScope, cleanOnly: boolean, approve = false) =>
+    callScoped<MergeActionResult>("retr_accept_scope", {
+      scope,
+      clean_only: cleanOnly,
+      mark_approved: approve,
+    }),
   retrRejectScope: (target: RejectTarget) => callScoped<number>("retr_reject_scope", { target }),
   retrListCheckpoints: (limit = 40) => call<CheckpointRow[]>("retr_list_checkpoints", { limit }),
   retrRollbackCheckpoint: (checkpointId: number) =>

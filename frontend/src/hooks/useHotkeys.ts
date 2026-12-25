@@ -46,15 +46,18 @@ export function useHotkeys(): void {
         return;
       }
 
-      // Ctrl+B — открыть/закрыть Библию
+      // Ctrl+B — открыть/закрыть Библию: в «Агенте» справа, в «Редакторе» пока целиком
       if (!e.shiftKey && code === "KeyB") {
         if (state.project) {
           e.preventDefault();
-          if (state.bibleDrawerOpen) {
+          if (state.uiMode === "agent") {
+            const shown = state.agentTool === "bible" && !state.toolsHidden;
+            state.setAgentTool(shown ? null : "bible");
+          } else if (state.bibleDrawerOpen) {
             state.setBibleDrawerOpen(false);
           } else {
             const speaker =
-              state.uiMode === "workbench" && state.selectedEntryId !== null
+              state.selectedEntryId !== null
                 ? (state.entries.find((en) => en.id === state.selectedEntryId)?.speaker_tag ?? null)
                 : null;
             state.setBibleDrawerOpen(true, speaker);

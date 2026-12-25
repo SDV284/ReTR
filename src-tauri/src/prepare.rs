@@ -1129,7 +1129,7 @@ mod tests {
             .unwrap();
         assert_eq!(st.error_count, 0);
         let merge = db
-            .accept_scope(&retr_project::MergeScope::All, true)
+            .accept_scope(&retr_project::MergeScope::All, true, false)
             .unwrap();
         assert_eq!(merge.accepted_count, 1);
         let exp = db

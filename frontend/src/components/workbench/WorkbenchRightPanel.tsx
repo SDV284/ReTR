@@ -681,7 +681,7 @@ export function WorkbenchRightPanel({ selectedEntry }: WorkbenchRightPanelProps)
                   segments={groupStreamBlocks(liveStream.blocks)}
                   compact
                   isStreaming
-                  streamingFallback="Агент работает…"
+                  startedAt={liveStream.startedAt}
                 />
               </div>
             )}

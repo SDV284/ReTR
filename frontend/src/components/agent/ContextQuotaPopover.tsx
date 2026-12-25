@@ -1,19 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRetrStore } from "../../store/retr";
-import { IconClose } from "../common/Icons";
-import { QuotaItemCard, quotaBarClass } from "../hud/QuotasModal";
+import { QuotaLimits } from "../common/QuotaLimits";
 
-function fmtTokens(n: number): string {
-  if (n >= 1_000_000) {
-    const m = n / 1_000_000;
-    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
-  }
-  if (n >= 1_000) {
-    const k = n / 1_000;
-    return `${k >= 100 || Number.isInteger(k) ? Math.round(k) : k.toFixed(1)}k`;
-  }
-  return String(n);
+/** 108 000 → «108 тыс.», 1 200 000 → «1,2 млн». */
+function tokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "").replace(".", ",")} млн`;
+  return n >= 1000 ? `${Math.round(n / 1000)} тыс.` : String(n);
 }
 
 export interface ContextQuotaPopoverProps {
@@ -21,11 +14,7 @@ export interface ContextQuotaPopoverProps {
   testIdPrefix?: string;
 }
 
-/**
- * Компактный индикатор контекста текущего чата (`%` или `—`) в поле ввода.
- * По клику открывает карточку заполнения контекста чата (со сжатием `/compact`)
- * и живые лимиты аккаунтов CLI с переходом в окно «Все аккаунты».
- */
+/** Заполнение контекста чата в поле ввода, а по нажатию подробности и лимиты подписки. */
 export function ContextQuotaPopover({
   compact = false,
   testIdPrefix = "composer-context",
@@ -46,7 +35,7 @@ export function ContextQuotaPopover({
   const compactSession = useRetrStore((s) => s.compactSession);
   const loadHarnessQuotas = useRetrStore((s) => s.loadHarnessQuotas);
   const fetchHarnessModels = useRetrStore((s) => s.fetchHarnessModels);
-  const setQuotasModalOpen = useRetrStore((s) => s.setQuotasModalOpen);
+  const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
 
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number; width: number } | null>(null);
@@ -113,10 +102,13 @@ export function ContextQuotaPopover({
   const updatePosition = useCallback(() => {
     const btn = triggerRef.current;
     if (!btn) return;
-    const rect = btn.getBoundingClientRect();
+    const own = btn.getBoundingClientRect();
+    // Над полем ввода, а не поверх него.
+    const box = btn.closest(".ask")?.getBoundingClientRect();
+    const rect = box ? { right: box.right, top: box.top, bottom: box.bottom } : own;
     const vw = window.innerWidth || 1200;
     const vh = window.innerHeight || 800;
-    const panelW = Math.min(320, Math.max(250, vw - 24));
+    const panelW = Math.min(360, Math.max(250, vw - 24));
     const measuredH = panelRef.current?.offsetHeight ?? 280;
     const panelH = Math.min(measuredH || 280, vh - 32);
 
@@ -128,7 +120,7 @@ export function ContextQuotaPopover({
     const spaceBelow = vh - rect.bottom - 12;
     const top =
       spaceAbove >= panelH || spaceAbove >= spaceBelow
-        ? Math.max(12, rect.top - panelH - 8)
+        ? Math.max(12, rect.top - panelH - 6)
         : Math.min(vh - panelH - 12, rect.bottom + 8);
 
     setCoords({ top, left, width: panelW });
@@ -186,149 +178,97 @@ export function ContextQuotaPopover({
   const activeQuota = activeHarness
     ? harnessQuotas.find((q) => q.harness_id === activeHarness.id) ?? null
     : null;
-  const hasCliInstalled = harnesses.some((h) => h.installed) || harnessQuotas.length > 0;
 
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
-        className={`ctx-trigger ${compact ? "compact" : ""} ${open ? "open" : ""}`}
+        className={`ctx-trigger ${ctxPct !== null && ctxPct >= 80 ? "is-high" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Контекст чата и лимиты аккаунтов"
-        title={
-          ctxPct !== null && ctxLimit !== null
-            ? `Контекст чата: ${ctxPct}% (${fmtTokens(ctxUsed)} / ${fmtTokens(ctxLimit)}). Нажмите для подробностей и лимитов аккаунтов.`
-            : "Контекст чата и лимиты аккаунтов (размер окна модели неизвестен)"
-        }
+        aria-label={ctxPct === null ? "Контекст чата" : `Контекст чата: ${ctxPct}%`}
+        title="Контекст чата и лимиты подписки"
         onClick={() => setOpen((v) => !v)}
         data-testid={`${testIdPrefix}-trigger`}
       >
-        <i
-          className="ctx-gauge"
-          style={{ ["--pct" as string]: `${ctxPct ?? 0}%` }}
-          aria-hidden="true"
-        />
-        <span data-testid={`${testIdPrefix}-pct`}>
-          {ctxPct !== null ? `${ctxPct}%` : "—"}
-        </span>
+        {!compact && "контекст "}
+        <span data-testid={`${testIdPrefix}-pct`}>{ctxPct !== null ? `${ctxPct}%` : "—"}</span>
       </button>
 
       {open &&
         createPortal(
           <div
             ref={panelRef}
-            className="ctx-popover"
+            className="ctx-popover bracket"
             role="dialog"
-            aria-label="Контекст чата и лимиты аккаунтов"
+            aria-label="Контекст чата и лимиты подписки"
             data-testid={`${testIdPrefix}-popover`}
-            style={{
-              top: coords?.top ?? 120,
-              left: coords?.left ?? 24,
-              width: coords?.width ?? 304,
-            }}
+            style={{ top: coords?.top ?? 120, left: coords?.left ?? 24, width: coords?.width ?? 360 }}
           >
-            <div className="ctx-pop-head">
-              <strong>Контекст чата</strong>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setOpen(false)}
-                aria-label="Закрыть"
-              >
-                <IconClose size={12} />
-              </button>
+            <div className="ctx-total">
+              {ctxPct !== null && <b>{ctxPct}%</b>}
+              <span data-testid={`${testIdPrefix}-value`}>
+                {ctxLimit !== null
+                  ? `${tokens(ctxUsed)} из ${tokens(ctxLimit)} токенов`
+                  : `${tokens(ctxUsed)} токенов, размер контекста модели неизвестен`}
+              </span>
             </div>
+            {ctxPct !== null && (
+              <span className="gauge is-large">
+                <i className={ctxPct >= 80 ? "is-high" : ""} style={{ width: `${ctxPct}%` }} />
+              </span>
+            )}
+            {activeHarness ? (
+              <p>Программа сжимает контекст сама</p>
+            ) : (
+              activeSess && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={compactingSessionId === activeSess.id || ctxUsed === 0}
+                  onClick={() => void compactSession(activeSess.id)}
+                  data-testid={`${testIdPrefix}-compact-btn`}
+                >
+                  {compactingSessionId === activeSess.id ? "Сжимаю" : "Сжать контекст"}
+                </button>
+              )
+            )}
 
-            <div className="ctx-pop-section">
-              <div className="bargraph">
-                <i
-                  className={ctxPct !== null ? quotaBarClass(ctxPct) : ""}
-                  style={{ width: `${ctxPct ?? 0}%` }}
-                />
-              </div>
-
-              <div className="ctx-pop-row">
-                <span className="hud-mono" data-testid={`${testIdPrefix}-value`}>
-                  {ctxPct !== null && ctxLimit !== null
-                    ? `${ctxPct}% · ${fmtTokens(ctxUsed)} / ${fmtTokens(ctxLimit)}`
-                    : `${fmtTokens(ctxUsed)} / —`}
-                </span>
-                {activeSess && !activeHarness && (
+            {activeHarness && (
+              <section data-testid={`${testIdPrefix}-quotas-section`}>
+                <header>
+                  <strong>
+                    Лимиты {activeHarness.name}
+                    {activeQuota?.plan ? `, ${activeQuota.plan}` : ""}
+                  </strong>
                   <button
                     type="button"
-                    className="m3-btn ghost sm"
-                    disabled={compactingSessionId === activeSess.id}
-                    onClick={() => void compactSession(activeSess.id)}
-                    title="Сжать историю сессии (/compact)"
-                    data-testid={`${testIdPrefix}-compact-btn`}
+                    className="btn is-quiet"
+                    onClick={() => {
+                      setOpen(false);
+                      setSettingsOpen(true, "connections");
+                    }}
+                    data-testid={`${testIdPrefix}-quotas-all-btn`}
                   >
-                    {compactingSessionId === activeSess.id ? "Сжимаю…" : "Сжать"}
+                    Все
                   </button>
+                </header>
+                {activeQuota ? (
+                  <QuotaLimits
+                    quota={activeQuota}
+                    testId={`${testIdPrefix}-quota-${activeQuota.harness_id}`}
+                  />
+                ) : (
+                  <p data-testid={`${testIdPrefix}-quota-empty`}>
+                    {harnessQuotasLoading
+                      ? "Узнаю лимиты"
+                      : activeHarness.kind === "opencode" || activeHarness.kind === "pi"
+                        ? "Эта программа не сообщает лимиты"
+                        : "Появятся после входа или первого ответа"}
+                  </p>
                 )}
-              </div>
-
-              {activeSess && (
-                <div className="hud-muted">
-                  Токены: {fmtTokens(activeSess.tokens_in)} in · {fmtTokens(activeSess.tokens_out)} out
-                  {(activeSess.cache_read_tokens ?? 0) > 0
-                    ? ` · кэш ${fmtTokens(activeSess.cache_read_tokens ?? 0)}`
-                    : ""}
-                </div>
-              )}
-            </div>
-
-            {hasCliInstalled && (
-              <>
-                <div className="ctx-pop-rule" />
-                <div className="ctx-pop-section" data-testid={`${testIdPrefix}-quotas-section`}>
-                  <div className="ctx-pop-row">
-                    <strong>{activeHarness ? "Лимиты аккаунта" : "Лимиты CLI"}</strong>
-                    <div className="ctx-pop-actions">
-                      <button
-                        type="button"
-                        className="m3-btn ghost sm"
-                        onClick={() => {
-                          setOpen(false);
-                          setQuotasModalOpen(true);
-                        }}
-                        data-testid={`${testIdPrefix}-quotas-all-btn`}
-                      >
-                        Все аккаунты
-                      </button>
-                      <button
-                        type="button"
-                        className="mp-icon-btn"
-                        disabled={harnessQuotasLoading}
-                        title="Обновить лимиты"
-                        onClick={() => void loadHarnessQuotas()}
-                        data-testid={`${testIdPrefix}-quotas-refresh-btn`}
-                      >
-                        {harnessQuotasLoading ? "…" : "↻"}
-                      </button>
-                    </div>
-                  </div>
-
-                  {!activeHarness ? (
-                    <div className="hud-muted" data-testid={`${testIdPrefix}-quota-api-hint`}>
-                      Активен API-профиль — сводка квот CLI доступна в окне «Все аккаунты».
-                    </div>
-                  ) : activeQuota ? (
-                    <div className="hud-quota-list">
-                      <QuotaItemCard quota={activeQuota} testIdPrefix={`${testIdPrefix}-quota`} />
-                    </div>
-                  ) : (
-                    <div className="hud-muted" data-testid={`${testIdPrefix}-quota-empty`}>
-                      {harnessQuotasLoading
-                        ? "Загружаю лимиты CLI…"
-                        : activeHarness.kind === "opencode" || activeHarness.kind === "pi"
-                          ? "Этот CLI не отдаёт телеметрию лимитов."
-                          : "Лимиты появятся после авторизации или первого хода в чате."}
-                    </div>
-                  )}
-                </div>
-              </>
+              </section>
             )}
           </div>,
           document.body,

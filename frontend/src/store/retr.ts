@@ -62,6 +62,8 @@ export type StartScreenMode = "auto" | "open" | "closed";
 export type SettingsTab = "connections" | "project" | "agent" | "appearance" | "about";
 export type WorkbenchTab = "files" | "bible" | "qa" | "checkpoints";
 export type RightPanelTab = "chat" | "subagents" | "inspector";
+/** Инструмент в панели справа от чата «Агента». */
+export type AgentTool = "bible" | "map" | "subagents" | "issues";
 
 export type FilterPreset =
   | "all"
@@ -119,6 +121,12 @@ export interface SessionStreamState {
   text: string;
   tools: StreamToolState[];
   blocks: StreamBlock[];
+  /** Когда начался ход, мс. */
+  startedAt?: number;
+}
+
+function newStream(): SessionStreamState {
+  return { text: "", tools: [], blocks: [], startedAt: Date.now() };
 }
 
 export interface EntriesScopeSnapshot {
@@ -160,19 +168,8 @@ export function isStartScreenVisible(
   return !state.project;
 }
 
-export function hasOpenModalDialog(
-  state: Pick<
-    RetrState,
-    "bibleDrawerOpen" | "batchModalOpen" | "quotasModalOpen"
-  >,
-): boolean {
-  if (
-    state.bibleDrawerOpen ||
-    state.batchModalOpen ||
-    state.quotasModalOpen
-  ) {
-    return true;
-  }
+export function hasOpenModalDialog(state: Pick<RetrState, "bibleDrawerOpen">): boolean {
+  if (state.bibleDrawerOpen) return true;
   if (typeof document !== "undefined" && document.querySelector('[aria-modal="true"]')) {
     return true;
   }
@@ -352,9 +349,11 @@ interface RetrState {
   uiMode: UiMode;
   startScreenMode: StartScreenMode;
   sidebarCollapsed: boolean;
-  subagentsPanelOpen: boolean;
-  batchModalOpen: boolean;
-  quotasModalOpen: boolean;
+  agentTool: AgentTool | null;
+  /** Панель инструментов справа убрана целиком. */
+  toolsHidden: boolean;
+  /** В центре «Агента» вместо чата открыт пакетный перевод. */
+  batchOpen: boolean;
   bibleDrawerOpen: boolean;
   bibleInitialSpeaker: string | null;
   settingsOpen: boolean;
@@ -450,10 +449,9 @@ interface RetrState {
   enterWithoutProject: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
-  setSubagentsPanelOpen: (open: boolean) => void;
-  toggleSubagentsPanel: () => void;
-  setBatchModalOpen: (open: boolean) => void;
-  setQuotasModalOpen: (open: boolean) => void;
+  setAgentTool: (tool: AgentTool | null) => void;
+  toggleTools: () => void;
+  setBatchOpen: (open: boolean) => void;
   setBibleDrawerOpen: (open: boolean, speakerTag?: string | null) => void;
   /** Без `tab` остаётся последний открытый раздел. */
   setSettingsOpen: (open: boolean, tab?: SettingsTab) => void;
@@ -484,6 +482,7 @@ interface RetrState {
   setSearchQuery: (query: string) => Promise<void>;
   resetWorkbenchFilters: () => Promise<void>;
   reloadEntries: () => Promise<void>;
+  loadScenes: () => Promise<void>;
   loadQaEntries: () => Promise<void>;
   loadStagedPreview: () => Promise<void>;
 
@@ -509,7 +508,7 @@ interface RetrState {
     overrideText?: string | null,
     markApproved?: boolean,
   ) => Promise<boolean>;
-  acceptScope: (scope: MergeScope, cleanOnly: boolean) => Promise<boolean>;
+  acceptScope: (scope: MergeScope, cleanOnly: boolean, approve?: boolean) => Promise<boolean>;
   rejectScope: (target: RejectTarget) => Promise<boolean>;
   acceptVisibleEntries: (entryRows: EntryRow[], cleanOnly: boolean) => Promise<boolean>;
   rejectVisibleEntries: (entryRows: EntryRow[]) => Promise<boolean>;
@@ -628,9 +627,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   uiMode: "agent",
   startScreenMode: "auto",
   sidebarCollapsed: false,
-  subagentsPanelOpen: false,
-  batchModalOpen: false,
-  quotasModalOpen: false,
+  agentTool: "bible",
+  toolsHidden: false,
+  batchOpen: false,
   bibleDrawerOpen: false,
   bibleInitialSpeaker: null,
   settingsOpen: false,
@@ -750,17 +749,21 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       uiMode: "agent",
       startScreenMode: "closed",
       settingsOpen: false,
-      subagentsPanelOpen: false,
+      batchOpen: false,
     });
   },
 
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-  setSubagentsPanelOpen: (open) => set({ subagentsPanelOpen: open }),
-  toggleSubagentsPanel: () => set((s) => ({ subagentsPanelOpen: !s.subagentsPanelOpen })),
-  setBatchModalOpen: (open) => set({ batchModalOpen: open }),
-
-  setQuotasModalOpen: (open) => set({ quotasModalOpen: open }),
+  setAgentTool: (tool) => {
+    set(tool ? { agentTool: tool, toolsHidden: false } : { agentTool: null });
+    if (tool === "issues" && get().project) {
+      void get().loadQaEntries();
+      void get().loadQaRules();
+    }
+  },
+  toggleTools: () => set((s) => ({ toolsHidden: !s.toolsHidden })),
+  setBatchOpen: (open) => set(open ? { batchOpen: true, uiMode: "agent" } : { batchOpen: false }),
 
   setBibleDrawerOpen: (open, speakerTag = null) => {
     set({
@@ -832,8 +835,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     set((s) => ({
       settingsOpen: open,
       settingsTab: tab ?? s.settingsTab,
-      // Эти окна закрыли бы собой открытый раздел.
-      ...(open ? { batchModalOpen: false, quotasModalOpen: false } : {}),
     })),
   clearHomeError: () => set({ homeError: null }),
 
@@ -931,7 +932,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         startScreenMode: "closed",
         settingsOpen: false,
         homeError: null,
-        subagentsPanelOpen: false,
+        batchOpen: false,
         preparePrompt: null,
         selectedFileId: firstFileId,
         selectedSceneLabel: undefined,
@@ -1204,6 +1205,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         entriesError: msg,
       });
       useUiStore.getState().pushToast("error", msg);
+    }
+  },
+
+  loadScenes: async () => {
+    const projKey = makeProjectKey(get().project);
+    if (!projKey) return;
+    try {
+      const scenes = await api.retrListScenes(null);
+      if (makeProjectKey(get().project) === projKey) set({ scenes });
+    } catch {
+      // Карта останется с прежними числами до следующего обновления.
     }
   },
 
@@ -1516,12 +1528,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           : null,
       }));
       await Promise.all([get().reloadEntries(), get().loadStagedPreview(), get().loadRecentProjects()]);
+      const checkpointId = res.report.checkpoint_id;
       useUiStore
         .getState()
-        .pushToast(
-          "info",
-          markApproved ? "Правка принята и отмечена Approved" : "Правка принята в Draft",
-        );
+        .pushToast("info", markApproved ? "Реплика утверждена" : "Сохранено в черновик", {
+          label: "Отменить",
+          brief: true,
+          run: () => {
+            if (checkpointId !== null) void get().rollbackCheckpoint(checkpointId);
+          },
+        });
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1529,7 +1545,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     }
   },
 
-  acceptScope: async (scope, cleanOnly) => {
+  acceptScope: async (scope, cleanOnly, approve = false) => {
     const projKey = makeProjectKey(get().project);
     if (!projKey || get().bulkActionBusy) return false;
     set({ bulkActionBusy: true });
@@ -1538,7 +1554,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       // и устаревшие staged-кандидаты гарантированно пропустились как конфликты.
       const flushed = await get().flushAllDrafts();
       if (!flushed || makeProjectKey(get().project) !== projKey) return false;
-      const res = await api.retrAcceptScope(scope, cleanOnly);
+      const res = await api.retrAcceptScope(scope, cleanOnly, approve);
       if (makeProjectKey(get().project) !== projKey) return false;
       set((s) => ({
         project: s.project
@@ -1553,7 +1569,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ...s.activityFeed,
           mkActivity(
             "system",
-            `${cleanOnly ? "Accept Clean → Draft" : "Accept All → Draft"}: принято ${res.report.accepted_count}, пропущено конфликтов ${res.report.skipped_conflicts}, конкурирующих ${res.report.skipped_competing}, QA ${res.report.skipped_qa}.`,
+            `${approve ? "Утверждение" : "Приём в черновики"}: принято ${res.report.accepted_count}, пропущено конфликтов ${res.report.skipped_conflicts}, конкурирующих ${res.report.skipped_competing}, QA ${res.report.skipped_qa}.`,
             ["accept_scope"],
           ),
         ],
@@ -1561,13 +1577,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       await Promise.all([get().reloadEntries(), get().loadStagedPreview(), get().loadRecentProjects()]);
       const skippedTotal =
         res.report.skipped_conflicts + res.report.skipped_competing + res.report.skipped_qa;
+      const done = `${approve ? "Утверждено" : "Принято в черновики"}: ${res.report.accepted_count}`;
+      const checkpointId = res.report.checkpoint_id;
       useUiStore
         .getState()
         .pushToast(
           res.report.accepted_count > 0 ? "info" : "warning",
-          skippedTotal > 0
-            ? `Принято в Draft: ${res.report.accepted_count} (пропущено: ${skippedTotal})`
-            : `Принято в Draft: ${res.report.accepted_count}`,
+          skippedTotal > 0 ? `${done}, пропущено: ${skippedTotal}` : done,
+          checkpointId !== null
+            ? { label: "Отменить", brief: true, run: () => void get().rollbackCheckpoint(checkpointId) }
+            : undefined,
         );
       return true;
     } catch (e) {
@@ -1986,7 +2005,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       return get().compactSession();
     }
     if (lower === "/batch") {
-      set({ batchModalOpen: true });
+      get().setBatchOpen(true);
       return true;
     }
     if (lower === "/workbench") {
@@ -3020,6 +3039,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const sessionChanged = get().messagesSessionId !== sessionId;
     set({
       activeSessionId: sessionId,
+      batchOpen: false,
       messagesLoading: true,
       ...(sessionChanged ? { messages: [], messagesSessionId: null } : {}),
     });
@@ -3149,7 +3169,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       lastErrorBySession: { ...s.lastErrorBySession, [sessionId]: null },
       streamingBySession: {
         ...s.streamingBySession,
-        [sessionId]: { text: "", tools: [], blocks: [] },
+        [sessionId]: newStream(),
       },
     }));
 
@@ -3220,7 +3240,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       lastErrorBySession: { ...s.lastErrorBySession, [sid]: null },
       streamingBySession: {
         ...s.streamingBySession,
-        [sid]: { text: "", tools: [], blocks: [] },
+        [sid]: newStream(),
       },
     }));
     const activeId = activeHarnessId
@@ -3347,7 +3367,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         messagesSessionId: s.activeSessionId === sessionId ? sessionId : s.messagesSessionId,
         lastErrorBySession: { ...s.lastErrorBySession, [sessionId]: null },
         streamingBySession: canResend
-          ? { ...s.streamingBySession, [sessionId]: { text: "", tools: [], blocks: [] } }
+          ? { ...s.streamingBySession, [sessionId]: newStream() }
           : s.streamingBySession,
         project: s.project ? { ...s.project, overview: res.overview } : null,
       }));
@@ -3421,7 +3441,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     set((s) => ({
       streamingBySession: {
         ...s.streamingBySession,
-        [created.id]: { text: "", tools: [], blocks: [] },
+        [created.id]: newStream(),
       },
     }));
     try {
@@ -3499,7 +3519,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         .getState()
         .pushToast(
           "warning",
-          "Для запуска батча выберите источник в разделе «Подключения».",
+          "Сначала выберите, чем переводить, в разделе «Подключения».",
         );
       get().setSettingsOpen(true, "connections");
       return false;
@@ -3523,9 +3543,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         reasoning: get().selectedReasoning,
       });
       set((s) => ({ batchJobs: [job, ...s.batchJobs] }));
-      useUiStore
-        .getState()
-        .pushToast("info", `Запущен батч #${job.id} (${job.total_chunks} этапов)`);
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -3653,7 +3670,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     switch (ev.type) {
       case "text_delta":
         set((s) => {
-          const cur = s.streamingBySession[ev.session_id] ?? { text: "", tools: [], blocks: [] };
+          const cur = s.streamingBySession[ev.session_id] ?? newStream();
           const blocks = [...cur.blocks];
           const last = blocks[blocks.length - 1];
           if (last && last.type === "text") {
@@ -3671,7 +3688,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         break;
       case "reasoning_delta":
         set((s) => {
-          const cur = s.streamingBySession[ev.session_id] ?? { text: "", tools: [], blocks: [] };
+          const cur = s.streamingBySession[ev.session_id] ?? newStream();
           const blocks = [...cur.blocks];
           const last = blocks[blocks.length - 1];
           if (last && last.type === "reasoning") {
@@ -3689,7 +3706,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         break;
       case "tool_call_start":
         set((s) => {
-          const cur = s.streamingBySession[ev.session_id] ?? { text: "", tools: [], blocks: [] };
+          const cur = s.streamingBySession[ev.session_id] ?? newStream();
           return {
             streamingBySession: {
               ...s.streamingBySession,
@@ -3704,7 +3721,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         break;
       case "tool_call_result":
         set((s) => {
-          const cur = s.streamingBySession[ev.session_id] ?? { text: "", tools: [], blocks: [] };
+          const cur = s.streamingBySession[ev.session_id] ?? newStream();
           return {
             streamingBySession: {
               ...s.streamingBySession,
@@ -3783,8 +3800,13 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           void get().reloadEntries();
           void get().loadSessions();
           if (ev.status === "failed") {
-            useUiStore.getState().pushToast("warning",
-              "Батч #" + ev.job_id + " не завершён. В разделе «Задачи» можно повторить пропущенные части.");
+            useUiStore.getState().pushToast("warning", "Пакетный перевод закончен не полностью", {
+              label: "Открыть",
+              run: () => {
+                get().setBatchOpen(true);
+                get().returnToWork();
+              },
+            });
           }
         } else if (batchRefreshTimer === undefined) {
           const key = makeProjectKey(get().project);
@@ -3853,7 +3875,15 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             ),
           };
         });
-        useUiStore.getState().pushToast("error", ev.message);
+        // В открытом чате ошибка и так стоит под последним сообщением.
+        if (
+          get().uiMode !== "agent" ||
+          get().batchOpen ||
+          isStartScreenVisible(get()) ||
+          get().activeSessionId !== ev.session_id
+        ) {
+          useUiStore.getState().pushToast("error", ev.message);
+        }
         // Упавший или отменённый агент мог успеть изменить файлы: обновляем баннер внешних правок.
         if (get().sessions.find((sess) => sess.id === ev.session_id)?.kind === "batch_worker") {
           void get().loadSessions();

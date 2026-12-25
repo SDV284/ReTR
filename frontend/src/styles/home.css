@@ -439,7 +439,7 @@
 
 .connection-row > .menu-root {
   position: absolute;
-  top: 50%;
+  top: 33px;
   right: 9px;
   z-index: 2;
   translate: 0 -50%;

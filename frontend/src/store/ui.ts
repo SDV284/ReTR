@@ -9,6 +9,8 @@ export interface Toast {
 
 export interface ToastAction {
   label: string;
+  /** Действие недолго нужно, например отмена: сообщение исчезнет само. */
+  brief?: boolean;
   run: () => void;
 }
 
@@ -55,8 +57,10 @@ export const useUiStore = create<UiState>()((set, get) => ({
         -MAX_TOASTS,
       ),
     }));
-    // Сообщения о проблемах и с действием остаются, пока их не закроют.
-    if (kind === "info" && !action) setTimeout(() => get().dismissToast(id), 6000);
+    // Сообщения о проблемах и с важным действием остаются, пока их не закроют.
+    if (kind === "info" && (!action || action.brief)) {
+      setTimeout(() => get().dismissToast(id), action ? 10000 : 6000);
+    }
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 

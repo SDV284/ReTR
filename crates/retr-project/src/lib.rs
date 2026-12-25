@@ -791,7 +791,7 @@ translate russian strings:
         // - entries[0]: чистая и без конфликтов -> ПРИНИМАЕТСЯ в draft (НЕ approved!)
         // - entries[1]: stale (base_rev < rev) -> ПРОПУСКАЕТСЯ как конфликт
         // - entries[2]: 2 конкурирующих кандидата -> ПРОПУСКАЕТСЯ как competing
-        let merge = db.accept_scope(&MergeScope::All, true).unwrap();
+        let merge = db.accept_scope(&MergeScope::All, true, false).unwrap();
         assert_eq!(merge.accepted_count, 1);
         assert_eq!(merge.skipped_conflicts, 1);
         assert_eq!(merge.skipped_competing, 1);

@@ -434,9 +434,9 @@ beforeEach(() => {
     uiMode: "agent",
     startScreenMode: "auto",
     sidebarCollapsed: false,
-    subagentsPanelOpen: false,
-    batchModalOpen: false,
-    quotasModalOpen: false,
+    agentTool: "bible",
+    toolsHidden: false,
+    batchOpen: false,
     bibleDrawerOpen: false,
     bibleInitialSpeaker: null,
     settingsOpen: false,
@@ -614,12 +614,12 @@ describe("ReTR", () => {
     expect(container.querySelector("header [data-logo-variant]")).toBeNull();
     expect(screen.queryByTestId("hud-toggle-btn")).toBeNull();
 
-    // Collapse left sidebar -> hides projects-sidebar and displays active project name in TitleBar
+    // Collapse left sidebar -> narrow column of projects and the project name in TitleBar
     fireEvent.click(screen.getByTestId("sidebar-collapse-btn"));
-    expect(screen.queryByTestId("projects-sidebar")).toBeNull();
+    expect(screen.getByTestId("projects-sidebar")).toHaveClass("is-mini");
     expect(container.querySelector(".tb-collapsed-proj")?.textContent).toBe("DDU-dev");
     fireEvent.click(screen.getByTestId("sidebar-collapse-btn"));
-    expect(screen.getByTestId("projects-sidebar")).toBeInTheDocument();
+    expect(screen.getByTestId("projects-sidebar")).not.toHaveClass("is-mini");
 
     // Switch Agent -> Workbench directly via shared TitleBar tabs
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
@@ -738,7 +738,7 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("mp-model-gemini-2.5-pro"));
     fireEvent.click(screen.getByTestId("mp-reasoning-high"));
     await waitFor(() =>
-      expect(screen.getByTestId("agent-model-picker-reasoning-badge").textContent).toBe("Высок."),
+      expect(screen.getByTestId("agent-model-picker-reasoning-badge").textContent).toBe("Много"),
     );
     expect(apiMocks.retrEndpointUpsert).toHaveBeenCalledWith(
       expect.objectContaining({ id: "google-gemini", reasoning: "high" }),
@@ -789,16 +789,17 @@ describe("ReTR", () => {
     ]);
 
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("rename-session-btn-1")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("session-menu-1")).toBeInTheDocument());
 
     // 1. Rename session inline
-    fireEvent.click(screen.getByTestId("rename-session-btn-1"));
+    fireEvent.click(screen.getByTestId("session-menu-1"));
+    fireEvent.click(screen.getByTestId("session-menu-1-rename"));
     const renameInput = screen.getByTestId("rename-session-input-1") as HTMLInputElement;
     fireEvent.change(renameInput, { target: { value: "Перевод UI" } });
     fireEvent.keyDown(renameInput, { key: "Enter" });
     await waitFor(() => expect(apiMocks.retrRenameSession).toHaveBeenCalledWith(1, "Перевод UI"));
 
-    // 2. Simulate provider error -> primary action becomes enabled "Повторить ↻" and calls retrAgentRetry
+    // 2. Simulate provider error -> the error strip offers "Повторить" and calls retrAgentRetry
     useRetrStore.getState().handleAgentEvent({
       type: "error",
       session_id: 1,
@@ -814,20 +815,19 @@ describe("ReTR", () => {
     useRetrStore.setState({ streamingBySession: {} });
     await waitFor(() => expect(screen.getByTestId("msg-edit-btn-10")).toBeInTheDocument());
 
-    // 3. Edit user message when unaccepted staged edits exist -> popup asks keep vs discard
+    // 3. Edit user message when unaccepted staged edits exist -> the same place asks keep vs discard
     apiMocks.retrPreviewMessageRewind.mockResolvedValue({
       deleted_messages_count: 1,
       pending_staged_count: 2,
       affected_run_ids: [5],
     });
     fireEvent.click(screen.getByTestId("msg-edit-btn-10"));
-    const editBox = screen.getByTestId("msg-edit-box-10");
+    const editBox = await screen.findByTestId("msg-edit-box-10");
+    expect(editBox).toHaveTextContent("Предложения после него: 2");
     const textarea = editBox.querySelector("textarea")!;
     fireEvent.change(textarea, { target: { value: "Переведи интерфейс аккуратнее" } });
-    fireEvent.click(screen.getByTestId("msg-edit-save-10"));
-
-    await waitFor(() => expect(screen.getByTestId("rewind-staged-dialog")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("rewind-discard-staged-btn"));
+    fireEvent.click(screen.getByTestId("msg-edit-save-10"));
     await waitFor(() =>
       expect(apiMocks.retrEditChatMessage).toHaveBeenCalledWith(
         1,
@@ -878,14 +878,15 @@ describe("ReTR", () => {
     expect(screen.queryByTestId("agent-empty-stage")).toBeNull();
 
     // Intermediate reasoning + tool + intermediate text are grouped inside collapsible row
-    const stepsDetails = screen.getByTestId("agent-steps-collapse") as HTMLDetailsElement;
-    expect(stepsDetails.open).toBe(false);
-    expect(screen.getByTestId("agent-steps-summary").textContent).toContain("Рассуждение");
-    expect(screen.getByTestId("agent-steps-summary").textContent).toContain("1 действие");
+    const summary = screen.getByTestId("agent-steps-summary");
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(summary.textContent).toContain("прочитал 20 реплик");
+    expect(screen.queryByTestId("agent-reasoning-block")).toBeNull();
+    fireEvent.click(summary);
     expect(screen.getByTestId("agent-reasoning-block").textContent).toContain(
       "Проверяю контекст сцены",
     );
-    expect(screen.getByText("read_scene")).toBeInTheDocument();
+    expect(screen.getByText("Прочитал реплики")).toBeInTheDocument();
 
     // Final reply Markdown & safe <details> rendered, <script> stripped
     expect(container.querySelector("strong")).toBeInTheDocument();
@@ -893,7 +894,7 @@ describe("ReTR", () => {
     expect(container.querySelector("script")).toBeNull();
 
     // Reply footer shows duration & copy button copies final reply
-    expect(screen.getByTestId("msg-duration").textContent).toContain("2.4 с");
+    expect(screen.getByTestId("msg-duration").textContent).toContain("2 с");
     fireEvent.click(screen.getByTestId("msg-copy-btn"));
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
@@ -1026,12 +1027,11 @@ describe("ReTR", () => {
     expect(screen.queryByTestId("mp-reasoning-off")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("mp-reasoning-xhigh"));
 
-    // Trigger now displays CLI badge + Claude Code + Sonnet 5.5 + XHigh
+    // Trigger now displays Sonnet 5.5 and its level
     await waitFor(() =>
       expect(screen.getByTestId("agent-model-picker-trigger").textContent).toContain("Sonnet 5.5"),
     );
-    expect(screen.getByTestId("agent-model-picker-trigger").textContent).toContain("CLI");
-    expect(screen.getByTestId("agent-model-picker-reasoning-badge").textContent).toBe("XHigh");
+    expect(screen.getByTestId("agent-model-picker-reasoning-badge").textContent).toBe("Очень много");
 
     // Sending a prompt routes via harnessId (not endpointId) with selected model & reasoning
     const composer = screen.getByTestId("agent-composer-input");
@@ -1062,7 +1062,7 @@ describe("ReTR", () => {
     expect(savedProfile?.strict_isolation).toBe(false);
   });
 
-  it("opens Batch v2 popover with mode selection and groups file workers under one sidebar batch card", async () => {
+  it("opens batch translation in place of the chat, starts it and lists its files", async () => {
     apiMocks.retrEndpointsList.mockResolvedValue({
       endpoints: [
         {
@@ -1139,8 +1139,10 @@ describe("ReTR", () => {
 
     await waitFor(() => expect(screen.getByTestId("batch-menu-btn")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("batch-menu-btn"));
-    expect(screen.getByTestId("batch-launch-popover")).toBeInTheDocument();
+    expect(screen.getByTestId("batch-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-view")).toBeNull();
 
+    fireEvent.click(screen.getByTestId("batch-advanced"));
     fireEvent.click(screen.getByTestId("batch-mode-autonomous_agent"));
     fireEvent.click(screen.getByTestId("batch-launch-submit-btn"));
 
@@ -1151,10 +1153,10 @@ describe("ReTR", () => {
       prefill_tm: true,
     });
 
-    // Grouped batch card appears in sidebar with file-level worker `day1.rpy` nested inside it
-    await waitFor(() => expect(screen.getByTestId("sidebar-batch-job-7")).toBeInTheDocument());
-    expect(screen.getByTestId("sidebar-batch-job-7").textContent).toContain("Агент");
-    expect(screen.getByTestId("sidebar-batch-worker-20").textContent).toContain("day1.rpy");
+    // The page switches to progress with a row per file, the sidebar shows the share done
+    await waitFor(() => expect(screen.getByTestId("batch-worker-20")).toBeInTheDocument());
+    expect(screen.getByTestId("batch-worker-20")).toHaveTextContent("day1.rpy");
+    expect(screen.getByTestId("batch-menu-btn")).toHaveTextContent("33%");
   });
 
   it("Composer context/quota popover adapts context window to active harness model and shows account quotas", async () => {
@@ -1207,9 +1209,9 @@ describe("ReTR", () => {
     await waitFor(() =>
       expect(screen.getByTestId("composer-context-quota-codex")).toBeInTheDocument(),
     );
-    expect(screen.getByTestId("composer-context-value").textContent).toContain("500k");
-    expect(screen.getByTestId("composer-context-quota-codex").textContent).toContain("Plus");
-    expect(screen.getByTestId("composer-context-quota-codex").textContent).toContain("5ч лимит");
+    expect(screen.getByTestId("composer-context-value").textContent).toContain("500 тыс.");
+    expect(screen.getByTestId("composer-context-quotas-section").textContent).toContain("Plus");
+    expect(screen.getByTestId("composer-context-quota-codex").textContent).toContain("5 часов");
     expect(screen.getByTestId("composer-context-quota-codex").textContent).toContain("3%");
   });
 
@@ -1247,11 +1249,6 @@ describe("ReTR", () => {
 
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("batch-menu-btn")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("batch-menu-btn"));
-    const seg = screen.getByRole("radiogroup", { name: "Режим батча" });
-    expect(seg.className).toContain("cols-3");
-    act(() => useRetrStore.getState().setBatchModalOpen(false));
-
     openSettings();
     await waitFor(() => expect(screen.getByTestId("settings-tab-agent")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("settings-tab-agent"));
@@ -1419,7 +1416,7 @@ describe("ReTR", () => {
     expect(apiMocks.retrHarnessSetActive).not.toHaveBeenCalled();
   });
 
-  it("displays the subagent's actual running model and provider in ModelPickerPopover", async () => {
+  it("displays the subagent's actual model and hides the composer", async () => {
     apiMocks.retrHarnessesDetect.mockResolvedValue({
       harnesses: [
         {
@@ -1487,13 +1484,10 @@ describe("ReTR", () => {
     await waitFor(() => expect(screen.getByText(/Вычитка сцены 1/)).toBeInTheDocument());
     fireEvent.click(screen.getByText(/Вычитка сцены 1/));
 
-    await waitFor(() =>
-      expect(screen.getByTestId("agent-model-picker-subagent-display")).toBeInTheDocument(),
-    );
-    const badge = screen.getByTestId("agent-model-picker-subagent-display");
-    expect(badge).toBeDisabled();
-    expect(badge.textContent).toContain("Codex Рабочий");
-    expect(badge.textContent).toContain("gpt-6.2-sol");
+    // Писать субагенту нельзя, поэтому вместо поля ввода его модель и пояснение.
+    await waitFor(() => expect(screen.getByTestId("agent-child-model")).toBeInTheDocument());
+    expect(screen.getByTestId("agent-child-model")).toHaveTextContent("gpt-6.2-sol");
+    expect(screen.queryByTestId("agent-bottom-composer")).toBeNull();
   });
 
   it("renders ConfirmDialog from useUiStore.confirm() and resolves user choice", async () => {
@@ -1580,7 +1574,7 @@ describe("ReTR", () => {
     await waitFor(() => expect(apiMocks.retrPrepareProject).toHaveBeenCalledTimes(2));
   });
 
-  it("shows only active harness quota in composer context popover and all accounts in QuotasModal", async () => {
+  it("shows only active harness quota in composer context popover and all accounts in Connections", async () => {
     apiMocks.retrHarnessesDetect.mockResolvedValue({
       harnesses: [
         {
@@ -1642,11 +1636,10 @@ describe("ReTR", () => {
     );
     expect(screen.queryByTestId("composer-context-quota-claude_code")).toBeNull();
 
-    // Clicking "Все аккаунты" opens QuotasModal with both accounts
+    // «Все» ведёт в «Подключения», где лимиты стоят у каждой программы
     fireEvent.click(screen.getByTestId("composer-context-quotas-all-btn"));
-    await waitFor(() => expect(screen.getByTestId("quotas-modal")).toBeInTheDocument());
-    expect(screen.getByTestId("modal-quota-codex")).toBeInTheDocument();
-    expect(screen.getByTestId("modal-quota-claude_code")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("connection-quota-codex")).toBeInTheDocument());
+    expect(screen.getByTestId("connection-quota-claude_code")).toHaveTextContent("42%");
   });
 
   it("shows non-intrusive update badge in TitleBar, changelog + skip + toggle in Settings", async () => {
@@ -1771,7 +1764,7 @@ describe("ReTR", () => {
     const slider = screen.getByTestId("mp-reasoning-slider");
     expect(slider).toHaveAttribute("aria-valuemin", "0");
     expect(slider).toHaveAttribute("aria-valuemax", "1");
-    expect(slider).toHaveAttribute("aria-valuetext", "Низкий (по умолчанию)");
+    expect(slider).toHaveAttribute("aria-valuetext", "Мало (по умолчанию)");
     fireEvent.keyDown(slider, { key: "End" });
     await waitFor(() =>
       expect(apiMocks.retrHarnessUpsert).toHaveBeenCalledWith(
@@ -1782,7 +1775,7 @@ describe("ReTR", () => {
         }),
       ),
     );
-    expect(screen.getByTestId("mp-reasoning-value").textContent).toContain("Высокий");
+    expect(screen.getByTestId("mp-reasoning-value").textContent).toContain("Много");
 
     // 2. Switching to model without reasoning hides the reasoning row completely
     fireEvent.click(screen.getByTestId("mp-model-fast-no-think"));
@@ -1792,7 +1785,7 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("mp-model-single-think"));
     await waitFor(() => expect(screen.getByTestId("mp-reasoning-bar")).toBeInTheDocument());
     expect(screen.queryByTestId("mp-reasoning-slider")).toBeNull();
-    expect(screen.getByTestId("mp-reasoning-value").textContent).toContain("Высокий");
+    expect(screen.getByTestId("mp-reasoning-value").textContent).toContain("Много");
   });
 
   it("preserves slash input on Escape, executes /bi -> Bible, and persists drafts per session", async () => {
@@ -2001,7 +1994,7 @@ describe("ReTR", () => {
     render(<App />);
     // Live staged summary card in Agent shows review button & total project count (no reject-all X)
     await waitFor(() => expect(screen.getByTestId("agent-review-staged-btn")).toBeInTheDocument());
-    expect(screen.getByTestId("staged-total-count").textContent).toContain("2 предложения");
+    expect(screen.getByTestId("staged-total-count").textContent).toContain("2 реплики ждут решения");
 
     // Pre-set a file & search query, then click "Проверить" -> resets file, scene, search and switches to Workbench staged
     useRetrStore.setState({ selectedFileId: 1, selectedSceneLabel: "intro", searchQuery: "old" });
@@ -2023,6 +2016,7 @@ describe("ReTR", () => {
       expect(apiMocks.retrAcceptScope).toHaveBeenCalledWith(
         { kind: "staged_ids", staged_ids: [901] },
         true,
+        false,
       ),
     );
     expect(apiMocks.retrAcceptSingle).not.toHaveBeenCalled();
@@ -2216,6 +2210,7 @@ describe("ReTR", () => {
     expect(apiMocks.retrAcceptScope).toHaveBeenCalledWith(
       { kind: "staged_ids", staged_ids: [701, 702, 703, 704, 705] },
       false,
+        false,
     );
     expect(apiMocks.retrAcceptSingle).not.toHaveBeenCalled();
 
@@ -2454,8 +2449,8 @@ describe("ReTR", () => {
     apiMocks.retrSaveBibleBatch.mockImplementation(async (batch) => applyBatch(batch));
 
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("titlebar-bible-btn")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("titlebar-bible-btn"));
+    await waitFor(() => expect(screen.getByTestId("bible-expand-btn")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("bible-expand-btn"));
     await waitFor(() => expect(screen.getByTestId("bible-editor")).toBeInTheDocument());
 
     // 1. Occupied key collision: rename mira -> ren while ren still uses ren -> blocked BEFORE any IPC write
@@ -3006,12 +3001,12 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("agent-model-picker-trigger"));
     await waitFor(() => expect(screen.getByTestId("mp-model-only-high")).toBeInTheDocument());
 
-    // 1. Single [high] without model_id_override: NO slider, NO Auto, shows "Высокий" & trigger "Высок."
+    // 1. Single [high] without model_id_override: NO slider, NO Auto, shows "Много" & trigger "Много"
     expect(screen.getByTestId("mp-reasoning-bar")).toBeInTheDocument();
     expect(screen.queryByTestId("mp-reasoning-slider")).toBeNull();
     expect(screen.queryByTestId("mp-reasoning-auto")).toBeNull();
-    expect(screen.getByTestId("mp-reasoning-value")).toHaveTextContent("Высокий");
-    expect(screen.getByTestId("agent-model-picker-reasoning-badge")).toHaveTextContent("Высок.");
+    expect(screen.getByTestId("mp-reasoning-value")).toHaveTextContent("Много");
+    expect(screen.getByTestId("agent-model-picker-reasoning-badge")).toHaveTextContent("Много");
 
     // 2. [low, high] without model_id_override: 2-tick slider, NO Auto; selecting model & levels keeps labels matching actual setting
     fireEvent.click(screen.getByTestId("mp-model-low-high"));
@@ -3024,8 +3019,8 @@ describe("ReTR", () => {
     expect(slider).toHaveAttribute("aria-valuemin", "0");
     expect(slider).toHaveAttribute("aria-valuemax", "1");
     expect(screen.queryByTestId("mp-reasoning-auto")).toBeNull();
-    expect(screen.getByTestId("mp-reasoning-value")).toHaveTextContent("Низкий");
-    expect(screen.getByTestId("agent-model-picker-reasoning-badge")).toHaveTextContent("Низк.");
+    expect(screen.getByTestId("mp-reasoning-value")).toHaveTextContent("Мало");
+    expect(screen.getByTestId("agent-model-picker-reasoning-badge")).toHaveTextContent("Мало");
 
     fireEvent.click(screen.getByTestId("mp-reasoning-high"));
     await waitFor(() =>
@@ -3033,8 +3028,8 @@ describe("ReTR", () => {
         expect.objectContaining({ default_model: "low-high", reasoning: "high" }),
       ),
     );
-    expect(screen.getByTestId("mp-reasoning-value")).toHaveTextContent("Высокий");
-    expect(screen.getByTestId("agent-model-picker-reasoning-badge")).toHaveTextContent("Высок.");
+    expect(screen.getByTestId("mp-reasoning-value")).toHaveTextContent("Много");
+    expect(screen.getByTestId("agent-model-picker-reasoning-badge")).toHaveTextContent("Много");
 
     // 3. Explicit [auto, low, high]: Auto IS shown and selectable
     fireEvent.click(screen.getByTestId("mp-model-explicit-auto"));
@@ -3062,7 +3057,7 @@ describe("ReTR", () => {
         expect.objectContaining({ default_model: "override-high", reasoning: "high" }),
       ),
     );
-    expect(screen.getByTestId("mp-reasoning-value")).toHaveTextContent("Высокий");
+    expect(screen.getByTestId("mp-reasoning-value")).toHaveTextContent("Много");
   });
 
   it("R6: exit guard stays open on Sync conflict/skipped/draft error and exits only on explicit user action", async () => {
@@ -3340,11 +3335,9 @@ describe("ReTR", () => {
           st.entries.find((e) => e.id === 101)?.current_text === "Пойдём! (черновик)",
       ).toBe(true);
 
-      useRetrStore.getState().setBatchModalOpen(true);
-      await waitFor(() => expect(screen.getByTestId("batch-launch-popover")).toBeInTheDocument());
-      expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
-      fireEvent.keyDown(window, { key: "Escape" });
-      await waitFor(() => expect(useRetrStore.getState().batchModalOpen).toBe(false));
+      act(() => useRetrStore.getState().setBatchOpen(true));
+      fireEvent.keyDown(screen.getByTestId("batch-page"), { key: "Escape" });
+      expect(useRetrStore.getState().batchOpen).toBe(false);
     } finally {
       rectSpy.mockRestore();
       if (origOffsetH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetH);

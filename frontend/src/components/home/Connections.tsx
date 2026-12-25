@@ -11,6 +11,7 @@ import {
 } from "../../utils/harnessPresets";
 import { useModelLabel } from "../agent/useModelLabel";
 import { ActionMenu, type MenuItem } from "../common/parts";
+import { QuotaLimits } from "../common/QuotaLimits";
 import { ApiForm } from "./ApiForm";
 import { CliForm } from "./CliForm";
 import { CliLogin } from "./CliLogin";
@@ -84,6 +85,12 @@ export function Connections({
     // Намерение нужно только при открытии раздела.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const loadQuotas = useRetrStore((s) => s.loadHarnessQuotas);
+  const hasPrograms = harnesses.some((h) => h.installed);
+  useEffect(() => {
+    if (hasPrograms) void loadQuotas();
+  }, [hasPrograms, loadQuotas]);
 
   useEffect(() => {
     panelRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -180,6 +187,7 @@ function ConnectionRow({
   onSelect,
   menu,
   menuTestId,
+  limits,
 }: {
   name: string;
   detail: string;
@@ -191,6 +199,7 @@ function ConnectionRow({
   onSelect: () => void;
   menu: MenuItem[];
   menuTestId: string;
+  limits?: ReactNode;
 }) {
   return (
     <div className="connection-row">
@@ -209,6 +218,7 @@ function ConnectionRow({
         <small className={warning ? "is-warning" : ""}>{note}</small>
       </button>
       <ActionMenu label={`Действия: ${name}`} items={menu} testId={menuTestId} />
+      {limits}
     </div>
   );
 }
@@ -325,6 +335,8 @@ function HarnessItem({
   const logout = useRetrStore((s) => s.logoutHarness);
   const deleteHarness = useRetrStore((s) => s.deleteHarness);
 
+  const quota = useRetrStore((s) => s.harnessQuotas.find((q) => q.harness_id === h.id));
+
   const kind = inferHarnessKind(h);
   const preset = presetForKind(kind);
   const login = needsLogin(h);
@@ -413,6 +425,7 @@ function HarnessItem({
         selectTestId={`harness-activate-${h.id}`}
         onSelect={() => (login ? onOpen(h.id, "login") : void setActive(h.id))}
         menuTestId={`harness-menu-${h.id}`}
+        limits={quota && <QuotaLimits quota={quota} testId={`connection-quota-${h.id}`} />}
         menu={menu}
       />
       {view && (

@@ -7,16 +7,15 @@ import {
   onJobProgress,
 } from "./api/events";
 import { api } from "./api/ipc";
-import { AgentSubagentsPanel } from "./components/agent/AgentSubagentsPanel";
 import { AgentView } from "./components/agent/AgentView";
-import { BatchModal } from "./components/agent/BatchModal";
+import { BatchPage } from "./components/agent/BatchPage";
 import { ProjectsSidebar } from "./components/agent/ProjectsSidebar";
 import { BibleDrawer } from "./components/bible/BibleEditor";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
 import { Toasts } from "./components/common/Toasts";
 import { HomePage } from "./components/home/HomePage";
-import { QuotasModal } from "./components/hud/QuotasModal";
 import { TitleBar } from "./components/shell/TitleBar";
+import { AgentTools } from "./components/tools/AgentTools";
 import { WorkbenchView } from "./components/workbench/WorkbenchView";
 import { useHotkeys } from "./hooks/useHotkeys";
 import { countDirtyManualDrafts, isStartScreenVisible, useRetrStore } from "./store/retr";
@@ -30,7 +29,8 @@ export default function App() {
 
   const uiMode = useRetrStore((s) => s.uiMode);
   const project = useRetrStore((s) => s.project);
-  const subagentsPanelOpen = useRetrStore((s) => s.subagentsPanelOpen);
+  const batchOpen = useRetrStore((s) => s.batchOpen);
+  const toolsHidden = useRetrStore((s) => s.toolsHidden);
   const atStart = useRetrStore(isStartScreenVisible);
   const hasWorkspace = useRetrStore((s) => Boolean(s.project) || s.startScreenMode === "closed");
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -247,8 +247,8 @@ export default function App() {
             {uiMode === "agent" || !project ? (
               <>
                 <ProjectsSidebar />
-                <AgentView />
-                {project && subagentsPanelOpen && <AgentSubagentsPanel />}
+                {batchOpen && project ? <BatchPage /> : <AgentView />}
+                {project && !toolsHidden && <AgentTools />}
               </>
             ) : (
               <WorkbenchView />
@@ -258,8 +258,6 @@ export default function App() {
         {atStart && <HomePage />}
       </div>
       <BibleDrawer />
-      <BatchModal />
-      <QuotasModal />
       <ConfirmDialog />
       <Toasts />
     </div>

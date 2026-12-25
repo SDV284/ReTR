@@ -751,17 +751,20 @@ pub async fn retr_accept_single(
     })
 }
 
-/// Массовый мердж `Accept Clean → Draft` / `Accept All → Draft` (никогда не ставит `approved`).
+/// Массовый мердж в черновики или сразу в `approved` при `mark_approved`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retr_accept_scope(
     state: State<'_, AppState>,
     scope: MergeScope,
     clean_only: bool,
+    mark_approved: Option<bool>,
     expected_project_key: Option<String>,
 ) -> Result<MergeActionResult, AppError> {
     let auto_export = lock(&state.settings).get().auto_export_on_merge;
     with_active_project_scoped(&state, expected_project_key.as_deref(), |proj| {
-        let report = proj.db.accept_scope(&scope, clean_only)?;
+        let report = proj
+            .db
+            .accept_scope(&scope, clean_only, mark_approved.unwrap_or(false))?;
         let auto_exported = if auto_export && report.accepted_count > 0 {
             proj.db
                 .export_dirty_files(&proj.tl_dir, false)

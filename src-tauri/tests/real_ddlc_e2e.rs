@@ -162,7 +162,7 @@ async fn e2e_rosebonds_rpa_to_tl_sqlite_merge_rollback_roundtrip() {
     assert_eq!(st.stale_count, 0);
 
     let merged = db
-        .accept_scope(&MergeScope::File { file_id }, false)
+        .accept_scope(&MergeScope::File { file_id }, false, false)
         .unwrap();
     assert_eq!(merged.accepted_count, stage_inputs.len());
     let exp = db.export_dirty_files(&tl_dir, false).unwrap();
