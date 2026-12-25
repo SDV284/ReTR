@@ -14,11 +14,8 @@ import { ProjectsSidebar } from "./components/agent/ProjectsSidebar";
 import { BibleDrawer } from "./components/bible/BibleEditor";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
 import { Toasts } from "./components/common/Toasts";
-import { UpdateModal } from "./components/common/UpdateModal";
+import { HomePage } from "./components/home/HomePage";
 import { QuotasModal } from "./components/hud/QuotasModal";
-import { OnboardingWizard } from "./components/onboarding/OnboardingWizard";
-import { SettingsDrawer } from "./components/settings/SettingsDrawer";
-import { StartPage } from "./components/shell/StartPage";
 import { TitleBar } from "./components/shell/TitleBar";
 import { WorkbenchView } from "./components/workbench/WorkbenchView";
 import { useHotkeys } from "./hooks/useHotkeys";
@@ -26,18 +23,16 @@ import { countDirtyManualDrafts, isStartScreenVisible, useRetrStore } from "./st
 import { settingsRef, useSettingsStore } from "./store/settings";
 import { useUiStore } from "./store/ui";
 import { checkForUpdatesOnStart } from "./updates";
+import { formatPlural } from "./utils/format";
 
 export default function App() {
   useHotkeys();
 
   const uiMode = useRetrStore((s) => s.uiMode);
   const project = useRetrStore((s) => s.project);
-  const preparing = useRetrStore((s) => Boolean(s.preparePrompt || s.preparing));
   const subagentsPanelOpen = useRetrStore((s) => s.subagentsPanelOpen);
   const atStart = useRetrStore(isStartScreenVisible);
-  const hasWorkspace = useRetrStore((s) =>
-    Boolean(s.project || s.preparing || s.preparePrompt || s.startScreenMode === "closed"),
-  );
+  const hasWorkspace = useRetrStore((s) => Boolean(s.project) || s.startScreenMode === "closed");
   const workspaceRef = useRef<HTMLDivElement>(null);
   const exitDialogOpenRef = useRef(false);
 
@@ -106,21 +101,27 @@ export default function App() {
                 storeState.pendingDraftSavesCount,
               );
               const needsSyncOrSave = dirty > 0 || unsaved > 0 || pendingSaves > 0;
-              const parts: string[] = [];
-              if (unsaved > 0) parts.push(`несохранённых правок в редакторе: ${unsaved}`);
-              if (pendingSaves > 0) parts.push(`незавершённых записей в БД: ${pendingSaves}`);
-              if (dirty > 0) parts.push(`несинхронизированных файлов в tl/: ${dirty}`);
-              if (active > 0) parts.push(`активных задач агента/батча: ${active}`);
+              const count = (n: number, one: string, few: string, many: string) =>
+                formatPlural(n, "ru", one, few, many);
+              const details: Array<[string, string]> = [];
+              if (dirty > 0)
+                details.push(["Не записано в игру", count(dirty, "файл", "файла", "файлов")]);
+              if (unsaved > 0)
+                details.push(["Не сохранено", count(unsaved, "правка", "правки", "правок")]);
+              if (pendingSaves > 0)
+                details.push(["Ещё сохраняется", count(pendingSaves, "правка", "правки", "правок")]);
+              if (active > 0)
+                details.push(["Идёт работа", count(active, "задача", "задачи", "задач")]);
               const buttons = needsSyncOrSave
                 ? [
                     {
                       id: "sync_exit",
-                      label: "Синхронизировать и выйти",
+                      label: "Записать и выйти",
                       variant: "primary" as const,
                     },
                     {
                       id: "exit",
-                      label: "Выйти без синхронизации",
+                      label: "Выйти без записи",
                       variant: "danger" as const,
                     },
                     { id: "cancel", label: "Отмена" },
@@ -130,8 +131,11 @@ export default function App() {
                     { id: "cancel", label: "Отмена" },
                   ];
               const choice = await useUiStore.getState().confirm({
-                title: "Подтверждение выхода",
-                message: `В ReTR остались ${parts.join(", ")}. Выйти сейчас?`,
+                title: "Выйти из ReTR?",
+                message: needsSyncOrSave
+                  ? `Переводы появятся в игре только после записи.${active > 0 ? " Текущая работа остановится." : ""}`
+                  : "Текущая работа остановится, готовое сохранится.",
+                details,
                 buttons,
               });
               if (choice === "exit") {
@@ -151,7 +155,7 @@ export default function App() {
                 }
                 if (outcome.status === "conflict") {
                   const next = await useUiStore.getState().confirm({
-                    title: "Конфликт синхронизации перед выходом",
+                    title: "Файлы игры изменились не в ReTR",
                     message: `${outcome.message} Выход отменён, ваши правки сохранены в базе данных.`,
                     buttons: [
                       {
@@ -161,7 +165,7 @@ export default function App() {
                       },
                       {
                         id: "exit_without_sync",
-                        label: "Выйти без синхронизации",
+                        label: "Выйти без записи",
                         variant: "danger" as const,
                       },
                       { id: "stay", label: "Остаться" },
@@ -184,7 +188,7 @@ export default function App() {
                       { id: "stay", label: "Остаться и проверить", variant: "primary" as const },
                       {
                         id: "exit_without_sync",
-                        label: "Выйти без синхронизации",
+                        label: "Выйти без записи",
                         variant: "danger" as const,
                       },
                     ],
@@ -195,13 +199,13 @@ export default function App() {
                   return;
                 }
                 const next = await useUiStore.getState().confirm({
-                  title: "Не удалось сохранить и синхронизировать",
+                  title: "Не удалось записать в игру",
                   message: `${outcome.message} Выход отменён, ввод сохранён.`,
                   buttons: [
                     { id: "retry", label: "Повторить", variant: "primary" as const },
                     {
                       id: "exit_without_sync",
-                      label: "Выйти без синхронизации",
+                      label: "Выйти без записи",
                       variant: "danger" as const,
                     },
                     { id: "stay", label: "Остаться" },
@@ -240,7 +244,7 @@ export default function App() {
             aria-hidden={atStart || undefined}
             data-testid="retr-workspace"
           >
-            {uiMode === "agent" || preparing || !project ? (
+            {uiMode === "agent" || !project ? (
               <>
                 <ProjectsSidebar />
                 <AgentView />
@@ -251,14 +255,11 @@ export default function App() {
             )}
           </div>
         )}
-        {atStart && <StartPage overlay={hasWorkspace} />}
+        {atStart && <HomePage />}
       </div>
       <BibleDrawer />
       <BatchModal />
-      <SettingsDrawer />
-      <OnboardingWizard />
       <QuotasModal />
-      <UpdateModal />
       <ConfirmDialog />
       <Toasts />
     </div>

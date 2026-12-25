@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import { onExitRequested } from "./api/events";
 import { IpcError } from "./api/ipc";
@@ -161,6 +161,12 @@ vi.mock("./api/events", () => ({
 vi.mock("./api/dialogs", () => ({
   pickProjectFolder: vi.fn(async () => null),
 }));
+
+/** Настройки живут на «Главной»: вкладка, затем раздел. */
+function openSettings(): void {
+  fireEvent.click(screen.getByTestId("mode-tab-home"));
+  fireEvent.click(screen.getByTestId("settings-tab-connections"));
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -435,9 +441,7 @@ beforeEach(() => {
     bibleInitialSpeaker: null,
     settingsOpen: false,
     settingsTab: "connections",
-    settingsConnectionsFilter: "all",
-    onboardingOpen: false,
-    onboardingReturnTarget: null,
+    homeError: null,
     preparing: null,
     preparePrompt: null,
     project: null,
@@ -497,9 +501,7 @@ describe("ReTR", () => {
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe("index"));
     const start = screen.getByTestId("start-page");
     expect(start).toHaveTextContent("DDU-dev");
-    const button = within(start).getByRole("button", { name: /Интерфейс/ });
-    button.focus();
-    fireEvent.click(button);
+    fireEvent.click(within(start).getByRole("button", { name: /Интерфейс/ }));
     const scans = apiMocks.retrHarnessesDetect.mock.calls.length;
     const tab = screen.getByTestId("settings-tab-appearance");
     expect(tab).toHaveAttribute("aria-current", "page");
@@ -509,32 +511,64 @@ describe("ReTR", () => {
     await waitFor(() => expect(document.documentElement.dataset.motion).toBe("off"));
     expect(apiMocks.settingsSet).toHaveBeenCalledWith({ ui_animations: false });
     expect(apiMocks.retrHarnessesDetect).toHaveBeenCalledTimes(scans);
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(button).toHaveFocus();
+    // «Начало» возвращает к списку проектов.
+    fireEvent.click(screen.getByTestId("settings-tab-start"));
+    expect(screen.getByRole("heading", { name: "Начало" })).toBeInTheDocument();
   });
 
-  it("keeps local and cloud drafts separate and clears a key on close", async () => {
+  it("adds a checked connection and forgets a typed key when the section closes", async () => {
     render(<App />);
     await waitFor(() => expect(useSettingsStore.getState().settings).not.toBeNull());
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
-    fireEvent.click(screen.getByTestId("settings-tab-endpoints"));
-    fireEvent.click(screen.getByRole("button", { name: "Google Gemini" }));
-    const key = screen.getByLabelText("API-ключ");
-    fireEvent.change(key, { target: { value: "dummy-value" } });
-    fireEvent.click(screen.getByTestId("settings-tab-local"));
+    openSettings();
+    // Подключений нет: форма ключа API раскрыта сразу.
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "dummy-value" } });
+    fireEvent.click(screen.getByTestId("new-connection-local"));
     fireEvent.click(screen.getByRole("button", { name: "Ollama" }));
-    const local = within(screen.getByTestId("settings-drawer")).getByRole("textbox", {
-      name: "Адрес сервера",
-    });
-    expect(local).toHaveValue("http://127.0.0.1:11434/v1");
-    expect(key).not.toBeVisible();
-    fireEvent.click(screen.getByTestId("settings-tab-endpoints"));
-    expect(key).toBeVisible();
-    expect(key).toHaveValue("dummy-value");
-    fireEvent.click(screen.getByLabelText("Закрыть настройки"));
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
-    expect(screen.queryByDisplayValue("dummy-value")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Адрес сервера")).toHaveValue("http://127.0.0.1:11434/v1");
+    fireEvent.click(screen.getByTestId("new-connection-api"));
+    expect(screen.queryByDisplayValue("dummy-value")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "dummy-value" } });
+    fireEvent.click(screen.getByTestId("settings-tab-agent"));
+    fireEvent.click(screen.getByTestId("settings-tab-connections"));
+    expect(screen.queryByDisplayValue("dummy-value")).toBeNull();
+
+    // Сначала проверка, потом «Добавить» с моделью из ответа сервера.
+    apiMocks.retrEndpointProbeModels.mockResolvedValueOnce(["gemini-2.5-pro"]);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "real-key" } });
+    fireEvent.click(screen.getByTestId("probe-models-btn"));
+    fireEvent.click(await screen.findByTestId("endpoint-save-btn"));
+    await waitFor(() =>
+      expect(apiMocks.retrEndpointUpsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "Google Gemini",
+          protocol: "gemini_native",
+          default_model: "gemini-2.5-pro",
+        }),
+        "real-key",
+      ),
+    );
+  });
+
+  it("offers to add a connection without a check only after the check fails", async () => {
+    render(<App />);
+    await waitFor(() => expect(useSettingsStore.getState().settings).not.toBeNull());
+    openSettings();
+    fireEvent.click(screen.getByTestId("new-connection-local"));
+    expect(screen.queryByTestId("save-unchecked-btn")).toBeNull();
+    apiMocks.retrEndpointProbeModels.mockRejectedValueOnce(new Error("connection refused"));
+    fireEvent.click(screen.getByTestId("probe-models-btn"));
+    expect(await screen.findByTestId("endpoint-probe-error")).toHaveTextContent(
+      "Не удалось подключиться к серверу",
+    );
     expect(apiMocks.retrEndpointUpsert).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("save-unchecked-btn"));
+    await waitFor(() =>
+      expect(apiMocks.retrEndpointUpsert).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "LM Studio", default_model: "local-model" }),
+        null,
+      ),
+    );
   });
 
   it("keeps the active CLI model when editing an inactive API connection", async () => {
@@ -555,12 +589,13 @@ describe("ReTR", () => {
     });
     render(<App />);
     await waitFor(() => expect(useRetrStore.getState().selectedModel).toBe("cli-model"));
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
+    openSettings();
     expect(screen.getByTestId("harness-activate-cli")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("endpoint-card-test")).not.toHaveTextContent("Выбрано");
-    fireEvent.click(screen.getByLabelText("Изменить Test API"));
-    fireEvent.click(screen.getByRole("button", { name: "Сохранить изменения" }));
-    await waitFor(() => expect(screen.queryByText("Сохранить изменения")).not.toBeInTheDocument());
+    expect(screen.getByTestId("endpoint-activate-test")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByTestId("endpoint-menu-test"));
+    fireEvent.click(screen.getByTestId("endpoint-menu-test-edit"));
+    fireEvent.click(screen.getByTestId("endpoint-save-btn"));
+    await waitFor(() => expect(screen.queryByTestId("endpoint-form-test")).toBeNull());
     expect(apiMocks.retrEndpointUpsert).toHaveBeenCalledWith(
       expect.objectContaining({ max_concurrency: 4, request_delay_ms: 800 }), null,
     );
@@ -601,37 +636,28 @@ describe("ReTR", () => {
     render(<App />);
     await waitFor(() => expect(useSettingsStore.getState().settings).not.toBeNull());
 
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
-    expect(screen.getByTestId("settings-drawer")).toBeInTheDocument();
-
-    // Switch to Appearance tab
+    openSettings();
     fireEvent.click(screen.getByTestId("settings-tab-appearance"));
 
-    // Legacy d6 resolves to current theme (carbon) with "По теме" active
-    expect(screen.getByTestId("logo-opt-auto")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("logo-opt-carbon")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByTestId("logo-opt-d3")).toBeNull();
+    // Legacy d6 means "follow the theme"
+    const icon = screen.getByTestId("logo-select");
+    expect(icon).toHaveValue("auto");
 
     // Manual pick Index icon -> stays Index even after switching theme to Obsidian
-    fireEvent.click(screen.getByTestId("logo-opt-index"));
-    await waitFor(() =>
-      expect(screen.getByTestId("logo-opt-index")).toHaveAttribute("aria-pressed", "true"),
-    );
+    fireEvent.change(icon, { target: { value: "index" } });
+    await waitFor(() => expect(icon).toHaveValue("index"));
     expect(apiMocks.settingsSet).toHaveBeenCalledWith({ logo_variant: "index" });
     expect(apiMocks.appSetWindowIcon).toHaveBeenCalledWith("index");
 
     fireEvent.click(screen.getByTestId("theme-opt-obsidian"));
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe("obsidian"));
-    expect(screen.getByTestId("logo-opt-index")).toHaveAttribute("aria-pressed", "true");
+    expect(icon).toHaveValue("index");
     expect(document.documentElement.dataset.appIcon).toBe("index");
 
-    // Reset to "По теме" -> follows Obsidian
-    fireEvent.click(screen.getByTestId("logo-opt-auto"));
-    await waitFor(() =>
-      expect(screen.getByTestId("logo-opt-obsidian")).toHaveAttribute("aria-pressed", "true"),
-    );
+    // Back to "По цветовой схеме" -> follows Obsidian
+    fireEvent.change(icon, { target: { value: "auto" } });
+    await waitFor(() => expect(document.documentElement.dataset.appIcon).toBe("obsidian"));
     expect(apiMocks.settingsSet).toHaveBeenCalledWith({ logo_variant: "auto" });
-    expect(document.documentElement.dataset.appIcon).toBe("obsidian");
 
     fireEvent.click(screen.getByTestId("density-opt-compact"));
     await waitFor(() => expect(document.documentElement.dataset.density).toBe("compact"));
@@ -719,12 +745,13 @@ describe("ReTR", () => {
       null,
     );
 
-    // Open Settings -> click "Модели" -> searchable models panel opens & selects a model
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
+    // Home -> connection menu -> searchable models panel
+    openSettings();
     await waitFor(() =>
-      expect(screen.getByTestId("endpoint-models-btn-google-gemini")).toBeInTheDocument(),
+      expect(screen.getByTestId("endpoint-menu-google-gemini")).toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByTestId("endpoint-models-btn-google-gemini"));
+    fireEvent.click(screen.getByTestId("endpoint-menu-google-gemini"));
+    fireEvent.click(screen.getByTestId("endpoint-menu-google-gemini-models"));
     await waitFor(() =>
       expect(screen.getByTestId("endpoint-models-panel-google-gemini")).toBeInTheDocument(),
     );
@@ -1019,15 +1046,15 @@ describe("ReTR", () => {
     });
 
     // Open Settings -> External Harnesses tab, toggle strict isolation and save
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
-    fireEvent.click(screen.getByTestId("settings-tab-harnesses"));
+    openSettings();
     await waitFor(() => expect(screen.getByTestId("harness-card-claude_code")).toBeInTheDocument());
     expect(screen.getByTestId("harness-card-opencode")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("harness-edit-btn-claude_code"));
-    const strictCheckbox = screen.getByTestId("harness-strict-claude_code") as HTMLInputElement;
-    expect(strictCheckbox.checked).toBe(true);
-    fireEvent.click(strictCheckbox);
+    fireEvent.click(screen.getByTestId("harness-menu-claude_code"));
+    fireEvent.click(screen.getByTestId("harness-menu-claude_code-edit"));
+    const strictSwitch = screen.getByTestId("harness-strict-claude_code");
+    expect(strictSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(strictSwitch);
     fireEvent.submit(screen.getByTestId("harness-form-claude_code"));
 
     await waitFor(() => expect(apiMocks.retrHarnessUpsert).toHaveBeenCalled());
@@ -1223,8 +1250,9 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("batch-menu-btn"));
     const seg = screen.getByRole("radiogroup", { name: "Режим батча" });
     expect(seg.className).toContain("cols-3");
+    act(() => useRetrStore.getState().setBatchModalOpen(false));
 
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
+    openSettings();
     await waitFor(() => expect(screen.getByTestId("settings-tab-agent")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("settings-tab-agent"));
 
@@ -1304,10 +1332,8 @@ describe("ReTR", () => {
     });
 
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("settings-toggle-btn")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
-    await waitFor(() => expect(screen.getByTestId("settings-tab-harnesses")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("settings-tab-harnesses"));
+    await waitFor(() => expect(useSettingsStore.getState().settings).not.toBeNull());
+    openSettings();
 
     // Uninstalled harness remains visible as unavailable & activate button is disabled
     await waitFor(() => expect(screen.getByTestId("harness-card-claude-missing")).toBeInTheDocument());
@@ -1315,55 +1341,82 @@ describe("ReTR", () => {
     expect(screen.getByTestId("harness-activate-claude-missing")).toBeDisabled();
 
     // Add a new custom-named connection
+    fireEvent.click(screen.getByTestId("new-connection-cli"));
     fireEvent.click(screen.getByTestId("add-harness-preset-codex"));
-    const nameInput = screen.getByTestId("new-harness-name-input");
-    fireEvent.change(nameInput, { target: { value: "Codex Запасной" } });
-    fireEvent.click(screen.getByTestId("new-harness-submit-btn"));
     await waitFor(() => expect(apiMocks.retrHarnessUpsert).toHaveBeenCalled());
-    expect(apiMocks.retrHarnessUpsert.mock.calls[0]?.[0]).toMatchObject({
-      name: "Codex Запасной",
-      kind: "codex",
-    });
+    const added = apiMocks.retrHarnessUpsert.mock.calls[0]?.[0];
+    expect(added).toMatchObject({ name: "OpenAI Codex #2", kind: "codex" });
 
-    // Trigger account login on installed connection
+    // The new connection asks to sign in right away, then it can be renamed
+    await waitFor(() =>
+      expect(screen.getByTestId(`harness-auth-log-${added.id}`)).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByTestId(`harness-menu-${added.id}`));
+    fireEvent.click(screen.getByTestId(`harness-menu-${added.id}-edit`));
+    fireEvent.change(screen.getByTestId(`harness-name-input-${added.id}`), {
+      target: { value: "Codex Запасной" },
+    });
+    fireEvent.submit(screen.getByTestId(`harness-form-${added.id}`));
+    await waitFor(() =>
+      expect(apiMocks.retrHarnessUpsert.mock.calls.at(-1)?.[0]).toMatchObject({
+        id: added.id,
+        name: "Codex Запасной",
+      }),
+    );
+
+    // Choosing a connection without an account opens the login instead of selecting it
+    fireEvent.click(screen.getByTestId("harness-activate-codex-work"));
+    expect(apiMocks.retrHarnessSetActive).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("harness-login-btn-codex-work"));
     await waitFor(() => expect(apiMocks.retrHarnessAuthLogin).toHaveBeenCalledWith("codex-work", undefined));
 
     // Removal always requires a separate decision, even with the CLI missing.
-    fireEvent.click(screen.getByTestId("harness-delete-btn-claude-missing"));
+    const askToDelete = () => {
+      fireEvent.click(screen.getByTestId("harness-menu-claude-missing"));
+      fireEvent.click(screen.getByTestId("harness-menu-claude-missing-delete"));
+    };
+    askToDelete();
     expect(apiMocks.retrHarnessDelete).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.getByTestId("settings-drawer")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("harness-card-claude-missing")).toBeInTheDocument();
     expect(apiMocks.retrHarnessDelete).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("harness-delete-btn-claude-missing"));
+    askToDelete();
     fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
     await waitFor(() => expect(apiMocks.retrHarnessDelete).toHaveBeenCalledWith("claude-missing", true));
   });
 
-  it("starts without requiring an account and opens the CLI wizard on request", async () => {
+  it("first run offers found programs, connects one and leads to its login", async () => {
     apiMocks.retrProjectState.mockResolvedValue(null);
     apiMocks.retrListRecentProjects.mockResolvedValue([]);
-    useRetrStore.setState({ onboardingOpen: false });
-    apiMocks.settingsGet.mockResolvedValue({
-      settings: { ...defaultSettings, onboarding_completed: false },
+    const presets = [
+      { kind: "claude_code", installed: true, version: "2.1.0", binary_path: "C:/bin/claude.exe" },
+      { kind: "codex", installed: false, version: null, binary_path: null },
+    ];
+    apiMocks.retrHarnessesDetect.mockResolvedValue({
+      harnesses: [],
+      presets,
+      active_harness_id: null,
     });
+    apiMocks.retrHarnessUpsert.mockImplementation(async (profile) => ({
+      harnesses: [{ ...profile, installed: true, auth_status: "unauthenticated" }],
+      presets,
+      active_harness_id: null,
+    }));
 
     render(<App />);
-    await waitFor(() => expect(useSettingsStore.getState().settings).not.toBeNull());
-    expect(screen.queryByTestId("onboarding-wizard")).toBeNull();
-    expect(screen.getByRole("button", { name: /Открыть игру/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Подключить ИИ/ }));
-    fireEvent.click(screen.getByTestId("settings-tab-harnesses"));
-    fireEvent.click(screen.getByTestId("open-cli-wizard"));
-    await waitFor(() => expect(screen.getByTestId("onboarding-wizard")).toBeInTheDocument());
-    fireEvent.keyDown(window, { ctrlKey: true, code: "Comma" });
-    expect(screen.queryByTestId("settings-drawer")).toBeNull();
-    fireEvent.click(screen.getByTestId("onboarding-next-btn"));
-    fireEvent.click(screen.getByTestId("onboarding-finish-btn"));
+    expect(screen.getByTestId("home-open-folder")).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId("first-connect-claude_code"));
+    expect(screen.queryByTestId("first-connect-codex")).toBeNull();
 
-    await waitFor(() => expect(apiMocks.settingsSet).toHaveBeenCalled());
-    expect(apiMocks.settingsSet).toHaveBeenCalledWith({ onboarding_completed: true });
-    await waitFor(() => expect(screen.queryByTestId("onboarding-wizard")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-tab-connections")).toHaveAttribute("aria-current", "page"),
+    );
+    fireEvent.click(await screen.findByTestId("harness-login-btn-claude_code"));
+    await waitFor(() =>
+      expect(apiMocks.retrHarnessAuthLogin).toHaveBeenCalledWith("claude_code", undefined),
+    );
+    expect(apiMocks.retrHarnessSetActive).not.toHaveBeenCalled();
   });
 
   it("displays the subagent's actual running model and provider in ModelPickerPopover", async () => {
@@ -1461,32 +1514,70 @@ describe("ReTR", () => {
     );
   });
 
-  it("offers OpenCode in the CLI wizard and keeps pi experimental", async () => {
-    apiMocks.settingsGet.mockResolvedValue({
-      settings: { ...defaultSettings, onboarding_completed: false },
+  it("lists every program with an install hint and marks pi as experimental", async () => {
+    apiMocks.retrHarnessesDetect.mockResolvedValue({
+      harnesses: [],
+      presets: [{ kind: "pi", installed: true, version: "1.0.0", binary_path: "C:/bin/pi.exe" }],
+      active_harness_id: null,
     });
     render(<App />);
     await waitFor(() => expect(useSettingsStore.getState().settings).not.toBeNull());
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
-    fireEvent.click(screen.getByTestId("settings-tab-harnesses"));
-    fireEvent.click(screen.getByTestId("open-cli-wizard"));
-    await waitFor(() => expect(screen.getByTestId("onboarding-wizard")).toBeInTheDocument());
+    openSettings();
+    fireEvent.click(screen.getByTestId("new-connection-cli"));
+    for (const kind of ["antigravity", "codex", "claude_code", "opencode", "pi"]) {
+      expect(screen.getByTestId(`add-harness-preset-${kind}`)).toBeEnabled();
+    }
+    const programs = screen.getByTestId("cli-programs");
+    expect(programs).toHaveTextContent("npm i -g @openai/codex");
+    await waitFor(() =>
+      expect(programs).toHaveTextContent("Экспериментально. Найдена на этом компьютере"),
+    );
+  });
 
-    // Onboarding shows only primary harnesses (Antigravity, Codex, Claude Code, OpenCode)
-    expect(screen.getByTestId("onboarding-preset-antigravity")).toBeInTheDocument();
-    expect(screen.getByTestId("onboarding-preset-codex")).toBeInTheDocument();
-    expect(screen.getByTestId("onboarding-preset-claude_code")).toBeInTheDocument();
-    expect(screen.getByTestId("onboarding-preset-opencode")).toBeInTheDocument();
-    expect(screen.queryByTestId("onboarding-preset-pi")).toBeNull();
-
-    fireEvent.click(screen.getByTestId("onboarding-skip-btn"));
-    await waitFor(() => expect(screen.queryByTestId("onboarding-wizard")).toBeNull());
-
-    // Closing the wizard returns to SettingsDrawer on Программы CLI where only pi is experimental
-    const expSection = await screen.findByTestId("harnesses-experimental-section");
-    expect(expSection.textContent).toContain("Экспериментальные");
-    expect(expSection.querySelector('[data-testid="add-harness-preset-opencode"]')).toBeNull();
-    expect(expSection.querySelector('[data-testid="add-harness-preset-pi"]')).not.toBeNull();
+  it("asks for the language of a new game, shows progress and offers a retry on failure", async () => {
+    apiMocks.retrProjectState.mockResolvedValue(null);
+    apiMocks.retrPrepareProject.mockResolvedValue({
+      job_id: 9,
+      game_root: "D:/vn/SunsetBay",
+      target_lang: "ukrainian",
+    });
+    render(<App />);
+    await screen.findByTestId("start-page");
+    act(() =>
+      useRetrStore.setState({
+        preparePrompt: {
+          game_root: "D:/vn/SunsetBay",
+          name: "SunsetBay",
+          has_game_dir: true,
+          has_db: false,
+          languages: [],
+          recommended_lang: "russian",
+        },
+      }),
+    );
+    fireEvent.change(screen.getByLabelText("Папка языка"), { target: { value: "ukrai/nian" } });
+    fireEvent.submit(screen.getByTestId("prepare-prompt"));
+    await waitFor(() =>
+      expect(apiMocks.retrPrepareProject).toHaveBeenCalledWith(
+        "D:/vn/SunsetBay",
+        "ukrainian",
+        false,
+      ),
+    );
+    act(() =>
+      useRetrStore
+        .getState()
+        .handleJobProgress({ job_id: 9, done: 1, total: 4, message: "a.rpyc" } as never),
+    );
+    expect(screen.getByTestId("preparing-card")).toHaveTextContent("25%");
+    act(() =>
+      useRetrStore
+        .getState()
+        .handleJobFinished({ job_id: 9, cancelled: false, report: { error: "bad.rpyc" } } as never),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Не удалось подготовить SunsetBay");
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await waitFor(() => expect(apiMocks.retrPrepareProject).toHaveBeenCalledTimes(2));
   });
 
   it("shows only active harness quota in composer context popover and all accounts in QuotasModal", async () => {
@@ -1574,17 +1665,15 @@ describe("ReTR", () => {
           onEvent?.({ event: "Progress", data: { chunkLength: 500 } });
           onEvent?.({ event: "Finished" });
         }),
-      },
-      false,
-    );
+      });
 
     const badge = await screen.findByTestId("titlebar-update-badge");
     expect(badge.textContent).toContain("1.0.0");
-    expect(screen.queryByTestId("update-modal")).toBeNull();
+    expect(screen.queryByTestId("update-card")).toBeNull();
 
-    // Click badge -> opens UpdateModal with Changelog and channel badge
+    // Click badge -> opens the About section with the changelog and the channel
     fireEvent.click(badge);
-    await waitFor(() => expect(screen.getByTestId("update-modal")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("update-card")).toBeInTheDocument());
     expect(screen.getByTestId("update-changelog").textContent).toContain("cancel_subagent");
     expect(screen.getByTestId("update-channel-badge").textContent).toContain("Release");
 
@@ -1593,16 +1682,14 @@ describe("ReTR", () => {
     await waitFor(() =>
       expect(apiMocks.settingsSet).toHaveBeenCalledWith({ skipped_update_version: "1.0.0" }),
     );
-    await waitFor(() => expect(screen.queryByTestId("update-modal")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("update-card")).toBeNull());
     expect(screen.queryByTestId("titlebar-update-badge")).toBeNull();
 
     // Updates are grouped with the installed version.
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
+    openSettings();
     fireEvent.click(screen.getByTestId("settings-tab-about"));
-    const toggle = (await screen.findByTestId(
-      "settings-check-updates-toggle",
-    )) as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+    const toggle = await screen.findByTestId("settings-check-updates-toggle");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
     fireEvent.click(toggle);
     await waitFor(() =>
       expect(apiMocks.settingsSet).toHaveBeenCalledWith({ check_updates_on_start: true }),
@@ -2993,15 +3080,15 @@ describe("ReTR", () => {
     // 1. Sync conflict (E_CONFLICT) -> must NOT close, user clicks "Остаться"
     apiMocks.retrExportTl.mockRejectedValueOnce(new IpcError("E_CONFLICT", "Файл изменён на диске"));
     exitCb!({ dirty_files: 1, active_jobs: 0 });
-    await waitFor(() => expect(screen.getByText("Подтверждение выхода")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("Синхронизировать и выйти"));
-    await waitFor(() => expect(screen.getByText("Конфликт синхронизации перед выходом")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Выйти из ReTR?")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Записать и выйти"));
+    await waitFor(() => expect(screen.getByText("Файлы игры изменились не в ReTR")).toBeInTheDocument());
     expect(apiMocks.appExit).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Остаться"));
-    await waitFor(() => expect(screen.queryByText("Конфликт синхронизации перед выходом")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Файлы игры изменились не в ReTR")).toBeNull());
     expect(apiMocks.appExit).not.toHaveBeenCalled();
 
-    // 2. Sync skipped entries -> must NOT close, offers "Остаться и проверить" or "Выйти без синхронизации"
+    // 2. Sync skipped entries -> must NOT close, offers "Остаться и проверить" or "Выйти без записи"
     apiMocks.retrExportTl.mockResolvedValueOnce({
       report: {
         files_exported: 0,
@@ -3022,11 +3109,11 @@ describe("ReTR", () => {
       external_modified: [],
     });
     exitCb!({ dirty_files: 1, active_jobs: 0 });
-    await waitFor(() => expect(screen.getByText("Подтверждение выхода")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("Синхронизировать и выйти"));
+    await waitFor(() => expect(screen.getByText("Выйти из ReTR?")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Записать и выйти"));
     await waitFor(() => expect(screen.getByText("Не все реплики записаны на диск")).toBeInTheDocument());
     expect(apiMocks.appExit).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("Выйти без синхронизации"));
+    fireEvent.click(screen.getByText("Выйти без записи"));
     await waitFor(() => expect(apiMocks.appExit).toHaveBeenCalledTimes(1));
   });
 

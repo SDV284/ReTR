@@ -9,7 +9,6 @@ import {
   IconMinimize,
   IconPanelLeft,
   IconExport,
-  IconSettings,
   IconUpdate,
 } from "../common/Icons";
 
@@ -25,11 +24,9 @@ function safeWindowCall(fn: (win: ReturnType<typeof getCurrentWindow>) => Promis
 export function TitleBar() {
   const uiMode = useRetrStore((s) => s.uiMode);
   const sidebarCollapsed = useRetrStore((s) => s.sidebarCollapsed);
-  const settingsOpen = useRetrStore((s) => s.settingsOpen);
   const bibleDrawerOpen = useRetrStore((s) => s.bibleDrawerOpen);
   const project = useRetrStore((s) => s.project);
   const atStart = useRetrStore(isStartScreenVisible);
-  const hasWork = useRetrStore((s) => Boolean(s.project || s.preparing || s.preparePrompt));
   const selectedEntryId = useRetrStore((s) => s.selectedEntryId);
   const entries = useRetrStore((s) => s.entries);
   const drafts = useRetrStore((s) => s.drafts);
@@ -45,7 +42,6 @@ export function TitleBar() {
   const exportTl = useRetrStore((s) => s.exportTl);
 
   const availableUpdate = useUpdateStore((s) => s.available);
-  const setUpdateModalOpen = useUpdateStore((s) => s.setModalOpen);
 
   const dirtyCount = project?.overview.dirty_files_count ?? 0;
   const unsavedDraftsCount = countDirtyManualDrafts({ drafts, entries });
@@ -61,7 +57,7 @@ export function TitleBar() {
 
   const screen = atStart ? "home" : uiMode;
   const openWork = (mode: "agent" | "workbench") => {
-    if (mode === "agent" && !hasWork) {
+    if (mode === "agent" && !project) {
       enterWithoutProject();
       return;
     }
@@ -173,7 +169,7 @@ export function TitleBar() {
           <button
             type="button"
             className="tb-tool-btn update"
-            onClick={() => setUpdateModalOpen(true)}
+            onClick={() => setSettingsOpen(true, "about")}
             title={`Вышла версия ${availableUpdate.version}, посмотреть изменения`}
             aria-label={`Доступно обновление ${availableUpdate.version}`}
             data-testid="titlebar-update-badge"
@@ -182,17 +178,6 @@ export function TitleBar() {
             <span className="tb-tool-label is-minor">{availableUpdate.version}</span>
           </button>
         )}
-
-        <button
-          type="button"
-          className={`tb-tool-btn ${settingsOpen ? "active" : ""}`}
-          onClick={() => setSettingsOpen(!settingsOpen)}
-          title="Настройки (Ctrl+,)"
-          aria-label="Настройки"
-          data-testid="settings-toggle-btn"
-        >
-          <IconSettings size={16} />
-        </button>
 
         <div className="win-controls">
           <button

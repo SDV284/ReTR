@@ -41,8 +41,6 @@ function pluralRu(n: number, one: string, few: string, many: string): string {
 
 export function AgentView() {
   const project = useRetrStore((s) => s.project);
-  const preparing = useRetrStore((s) => s.preparing);
-  const preparePrompt = useRetrStore((s) => s.preparePrompt);
   const sessions = useRetrStore((s) => s.sessions);
   const activeSessionId = useRetrStore((s) => s.activeSessionId);
   const messages = useRetrStore((s) => s.messages);
@@ -55,11 +53,8 @@ export function AgentView() {
   const composerDrafts = useRetrStore((s) => s.composerDrafts);
   const composerAttachments = useRetrStore((s) => s.composerAttachments);
 
-  const dismissPreparePrompt = useRetrStore((s) => s.dismissPreparePrompt);
   const inspectFolderForOpen = useRetrStore((s) => s.inspectFolderForOpen);
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
-  const prepareProject = useRetrStore((s) => s.prepareProject);
-  const cancelPrepare = useRetrStore((s) => s.cancelPrepare);
   const selectSession = useRetrStore((s) => s.selectSession);
   const openProjectStagedReview = useRetrStore((s) => s.openProjectStagedReview);
   const openProjectQaReview = useRetrStore((s) => s.openProjectQaReview);
@@ -76,10 +71,6 @@ export function AgentView() {
   const cancelAgentTurn = useRetrStore((s) => s.cancelAgentTurn);
   const buildBibleWithAgent = useRetrStore((s) => s.buildBibleWithAgent);
 
-  const [promptLang, setPromptLang] = useState(preparePrompt?.recommended_lang || "russian");
-  useEffect(() => {
-    if (preparePrompt) setPromptLang(preparePrompt.recommended_lang || "russian");
-  }, [preparePrompt]);
 
   const sessionKey = useMemo(
     () => makeSessionStorageKey(project, activeSessionId),
@@ -355,16 +346,10 @@ export function AgentView() {
       (activeSessionId === null || isHistoryLoaded) &&
       sessionMessages.length === 0 &&
       !liveStream &&
-      !preparing &&
-      !preparePrompt &&
       !lastError &&
       pendingStagedCount === 0,
   );
 
-  const prepPct =
-    preparing && preparing.total > 0
-      ? Math.min(100, Math.round((preparing.done / preparing.total) * 100))
-      : 0;
 
   const previewRows = useMemo(
     () => stagedPreview.filter((e) => e.pending_staged.length > 0),
@@ -423,81 +408,13 @@ export function AgentView() {
         }}
       >
         <div className="agent-flow">
-          {preparing && (
-            <div className="agent-card">
-              <div className="agent-card-head">
-                <div className="agent-card-title">
-                  <span className="status-dot busy" />
-                  <span>Подготовка проекта ({preparing.targetLang})…</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span className="hud-mono">{prepPct}%</span>
-                  <button
-                    type="button"
-                    className="m3-btn danger sm"
-                    onClick={() => void cancelPrepare()}
-                    data-testid="prepare-cancel-btn"
-                  >
-                    Отменить
-                  </button>
-                </div>
-              </div>
-              <div className="bargraph">
-                <i style={{ width: `${prepPct}%` }} />
-              </div>
-              {preparing.message && <div className="hud-muted">{preparing.message}</div>}
-            </div>
-          )}
-
-          {preparePrompt && (
-            <div className="agent-card">
-              <div className="agent-card-head">
-                <div className="agent-card-title">
-                  <IconFolder size={15} />
-                  <span>В проекте пока нет папки game/tl/</span>
-                </div>
-                <button
-                  type="button"
-                  className="m3-btn ghost sm"
-                  onClick={dismissPreparePrompt}
-                >
-                  Отмена
-                </button>
-              </div>
-              <div className="hud-muted">
-                Папка: <span className="hud-mono">{preparePrompt.game_root}</span>. ReTR безопасно
-                распакует <code>.rpa</code> в изолированный кэш <code>.retr/cache/</code>,
-                декомпилирует <code>.rpyc</code> и сгенерирует чистый <code>game/tl/</code>.
-              </div>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <input
-                  className="m3-input"
-                  style={{ width: 150 }}
-                  value={promptLang}
-                  onChange={(e) => setPromptLang(e.target.value)}
-                  placeholder="russian"
-                  aria-label="Целевой язык tl"
-                />
-                <button
-                  type="button"
-                  className="m3-btn primary sm"
-                  onClick={() =>
-                    void prepareProject(preparePrompt.game_root, promptLang.trim() || "russian")
-                  }
-                >
-                  Подготовить и сгенерировать tl/{promptLang.trim() || "russian"}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {!project && !preparing && !preparePrompt && (
+          {!project && (
             <div className="agent-empty-welcome" data-testid="agent-no-project-stage">
               <span className="agent-empty-kicker">Без проекта</span>
               <h2 className="agent-empty-title">Откройте проект Ren’Py</h2>
               <p className="agent-empty-note">
                 Выберите игру из списка слева или откройте папку проекта. Отправка сообщений агенту,
-                Библия перевода и синхронизация станут доступны после открытия проекта.
+                Библия перевода и запись в игру станут доступны после открытия проекта.
               </p>
               <div className="agent-starter-list">
                 <button
@@ -518,11 +435,11 @@ export function AgentView() {
                 <button
                   type="button"
                   className="agent-starter-row"
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={() => setSettingsOpen(true, "connections")}
                   data-testid="agent-no-project-settings-btn"
                 >
                   <IconSettings size={15} className="starter-lead-ic" />
-                  <span>Открыть настройки</span>
+                  <span>Подключить ИИ</span>
                   <IconArrowUpRight size={14} className="starter-tail-ic" />
                 </button>
               </div>

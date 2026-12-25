@@ -60,15 +60,9 @@ export type ExportTlOutcome =
 export type UiMode = "agent" | "workbench";
 export type StartScreenMode = "auto" | "open" | "closed";
 export type SettingsTab = "connections" | "project" | "agent" | "appearance" | "about";
-export type ConnectionsFilter = "all" | "endpoints" | "local" | "harnesses";
 export type WorkbenchTab = "files" | "bible" | "qa" | "checkpoints";
 export type RightPanelTab = "chat" | "subagents" | "inspector";
 
-export interface OnboardingReturnTarget {
-  settingsOpen: boolean;
-  settingsTab: SettingsTab;
-  connectionsFilter: ConnectionsFilter;
-}
 export type FilterPreset =
   | "all"
   | "untranslated"
@@ -90,8 +84,15 @@ export interface PreparingState {
   baselineProjectKey: string | null;
   /** Счётчик открытий проекта в момент старта подготовки (ловит сценарий A → C → A). */
   baselineOpenSeq: number;
-  /** Обновление запущено из Workbench: после него возвращаемся туда же. */
-  returnToWorkbench?: boolean;
+  /** Обновление запущено во время работы: после него возвращаемся на тот же экран. */
+  returnToWork?: boolean;
+}
+
+/** Почему игра не открылась или не подготовилась: показывается полосой на «Главной». */
+export interface HomeError {
+  title: string;
+  detail: string;
+  retry?: { gameRoot: string; targetLang: string };
 }
 
 export interface ActivityItem {
@@ -150,25 +151,24 @@ export function isSameOpenProject(
   return project.target_lang.trim().toLowerCase() === targetLang.trim().toLowerCase();
 }
 
+/** «Главная» открыта: раздел «Начало» или один из разделов настроек (`settingsOpen`). */
 export function isStartScreenVisible(
-  state: Pick<RetrState, "startScreenMode" | "project" | "preparing" | "preparePrompt">,
+  state: Pick<RetrState, "startScreenMode" | "project" | "settingsOpen">,
 ): boolean {
-  if (state.startScreenMode === "open") return true;
+  if (state.settingsOpen || state.startScreenMode === "open") return true;
   if (state.startScreenMode === "closed") return false;
-  return !state.project && !state.preparing && !state.preparePrompt;
+  return !state.project;
 }
 
 export function hasOpenModalDialog(
   state: Pick<
     RetrState,
-    "settingsOpen" | "bibleDrawerOpen" | "batchModalOpen" | "onboardingOpen" | "quotasModalOpen"
+    "bibleDrawerOpen" | "batchModalOpen" | "quotasModalOpen"
   >,
 ): boolean {
   if (
-    state.settingsOpen ||
     state.bibleDrawerOpen ||
     state.batchModalOpen ||
-    state.onboardingOpen ||
     state.quotasModalOpen
   ) {
     return true;
@@ -359,8 +359,7 @@ interface RetrState {
   bibleInitialSpeaker: string | null;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
-  settingsConnectionsFilter: ConnectionsFilter;
-  onboardingReturnTarget: OnboardingReturnTarget | null;
+  homeError: HomeError | null;
   workbenchTab: WorkbenchTab;
 
   /** Черновики поля ввода, прикрепление контекста и прокрутка на уровне проекта, языка и сессии. */
@@ -429,7 +428,6 @@ interface RetrState {
       error?: string | null;
     }
   >;
-  onboardingOpen: boolean;
   selectedModel: string;
   selectedReasoning: ReasoningMode;
   compactingSessionId: number | null;
@@ -457,11 +455,9 @@ interface RetrState {
   setBatchModalOpen: (open: boolean) => void;
   setQuotasModalOpen: (open: boolean) => void;
   setBibleDrawerOpen: (open: boolean, speakerTag?: string | null) => void;
-  setSettingsOpen: (open: boolean, tab?: SettingsTab, connectionsFilter?: ConnectionsFilter) => void;
-  setSettingsConnectionsFilter: (filter: ConnectionsFilter) => void;
-  setOnboardingOpen: (open: boolean) => void;
-  openOnboardingWizard: (returnTarget?: OnboardingReturnTarget | null) => void;
-  closeOnboardingWizard: (opts?: { openApiSettings?: boolean }) => void;
+  /** Без `tab` остаётся последний открытый раздел. */
+  setSettingsOpen: (open: boolean, tab?: SettingsTab) => void;
+  clearHomeError: () => void;
   setWorkbenchTab: (tab: WorkbenchTab) => void;
   setInspectorOpen: (open: boolean) => void;
   setRightPanelTab: (tab: RightPanelTab) => void;
@@ -639,8 +635,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   bibleInitialSpeaker: null,
   settingsOpen: false,
   settingsTab: "connections",
-  settingsConnectionsFilter: "all",
-  onboardingReturnTarget: null,
+  homeError: null,
   workbenchTab: "files",
 
   composerDrafts: {},
@@ -693,7 +688,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   harnessQuotas: [],
   harnessQuotasLoading: false,
   harnessAuthState: {},
-  onboardingOpen: false,
   selectedModel: "",
   selectedReasoning: "auto",
   compactingSessionId: null,
@@ -744,15 +738,20 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   openStartScreen: () => {
     const cur = get();
     if (hasOpenModalDialog(cur)) return;
-    set({ startScreenMode: "open" });
+    set({ startScreenMode: "open", settingsOpen: false });
   },
 
   returnToWork: () => {
-    set({ startScreenMode: "closed" });
+    set({ startScreenMode: "closed", settingsOpen: false });
   },
 
   enterWithoutProject: () => {
-    set({ uiMode: "agent", startScreenMode: "closed", subagentsPanelOpen: false });
+    set({
+      uiMode: "agent",
+      startScreenMode: "closed",
+      settingsOpen: false,
+      subagentsPanelOpen: false,
+    });
   },
 
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
@@ -829,52 +828,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     await get().reloadEntries();
   },
 
-  setSettingsOpen: (open, tab = "connections", connectionsFilter) =>
+  setSettingsOpen: (open, tab) =>
     set((s) => ({
       settingsOpen: open,
-      settingsTab: tab,
-      settingsConnectionsFilter:
-        connectionsFilter ?? (open ? s.settingsConnectionsFilter : "all"),
+      settingsTab: tab ?? s.settingsTab,
+      // Эти окна закрыли бы собой открытый раздел.
+      ...(open ? { batchModalOpen: false, quotasModalOpen: false } : {}),
     })),
-  setSettingsConnectionsFilter: (filter) => set({ settingsConnectionsFilter: filter }),
-  setOnboardingOpen: (open) =>
-    set((s) => ({
-      onboardingOpen: open,
-      onboardingReturnTarget: open ? s.onboardingReturnTarget : null,
-    })),
-  openOnboardingWizard: (returnTarget = null) =>
-    set({
-      settingsOpen: false,
-      onboardingOpen: true,
-      onboardingReturnTarget: returnTarget,
-    }),
-  closeOnboardingWizard: (opts) => {
-    const target = get().onboardingReturnTarget;
-    if (opts?.openApiSettings) {
-      set({
-        onboardingOpen: false,
-        onboardingReturnTarget: null,
-        settingsOpen: true,
-        settingsTab: "connections",
-        settingsConnectionsFilter: "endpoints",
-      });
-      return;
-    }
-    if (target?.settingsOpen) {
-      set({
-        onboardingOpen: false,
-        onboardingReturnTarget: null,
-        settingsOpen: true,
-        settingsTab: target.settingsTab,
-        settingsConnectionsFilter: target.connectionsFilter,
-      });
-      return;
-    }
-    set({
-      onboardingOpen: false,
-      onboardingReturnTarget: null,
-    });
-  },
+  clearHomeError: () => set({ homeError: null }),
 
   setWorkbenchTab: (tab) => {
     set({ workbenchTab: tab });
@@ -907,16 +868,26 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   inspectFolderForOpen: async (gameRoot) => {
+    const showHome = { startScreenMode: "open", settingsOpen: false } as const;
+    set({ homeError: null, preparePrompt: null });
     try {
       const detected = await api.retrDetectLanguages(gameRoot);
       if (detected.has_db || detected.languages.length > 0) {
         await get().openProject(gameRoot, detected.recommended_lang);
+      } else if (!detected.has_game_dir) {
+        set({
+          ...showHome,
+          homeError: {
+            title: "Это не игра на Ren’Py",
+            detail: `В папке ${gameRoot} нет папки game.`,
+          },
+        });
       } else {
-        // Новый проект без tl/ и без project.db — показываем компактную полосу выбора языка и генерации tl.
-        set({ preparePrompt: detected, uiMode: "agent", startScreenMode: "closed" });
+        // Новый проект без tl/ и без project.db: спрашиваем язык и готовим его на «Главной».
+        set({ ...showHome, preparePrompt: detected });
       }
     } catch (e) {
-      useUiStore.getState().pushToast("error", errMsg(e));
+      set({ ...showHome, homeError: { title: "Папка не открылась", detail: errMsg(e) } });
     }
   },
 
@@ -924,7 +895,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
 
   openProject: async (gameRoot, targetLang) => {
     if (isSameOpenProject(get().project, gameRoot, targetLang)) {
-      set({ startScreenMode: "closed" });
+      get().returnToWork();
       return true;
     }
     // Перед переключением проекта/языка фиксируем несохранённые черновики и ждём активные записи
@@ -958,6 +929,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       set({
         project: state,
         startScreenMode: "closed",
+        settingsOpen: false,
+        homeError: null,
         subagentsPanelOpen: false,
         preparePrompt: null,
         selectedFileId: firstFileId,
@@ -1034,8 +1007,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       const started = await api.retrPrepareProject(gameRoot, targetLang, force);
       set({
         preparePrompt: null,
-        uiMode: "agent",
-        startScreenMode: "closed",
+        homeError: null,
+        startScreenMode: "open",
+        settingsOpen: false,
         preparing: {
           jobId: started.job_id,
           gameRoot: started.game_root,
@@ -1080,10 +1054,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         return false;
       }
     }
-    const returnToWorkbench = get().uiMode === "workbench";
+    const returnToWork = !isStartScreenVisible(get());
     const started = await get().prepareProject(project.game_root, project.target_lang);
-    if (started && returnToWorkbench) {
-      set((s) => (s.preparing ? { preparing: { ...s.preparing, returnToWorkbench } } : {}));
+    if (started && returnToWork) {
+      set((s) => (s.preparing ? { preparing: { ...s.preparing, returnToWork } } : {}));
     }
     return started;
   },
@@ -2046,7 +2020,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const cur = get().preparing;
     if (!cur || cur.jobId !== payload.job_id) return;
     set({ preparing: null });
-    if (cur.returnToWorkbench) set({ uiMode: "workbench" });
+    const projectName = cur.gameRoot.split(/[\\/]/).filter(Boolean).pop() ?? cur.gameRoot;
+    const wasOnHome = isStartScreenVisible(get());
+    // Если пользователь сам перешёл в другой раздел «Главной», не уводим его оттуда.
+    if (cur.returnToWork && !get().settingsOpen) get().returnToWork();
 
     const targetKey = makeProjectKey({
       game_root: cur.gameRoot,
@@ -2068,7 +2045,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const rep = payload.report;
     if (rep && "error" in rep) {
       if (targetIsOpen) void refreshOpenProject();
-      useUiStore.getState().pushToast("error", rep.error);
+      if (wasOnHome && !cur.returnToWork) {
+        set({
+          homeError: {
+            title: `Не удалось подготовить ${projectName}`,
+            detail: rep.error,
+            retry: { gameRoot: cur.gameRoot, targetLang: cur.targetLang },
+          },
+        });
+      } else {
+        useUiStore.getState().pushToast("error", rep.error);
+      }
       return;
     }
     const tlRep = rep as TlPrepReport | null;
@@ -2093,7 +2080,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           `Строк больше нет в файлах игры: ${missingCount}. Их переводы сохранены в базе и отмечены «нет на диске».`,
         );
     }
-    const projectName = cur.gameRoot.split(/[\\/]/).filter(Boolean).pop() ?? cur.gameRoot;
     const pushActivity = (text: string, tools: string[]) => {
       set((s) => ({
         activityFeed: [...s.activityFeed, mkActivity("system", text, tools)],
@@ -2119,13 +2105,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const currentKey = makeProjectKey(get().project);
     const userSwitched =
       openProjectReqSeq !== cur.baselineOpenSeq || currentKey !== cur.baselineProjectKey;
-    if (userSwitched && currentKey !== targetKey) {
+    const busyElsewhere = !wasOnHome && get().project !== null;
+    if ((userSwitched || busyElsewhere) && currentKey !== targetKey) {
       useUiStore
         .getState()
-        .pushToast(
-          "info",
-          `Проект «${projectName}» (tl/${cur.targetLang}) подготовлен и доступен в списке недавних.`,
-        );
+        .pushToast("info", `Проект «${projectName}» (tl/${cur.targetLang}) подготовлен.`, {
+          label: "Открыть",
+          run: () => void get().openProject(cur.gameRoot, cur.targetLang),
+        });
       if (errorSummary) {
         pushActivity(errorSummary, ["retr-unrpyc --generate-tl", "import_tl_dir"]);
       }
@@ -2789,6 +2776,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       }));
       if (auth?.status === "authenticated") {
         useUiStore.getState().pushToast("info", "Вход в аккаунт выполнен");
+        // Других подключений нет: сразу выбираем это.
+        if (!get().activeHarnessId && get().endpoints.length === 0) {
+          void get().setActiveHarness(id);
+        }
         void get().fetchHarnessModels(id, { silent: true });
         void get().loadHarnessQuotas();
       }
@@ -3121,7 +3112,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           "Выберите источник в разделе «Подключения».",
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return false;
     }
     if (activeHarness && !activeHarness.installed) {
@@ -3131,7 +3122,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           `CLI «${activeHarness.name}» не найден в PATH. Установите его или укажите путь в Настройках.`,
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return false;
     }
     let sessionId = get().activeSessionId;
@@ -3222,7 +3213,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           "Выберите источник в разделе «Подключения».",
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return;
     }
     set((s) => ({
@@ -3422,7 +3413,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           "Сначала выберите источник в разделе «Подключения».",
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return;
     }
     const created = await get().createSession("Сборка Библии");
@@ -3454,7 +3445,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       useUiStore
         .getState()
         .pushToast("warning", "Добавьте API Endpoint в Настройках (⚙) для Ctrl+K.");
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return false;
     }
     set({ inlineEditBusy: true });
@@ -3510,7 +3501,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           "Для запуска батча выберите источник в разделе «Подключения».",
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return false;
     }
     const fullCfg: BatchConfig = {

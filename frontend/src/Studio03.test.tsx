@@ -202,6 +202,12 @@ vi.mock("./api/events", () => ({
 
 vi.mock("./api/dialogs", () => dialogMocks);
 
+/** Настройки живут на «Главной»: вкладка, затем раздел. */
+function openSettings(): void {
+  fireEvent.click(screen.getByTestId("mode-tab-home"));
+  fireEvent.click(screen.getByTestId("settings-tab-connections"));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   for (const fn of Object.values(apiMocks)) fn.mockReset();
@@ -318,9 +324,7 @@ beforeEach(() => {
     bibleInitialSpeaker: null,
     settingsOpen: false,
     settingsTab: "connections",
-    settingsConnectionsFilter: "all",
-    onboardingOpen: false,
-    onboardingReturnTarget: null,
+    homeError: null,
     preparing: null,
     preparePrompt: null,
     project: null,
@@ -417,17 +421,9 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     // Editor hotkeys must not fire on Start screen
     fireEvent.keyDown(window, { ctrlKey: true, code: "KeyS" });
     fireEvent.keyDown(window, { ctrlKey: true, code: "KeyB" });
-    fireEvent.keyDown(window, { ctrlKey: true, shiftKey: true, code: "KeyE" });
     expect(apiMocks.retrExportTl).not.toHaveBeenCalled();
     expect(useRetrStore.getState().bibleDrawerOpen).toBe(false);
     expect(useRetrStore.getState().uiMode).toBe("workbench");
-
-    // Start shows "Вернуться к работе" with project name, lang, and mode
-    const returnBtn = within(startPage).getByTestId("start-return-btn");
-    expect(returnBtn).toHaveTextContent("Вернуться к работе");
-    expect(returnBtn).toHaveTextContent("AlphaVN");
-    expect(returnBtn).toHaveTextContent("tl/russian");
-    expect(returnBtn).toHaveTextContent("Workbench");
 
     // Clicking the SAME project+lang in Recents returns without calling retrOpenProject
     fireEvent.click(within(startPage).getByTitle(projectAlpha.game_root));
@@ -453,10 +449,9 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(screen.getByTestId("workbench-view")).toBeInTheDocument();
     expect(useRetrStore.getState().selectedEntryId).toBe(101);
 
-    // Home again and use "Вернуться к работе"
+    // Ctrl+Shift+E on Home returns to the last screen
     fireEvent.click(screen.getByTestId("mode-tab-home"));
-    await screen.findByTestId("start-return-btn");
-    fireEvent.click(screen.getByTestId("start-return-btn"));
+    fireEvent.keyDown(window, { ctrlKey: true, shiftKey: true, code: "KeyE" });
     await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
     expect(apiMocks.retrOpenProject).not.toHaveBeenCalled();
   });
@@ -468,7 +463,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
 
     // Cancel folder dialog on Start -> stays on Start
     dialogMocks.pickProjectFolder.mockResolvedValueOnce(null);
-    fireEvent.click(within(startPage).getByRole("button", { name: /Открыть игру/ }));
+    fireEvent.click(within(startPage).getByTestId("home-open-folder"));
     await waitFor(() => expect(dialogMocks.pickProjectFolder).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId("start-page")).toBeInTheDocument();
 
@@ -642,7 +637,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(useRetrStore.getState().subagentsPanelOpen).toBe(false);
   });
 
-  it("renders flat Settings-style CLI wizard, supports both steps, Escape/Tab, long names, and returns to origin", async () => {
+  it("manages program connections from their menu: long names, account check, install hint, keyboard", async () => {
     const longName = "Codex — Очень Длинное Название Подключения Для Проверки Переполнения";
     let harnessesState: HarnessDetectedInfo[] = [
       {
@@ -736,62 +731,36 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     render(<App />);
     await waitFor(() => expect(useSettingsStore.getState().settings).not.toBeNull());
 
-    // Open wizard from Settings -> О приложении
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
-    fireEvent.click(screen.getByTestId("settings-tab-about"));
-    fireEvent.click(screen.getByTestId("about-open-cli-wizard"));
-
-    const wizard = await screen.findByTestId("onboarding-wizard");
-    expect(within(wizard).getByRole("heading", { name: "Подключение CLI" })).toBeInTheDocument();
-    expect(within(wizard).queryByText(/Добро пожаловать/)).toBeNull();
-    expect(within(wizard).getByTestId("wizard-tab-programs")).toHaveAttribute("aria-selected", "true");
-
-    // Step 1 shows install hint next to unavailable provider and adds a second Codex profile
-    expect(within(wizard).getByTestId("onboarding-preset-antigravity")).toHaveTextContent(
-      "Установка:",
-    );
-    fireEvent.click(within(wizard).getByTestId("onboarding-add-codex"));
-    await waitFor(() => expect(apiMocks.retrHarnessUpsert).toHaveBeenCalledTimes(1));
-
-    // Step 2: rename, auth check, login/cancel, unavailable note
-    fireEvent.click(within(wizard).getByTestId("wizard-tab-accounts"));
-    expect(within(wizard).getByTestId("onboarding-name-codex-1")).toHaveValue(longName);
-    fireEvent.change(within(wizard).getByTestId("onboarding-name-codex-1"), {
-      target: { value: "Codex Личный" },
-    });
-    fireEvent.blur(within(wizard).getByTestId("onboarding-name-codex-1"));
-    await waitFor(() =>
-      expect(apiMocks.retrHarnessUpsert).toHaveBeenCalledWith(
-        expect.objectContaining({ id: "codex-1", name: "Codex Личный" }),
-      ),
-    );
-
-    fireEvent.click(within(wizard).getByTestId("onboarding-check-auth-codex-1"));
-    expect(apiMocks.retrHarnessAuthCheck).toHaveBeenCalledWith("codex-1");
-
-    expect(within(wizard).getByTestId("onboarding-account-card-claude-missing")).toHaveTextContent(
+    openSettings();
+    const row = await screen.findByTestId("harness-activate-codex-1");
+    expect(within(row).getByTitle(longName)).toBeInTheDocument();
+    expect(row).toHaveTextContent("нужен вход");
+    expect(screen.getByTestId("harness-card-claude-missing")).toHaveTextContent(
       "npm i -g @anthropic-ai/claude-code",
     );
 
-    // Escape closes wizard and returns to Settings -> О приложении!
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("onboarding-wizard")).toBeNull());
-    expect(screen.getByTestId("settings-drawer")).toBeInTheDocument();
-    expect(screen.getByTestId("settings-tab-about")).toHaveAttribute("aria-current", "page");
+    // The menu works from the keyboard: arrows move, Escape closes and returns focus
+    const trigger = screen.getByTestId("harness-menu-codex-1");
+    fireEvent.click(trigger);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(items[0], { key: "ArrowUp" });
+    expect(items.at(-1)).toHaveFocus();
+    fireEvent.keyDown(items.at(-1)!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(trigger).toHaveFocus();
 
-    // Reopening starts cleanly on Step 1 again
-    fireEvent.click(screen.getByTestId("about-open-cli-wizard"));
-    const reopened = await screen.findByTestId("onboarding-wizard");
-    expect(within(reopened).getByTestId("wizard-tab-programs")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId("harness-menu-codex-1-check-auth"));
+    expect(apiMocks.retrHarnessAuthCheck).toHaveBeenCalledWith("codex-1");
 
-    // Clicking "Подключить по API-ключу" opens Settings -> Connections -> API
-    fireEvent.click(within(reopened).getByTestId("onboarding-api-instead-btn"));
-    await waitFor(() => expect(screen.queryByTestId("onboarding-wizard")).toBeNull());
-    expect(screen.getByTestId("settings-drawer")).toBeInTheDocument();
-    expect(screen.getByTestId("settings-tab-endpoints")).toHaveAttribute("aria-pressed", "true");
+    // Ctrl+, leaves Home and comes back to the same section
+    fireEvent.click(screen.getByTestId("mode-tab-agent"));
+    await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
+    fireEvent.keyDown(window, { ctrlKey: true, code: "Comma" });
+    expect(screen.getByTestId("settings-tab-connections")).toHaveAttribute("aria-current", "page");
+    fireEvent.keyDown(window, { ctrlKey: true, code: "Comma" });
+    await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
   });
 
   it("resolves legacy D1-D6 and system theme for app icon and preserves explicit icon across theme changes", async () => {
@@ -825,14 +794,14 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       expect(document.documentElement.dataset.appIcon).toBe("carbon");
       expect(apiMocks.appSetWindowIcon).toHaveBeenCalledWith("carbon");
 
-      // Appearance has exactly 3 icon swatches + separate "По теме" reset
-      fireEvent.click(screen.getByTestId("settings-toggle-btn"));
+      // Appearance offers 3 icons + "По цветовой схеме"
+      openSettings();
       fireEvent.click(screen.getByTestId("settings-tab-appearance"));
-      const logoButtons = document.querySelectorAll(".logo-picker-grid .logo-opt");
-      expect(logoButtons.length).toBe(3);
+      const icon = screen.getByTestId("logo-select");
+      expect(within(icon).getAllByRole("option")).toHaveLength(4);
 
       // Manual Obsidian choice survives switching theme to Index
-      fireEvent.click(screen.getByTestId("logo-opt-obsidian"));
+      fireEvent.change(icon, { target: { value: "obsidian" } });
       await waitFor(() => expect(document.documentElement.dataset.appIcon).toBe("obsidian"));
       fireEvent.click(screen.getByTestId("theme-opt-index"));
       await waitFor(() => expect(document.documentElement.dataset.theme).toBe("index"));

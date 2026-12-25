@@ -595,7 +595,7 @@ export function ModelPickerPopover({
         type="button"
         className="drv-chip"
         style={compact ? { fontSize: 10.5 } : undefined}
-        onClick={() => setSettingsOpen(true)}
+        onClick={() => setSettingsOpen(true, "connections")}
         data-testid={`${testIdPrefix}-setup-btn`}
       >
         + Подключить ИИ
@@ -759,7 +759,7 @@ export function ModelPickerPopover({
                     aria-label="Настроить подключения"
                     onClick={() => {
                       setOpen(false);
-                      setSettingsOpen(true);
+                      setSettingsOpen(true, "connections");
                     }}
                   >
                     ⚙
@@ -847,7 +847,7 @@ export function ModelPickerPopover({
                   className="mp-footer-btn"
                   onClick={() => {
                     setOpen(false);
-                    setSettingsOpen(true);
+                    setSettingsOpen(true, "connections");
                   }}
                 >
                   + Настроить

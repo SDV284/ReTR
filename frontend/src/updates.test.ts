@@ -117,7 +117,6 @@ describe("dual-channel updates", () => {
       version: "1.0.0-nightly.20261218.1",
       channel: "nightly",
     });
-    expect(useUpdateStore.getState().modalOpen).toBe(false);
 
     useUpdateStore.getState().reset();
     useSettingsStore.setState({
@@ -146,7 +145,6 @@ describe("dual-channel updates", () => {
     });
 
     await checkForUpdatesInteractive("nightly");
-    expect(useUpdateStore.getState().modalOpen).toBe(true);
     expect(useUpdateStore.getState().available?.channel).toBe("nightly");
 
     mocks.appInstallUpdate.mockImplementation(async () => {

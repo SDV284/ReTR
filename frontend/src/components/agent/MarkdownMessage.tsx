@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 marked.setOptions({
   gfm: true,
@@ -75,6 +76,13 @@ export function MarkdownMessage({ content, compact = false }: MarkdownMessagePro
   return (
     <div
       className={`md-content ${compact ? "compact" : ""}`}
+      // Ссылки открываем в браузере: иначе страница заменила бы собой программу.
+      onClick={(e) => {
+        const link = (e.target as HTMLElement).closest?.("a");
+        if (!link) return;
+        e.preventDefault();
+        if (/^https?:/i.test(link.href)) void openUrl(link.href).catch(() => {});
+      }}
       // HTML санитайзится через DOMPurify с жёстким allowlist тегов и атрибутов.
       dangerouslySetInnerHTML={{ __html: safeHtml }}
     />

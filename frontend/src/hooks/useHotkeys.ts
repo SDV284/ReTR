@@ -10,23 +10,21 @@ export function useHotkeys(): void {
       const code = e.code;
       const state = useRetrStore.getState();
       const dialogs = document.querySelectorAll('[aria-modal="true"]');
-      if (state.onboardingOpen || dialogs.length) {
-        if (code === "Comma" && state.settingsOpen && dialogs.length === 1) {
-          e.preventDefault();
-          state.setSettingsOpen(false);
-        }
-        return;
-      }
+      if (dialogs.length) return;
 
-      // Ctrl+, — открыть/закрыть Настройки (доступно и на стартовом экране)
+      // Ctrl+, — последний раздел настроек на «Главной», повторно — назад
       if (!e.shiftKey && code === "Comma") {
         e.preventDefault();
         state.setSettingsOpen(!state.settingsOpen);
         return;
       }
 
-      // На начальном экране скрытые горячие клавиши редактора и рабочего пространства не действуют.
+      // На «Главной» клавиши рабочих экранов не действуют, кроме возврата к работе.
       if (isStartScreenVisible(state)) {
+        if (e.shiftKey && code === "KeyE" && state.project) {
+          e.preventDefault();
+          state.returnToWork();
+        }
         return;
       }
 

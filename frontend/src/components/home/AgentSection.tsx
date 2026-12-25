@@ -4,6 +4,7 @@ import { useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
 import { buildModelOptions } from "../../utils/endpointModels";
 import { useModelLabel } from "../agent/useModelLabel";
+import { Row, SwitchRow } from "../common/parts";
 
 const REASONING_LABELS: Record<ReasoningMode, string> = {
   auto: "Авто",
@@ -42,7 +43,7 @@ function matchHarnessSlotModel(
   return null;
 }
 
-export function AgentSettings({ settings }: { settings: Settings }) {
+export function AgentSection({ settings }: { settings: Settings }) {
   const endpoints = useRetrStore((s) => s.endpoints);
   const endpointModels = useRetrStore((s) => s.endpointModels);
   const harnesses = useRetrStore((s) => s.harnesses);
@@ -72,115 +73,75 @@ export function AgentSettings({ settings }: { settings: Settings }) {
     }
   }, [settings, harnesses, harnessModels, harnessModelsLoading, fetchHarnessModels]);
 
+  const commitMaxTurns = () => {
+    const current = settings.agent_max_tool_turns ?? 200;
+    const raw = maxTurnsDraft.trim();
+    const parsed = Number(raw);
+    if (raw === "" || !Number.isFinite(parsed)) {
+      setMaxTurnsDraft(String(current));
+      return;
+    }
+    const n = Math.min(1000, Math.max(0, Math.trunc(parsed)));
+    setMaxTurnsDraft(String(n));
+    if (n !== current) void setPatch({ agent_max_tool_turns: n });
+  };
+  const autoCompact = settings.auto_compact_enabled ?? true;
+
   return (
-    <section className="set-section">
-      <div className="set-section-title">Лимиты</div>
-      <div className="set-row">
-        <div>
-          <div>Максимум шагов инструментов за ход</div>
-          <div className="hud-muted">
-            По умолчанию 200 (0 = без лимита). Детектор зацикливания работает всегда.
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <input
-            className="m3-input"
-            type="number"
-            min={0}
-            max={1000}
-            style={{ width: 92 }}
-            aria-label="Максимум шагов за ход"
-            value={maxTurnsDraft}
-            onChange={(e) => setMaxTurnsDraft(e.target.value)}
-            onBlur={() => {
-              const current = settings.agent_max_tool_turns ?? 200;
-              const raw = maxTurnsDraft.trim();
-              const parsed = Number(raw);
-              if (raw === "" || !Number.isFinite(parsed)) {
-                setMaxTurnsDraft(String(current));
-                return;
-              }
-              const n = Math.min(1000, Math.max(0, Math.trunc(parsed)));
-              setMaxTurnsDraft(String(n));
-              if (n !== current) {
-                void setPatch({ agent_max_tool_turns: n });
-              }
-            }}
-            data-testid="agent-max-turns-input"
-          />
-          <button
-            type="button"
-            className="m3-btn ghost sm"
-            onClick={() => {
-              setMaxTurnsDraft("0");
-              void setPatch({ agent_max_tool_turns: 0 });
-            }}
-          >
-            Без лимита
-          </button>
-        </div>
-      </div>
-
-      <div className="set-section-title" style={{ marginTop: 10 }}>
-        Контекст
-      </div>
-      <label className="set-row">
-        <div>
-          <div>Автоматическое сжатие контекста</div>
-          <div className="hud-muted">
-            Срабатывает строго между ходами — никогда не ломает KV-кэш внутри цикла.
-          </div>
-        </div>
+    <>
+      <h1>Поведение агента</h1>
+      <p className="home-intro">Ограничения, контекст и модели для субагентов.</p>
+      <Row title="Шагов за один ход" hint="0 снимает ограничение">
         <input
-          type="checkbox"
-          checked={settings.auto_compact_enabled ?? true}
-          onChange={(e) => void setPatch({ auto_compact_enabled: e.target.checked })}
+          className="input"
+          type="number"
+          min={0}
+          max={1000}
+          style={{ width: 84 }}
+          aria-label="Шагов за один ход"
+          value={maxTurnsDraft}
+          onChange={(e) => setMaxTurnsDraft(e.target.value)}
+          onBlur={commitMaxTurns}
+          data-testid="agent-max-turns-input"
         />
-      </label>
+      </Row>
+      <SwitchRow
+        title="Сжимать контекст автоматически"
+        hint="Только между ходами"
+        checked={autoCompact}
+        onChange={(v) => void setPatch({ auto_compact_enabled: v })}
+      />
+      <Row title="Порог сжатия" hint="Доля от окна контекста модели" disabled={!autoCompact}>
+        <input
+          type="range"
+          min={50}
+          max={95}
+          step={5}
+          aria-label="Порог сжатия"
+          value={compactPctDraft}
+          disabled={!autoCompact}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setCompactPctDraft(v);
+            void setPatch({ auto_compact_threshold_pct: v });
+          }}
+          data-testid="auto-compact-threshold-slider"
+        />
+        <span className="range-value">{compactPctDraft}%</span>
+      </Row>
 
-      <div className="set-row">
-        <div>
-          <div>Порог авто-суммаризации</div>
-          <div className="hud-muted">
-            Доля от реального окна контекста выбранной модели ({compactPctDraft}%).
-          </div>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <input
-            type="range"
-            min={50}
-            max={95}
-            step={5}
-            aria-label="Порог сжатия"
-            value={compactPctDraft}
-            disabled={!(settings.auto_compact_enabled ?? true)}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setCompactPctDraft(v);
-              void setPatch({ auto_compact_threshold_pct: v });
-            }}
-            data-testid="auto-compact-threshold-slider"
-          />
-          <span className="hud-mono" style={{ minWidth: 36, textAlign: "right" }}>
-            {compactPctDraft}%
-          </span>
-        </div>
-      </div>
-
-      <div className="set-section-title" style={{ marginTop: 10 }}>
-        Модели для субагентов
-      </div>
+      <h2>Субагенты</h2>
       {(
         [
           {
             key: "subagent_fast_slot" as const,
-            title: "Быстрая модель (profile: fast)",
-            desc: "Используется для рутинных субагентов и фонового батч-перевода.",
+            title: "Быстрая модель",
+            desc: "Простые задачи и пакетный перевод",
           },
           {
             key: "subagent_strong_slot" as const,
-            title: "Сильная модель (profile: strong)",
-            desc: "Используется для сложных сцен, аудита Библии и QA-вычитки.",
+            title: "Сильная модель",
+            desc: "Сложные места, Библия и вычитка",
           },
         ] as const
       ).map((slotDef) => {
@@ -250,14 +211,14 @@ export function AgentSettings({ settings }: { settings: Settings }) {
           void setPatch({ [slotDef.key]: next });
         };
         return (
-          <div key={slotDef.key} className="slot-card" data-testid={`settings-${slotDef.key}`}>
-            <div className="slot-card-head">
-              <strong>{slotDef.title}</strong>
-              <span className="hud-muted">{slotDef.desc}</span>
-            </div>
-            <div className="slot-grid">
+          <div key={slotDef.key} className="model-slot" data-testid={`settings-${slotDef.key}`}>
+            <span className="row-text">
+              {slotDef.title}
+              <small>{slotDef.desc}</small>
+            </span>
+            <div className="model-slot-fields">
               <select
-                className="m3-select"
+                className="input"
                 value={providerValue}
                 onChange={(e) => {
                   const raw = e.target.value;
@@ -303,7 +264,7 @@ export function AgentSettings({ settings }: { settings: Settings }) {
                 aria-label={`${slotDef.title} — провайдер`}
                 data-testid={`${slotDef.key}-provider-select`}
               >
-                <option value="">Как в основном чате</option>
+                <option value="">Как в чате</option>
                 {endpoints.length > 0 && (
                   <optgroup label="API и серверы">
                     {endpoints.map((ep) => (
@@ -314,11 +275,11 @@ export function AgentSettings({ settings }: { settings: Settings }) {
                   </optgroup>
                 )}
                 {harnesses.length > 0 && (
-                  <optgroup label="Внешние CLI Harness'ы">
+                  <optgroup label="Программы">
                     {harnesses.map((h) => (
                       <option key={h.id} value={`harness:${h.id}`}>
                         {h.name}
-                        {h.installed ? " · CLI" : " · не найден"}
+                        {h.installed ? "" : ", не найдена"}
                       </option>
                     ))}
                   </optgroup>
@@ -327,7 +288,7 @@ export function AgentSettings({ settings }: { settings: Settings }) {
 
               {slotHarness ? (
                 <select
-                  className="m3-select"
+                  className="input"
                   value={activeHarnessModelValue}
                   onChange={(e) => {
                     const pickedId = e.target.value || null;
@@ -347,10 +308,10 @@ export function AgentSettings({ settings }: { settings: Settings }) {
                 >
                   <option value="">
                     {hModelsLoading
-                      ? "Загрузка моделей CLI…"
+                      ? "Загружаю модели"
                       : slotHarness.default_model
                         ? `По умолчанию (${modelLabel(slotHarness.default_model, slotHarness.id)})`
-                        : "По умолчанию CLI"}
+                        : "Как в программе"}
                   </option>
                   {slot.model &&
                     !matchedHarnessModel &&
@@ -366,7 +327,7 @@ export function AgentSettings({ settings }: { settings: Settings }) {
                 </select>
               ) : (
                 <select
-                  className="m3-select"
+                  className="input"
                   disabled={!slotEp}
                   value={slot.model ?? slotEp?.default_model ?? ""}
                   onChange={(e) => updateSlot({ model: e.target.value || null })}
@@ -374,7 +335,7 @@ export function AgentSettings({ settings }: { settings: Settings }) {
                   data-testid={`${slotDef.key}-model-select`}
                 >
                   {!slotEp ? (
-                    <option value="">— наследовать модель —</option>
+                    <option value="">Модель чата</option>
                   ) : (
                     slotApiModels.map((m) => (
                       <option key={m} value={m}>
@@ -386,7 +347,7 @@ export function AgentSettings({ settings }: { settings: Settings }) {
               )}
 
               <select
-                className="m3-select"
+                className="input"
                 disabled={Boolean(
                   slotHarness &&
                   matchedHarnessModel &&
@@ -409,10 +370,10 @@ export function AgentSettings({ settings }: { settings: Settings }) {
                   }
                   updateSlot({ reasoning: val });
                 }}
-                aria-label={`${slotDef.title} — уровень размышлений`}
+                aria-label={`${slotDef.title} — уровень рассуждений`}
                 data-testid={`${slotDef.key}-reasoning-select`}
               >
-                <option value="">Размышл.: по профилю</option>
+                <option value="">Рассуждения: по умолчанию</option>
                 {slotReasoningOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
@@ -424,31 +385,13 @@ export function AgentSettings({ settings }: { settings: Settings }) {
         );
       })}
 
-      <label className="set-row">
-        <div>
-          <div>Разрешить агенту выбирать модель из других эндпоинтов и CLI harness&apos;ов</div>
-          <div className="hud-muted">
-            По умолчанию выключено, чтобы агент не мог случайно запускать дорогие модели или другие
-            подписки в обход профилей выше.
-          </div>
-        </div>
-        <input
-          type="checkbox"
-          checked={settings.subagent_allow_model_override ?? false}
-          onChange={(e) => void setPatch({ subagent_allow_model_override: e.target.checked })}
-          data-testid="subagent-allow-override-checkbox"
-        />
-      </label>
-
-      <div className="bible-card">
-        <strong>Защита Prompt Cache (KV-кэша)</strong>
-        <div className="hud-muted" style={{ lineHeight: 1.5 }}>
-          Системный промпт статичен, порядок MCP-инструментов детерминирован, а ответы инструментов
-          внутри хода не переписываются на лету. Правила стиля Библии передаются внутри{" "}
-          <code>read_scene</code>, а сжатие истории происходит только в момент <code>/compact</code>{" "}
-          или при достижении порога выше.
-        </div>
-      </div>
-    </section>
+      <SwitchRow
+        title="Агент может выбирать другие подключения"
+        hint="Иначе субагенты работают только с моделями, выбранными выше"
+        checked={settings.subagent_allow_model_override ?? false}
+        onChange={(v) => void setPatch({ subagent_allow_model_override: v })}
+        testId="subagent-allow-override-checkbox"
+      />
+    </>
   );
 }

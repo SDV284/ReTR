@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ApiEndpointInfo, Settings } from "../../api/types";
-import { ApiConnections } from "./ApiConnections";
-import { AgentSettings } from "./AgentSettings";
-import { AboutSettings } from "./ProjectSettings";
+import { AboutSection } from "./AboutSection";
+import { AgentSection } from "./AgentSection";
+import { CliLogin } from "./CliLogin";
+import { Connections } from "./Connections";
 import { useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
 import { useUiStore } from "../../store/ui";
@@ -13,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   retrEndpointKeyDelete: vi.fn(),
   settingsSet: vi.fn(),
   retrOpenInExplorer: vi.fn(),
+  retrHarnessAuthSubmitInput: vi.fn(),
+  retrHarnessSetActive: vi.fn(),
 }));
 
 vi.mock("../../api/ipc", () => ({
@@ -96,10 +99,11 @@ beforeEach(() => {
   });
 });
 
-describe("Settings fixes", () => {
+describe("Home sections", () => {
   it("accepts non-1024-multiple positive context limits and rejects invalid ones without disabling form validation", async () => {
-    render(<ApiConnections manage={true} local={false} />);
-    fireEvent.click(screen.getByLabelText("Изменить Cloud API"));
+    render(<Connections />);
+    fireEvent.click(screen.getByTestId("endpoint-menu-cloud-1"));
+    fireEvent.click(screen.getByTestId("endpoint-menu-cloud-1-edit"));
 
     const form = screen
       .getByTestId("endpoint-context-limit-input")
@@ -126,9 +130,10 @@ describe("Settings fixes", () => {
     const confirmSpy = vi
       .spyOn(useUiStore.getState(), "confirm")
       .mockResolvedValue("delete");
-    render(<ApiConnections manage={true} local={false} />);
+    render(<Connections />);
 
-    fireEvent.click(screen.getByTestId("endpoint-delete-key-cloud-1"));
+    fireEvent.click(screen.getByTestId("endpoint-menu-cloud-1"));
+    fireEvent.click(screen.getByTestId("endpoint-menu-cloud-1-delete-key"));
     await waitFor(() => expect(mocks.retrEndpointKeyDelete).toHaveBeenCalledWith("cloud-1"));
     expect(confirmSpy).toHaveBeenCalled();
     expect(useRetrStore.getState().endpoints).toHaveLength(1);
@@ -137,7 +142,7 @@ describe("Settings fixes", () => {
   });
 
   it("clamps agent_max_tool_turns into 0..1000 and ignores non-numeric input", async () => {
-    render(<AgentSettings settings={baseSettings} />);
+    render(<AgentSection settings={baseSettings} />);
     const input = screen.getByTestId("agent-max-turns-input") as HTMLInputElement;
 
     fireEvent.change(input, { target: { value: "abc" } });
@@ -158,9 +163,9 @@ describe("Settings fixes", () => {
     expect(input.value).toBe("0");
   });
 
-  it("renders log/config paths and sidecar status in AboutSettings", async () => {
+  it("renders log/config paths and sidecar status in AboutSection", async () => {
     render(
-      <AboutSettings
+      <AboutSection
         settings={baseSettings}
         about={{
           name: "ReTR",
@@ -171,18 +176,88 @@ describe("Settings fixes", () => {
         }}
       />,
     );
-    expect(screen.getByTestId("about-sidecar-status")).toHaveTextContent(
-      "Sidecar декомпилятора доступен",
-    );
+    expect(screen.getByTestId("about-sidecar-status")).toHaveTextContent("работает");
     expect(screen.getByTestId("about-log-dir")).toHaveTextContent("C:/Users/test/AppData/Local/ReTR/logs");
     expect(screen.getByTestId("about-config-dir")).toHaveTextContent("C:/Users/test/AppData/Roaming/ReTR");
 
-    const openButtons = screen.getAllByRole("button", { name: "Открыть" });
-    fireEvent.click(openButtons[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Открыть папку: Журнал" }));
     await waitFor(() =>
       expect(mocks.retrOpenInExplorer).toHaveBeenCalledWith(
         "C:/Users/test/AppData/Local/ReTR/logs",
       ),
     );
+  });
+});
+
+describe("Claude Code login", () => {
+  const claude = {
+    id: "claude",
+    name: "Claude Code",
+    kind: "claude_code",
+    driver_kind: "claude_code",
+    installed: true,
+    auth_status: "unauthenticated",
+    default_model: "",
+    reasoning: "auto",
+  };
+  const emit = (state: string, extra: object = {}) =>
+    act(() =>
+      useRetrStore.getState().handleHarnessAuthEvent({
+        harness_id: "claude",
+        state,
+        message: "Вход",
+        url: null,
+        needs_input: false,
+        auth: null,
+        ...extra,
+      } as never),
+    );
+
+  it("shows the code field, sends the pasted code and closes after a successful login", async () => {
+    mocks.retrHarnessAuthSubmitInput.mockResolvedValue(undefined);
+    mocks.retrHarnessSetActive.mockResolvedValue({
+      harnesses: [{ ...claude, auth_status: "authenticated" }],
+      presets: [],
+      active_harness_id: "claude",
+    });
+    useRetrStore.setState({
+      harnessAuthState: {},
+      harnesses: [claude],
+      endpoints: [],
+      activeEndpointId: null,
+      fetchHarnessModels: vi.fn(),
+      loadHarnessQuotas: vi.fn(),
+    } as never);
+    const onClose = vi.fn();
+    render(<CliLogin harness={claude} onClose={onClose} />);
+
+    emit("running");
+    expect(screen.queryByTestId("harness-auth-code-input-claude")).toBeNull();
+    emit("awaiting_input", { url: "https://claude.ai/oauth/authorize?x", needs_input: true });
+    fireEvent.change(screen.getByTestId("harness-auth-code-input-claude"), {
+      target: { value: " abc#xyz " },
+    });
+    fireEvent.click(screen.getByTestId("harness-auth-code-submit-claude"));
+    await waitFor(() =>
+      expect(mocks.retrHarnessAuthSubmitInput).toHaveBeenCalledWith("claude", "abc#xyz"),
+    );
+    await waitFor(() => expect(screen.queryByTestId("harness-auth-code-input-claude")).toBeNull());
+
+    // Других подключений нет, поэтому после входа это выбирается само.
+    emit("done", { auth: { status: "authenticated", account: "user" } });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mocks.retrHarnessSetActive).toHaveBeenCalledWith("claude");
+  });
+
+  it("explains a failed login and keeps an existing choice", async () => {
+    useRetrStore.setState({ harnessAuthState: {}, harnesses: [claude] } as never);
+    const onClose = vi.fn();
+    render(<CliLogin harness={claude} onClose={onClose} />);
+    emit("running");
+    emit("error", { message: "Код не подошёл" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Код не подошёл");
+    expect(onClose).not.toHaveBeenCalled();
+    emit("done", { auth: { status: "authenticated", account: "user" } });
+    expect(mocks.retrHarnessSetActive).not.toHaveBeenCalled();
   });
 });

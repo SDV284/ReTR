@@ -1,0 +1,584 @@
+/* Общие элементы стиля «Чертёж»: линии, угловые скобки, кнопки, поля, меню, полосы, окна. */
+
+/* Угловые скобки вокруг блока, который ждёт внимания. */
+.bracket {
+  --c: var(--mark);
+  --len: 12px;
+  background:
+    linear-gradient(var(--c), var(--c)) 0 0 / var(--len) 1px,
+    linear-gradient(var(--c), var(--c)) 0 0 / 1px var(--len),
+    linear-gradient(var(--c), var(--c)) 100% 0 / var(--len) 1px,
+    linear-gradient(var(--c), var(--c)) 100% 0 / 1px var(--len),
+    linear-gradient(var(--c), var(--c)) 0 100% / var(--len) 1px,
+    linear-gradient(var(--c), var(--c)) 0 100% / 1px var(--len),
+    linear-gradient(var(--c), var(--c)) 100% 100% / var(--len) 1px,
+    linear-gradient(var(--c), var(--c)) 100% 100% / 1px var(--len),
+    var(--s-cont);
+  background-repeat: no-repeat;
+}
+
+.is-accent {
+  color: var(--primary);
+}
+
+.is-warning {
+  color: var(--warning);
+}
+
+/* ── Кнопки ── */
+
+.btn {
+  height: 32px;
+  padding: 0 13px;
+  border: 0;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--outline-strong);
+  color: var(--text);
+  font: 600 13.5px/32px var(--font-sans);
+  white-space: nowrap;
+  flex: none;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--s-high);
+}
+
+.btn.is-quiet {
+  box-shadow: none;
+  color: var(--text-var);
+}
+
+.btn.is-quiet:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.btn.is-danger {
+  color: var(--warning);
+  box-shadow: inset 0 0 0 1px var(--warning);
+}
+
+/* Главное действие: срезанный угол и Tektur. */
+.btn.is-primary {
+  --cut: 10px;
+  padding-right: 22px;
+  background: var(--primary-solid);
+  box-shadow: none;
+  color: var(--primary-solid-text);
+  font: 600 14px/32px var(--font-head);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%,
+    0 100%
+  );
+}
+
+.btn.is-primary:hover:not(:disabled) {
+  background: var(--primary-solid-hover);
+}
+
+.btn.is-large {
+  --cut: 12px;
+  height: 40px;
+  padding: 0 28px 0 18px;
+  font-size: 16px;
+  line-height: 40px;
+}
+
+.retr-shell .btn:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+.retr-shell .btn.is-primary:focus-visible {
+  outline-color: var(--primary-solid-text);
+  outline-offset: -4px;
+}
+
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-row.is-end {
+  justify-content: flex-end;
+}
+
+.tool {
+  height: 28px;
+  padding: 0 7px;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.tool:hover:not(:disabled) {
+  background: var(--s-high);
+  color: var(--text);
+}
+
+/* ── Поля ── */
+
+.field {
+  display: block;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.field input,
+.field select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid var(--outline-strong);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font-size: 15px;
+  outline: 0;
+}
+
+.field select {
+  background: var(--s-cont);
+}
+
+.field input:focus,
+.field select:focus {
+  border-color: var(--text);
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--warning);
+}
+
+.field ::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+.field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+}
+
+.field-line {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.input {
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--outline-strong);
+  border-radius: 0;
+  background: var(--s-base);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.input:hover:not(:disabled) {
+  border-color: var(--text-var);
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+.input:disabled {
+  opacity: 0.5;
+}
+
+.home input[type="range"] {
+  appearance: none;
+  width: 130px;
+  height: 16px;
+  margin: 0;
+  background: linear-gradient(var(--outline-strong), var(--outline-strong)) 0 50% / 100% 1px
+    no-repeat;
+}
+
+.home input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 9px;
+  height: 16px;
+  background: var(--text);
+}
+
+/* ── Строки настроек ── */
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  min-height: 50px;
+  padding: 9px 0;
+  border: 0;
+  border-bottom: 1px solid var(--outline);
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+
+.row.is-off {
+  opacity: 0.45;
+}
+
+.row-text {
+  min-width: 0;
+}
+
+.row-text small,
+.connection-name small,
+.simple-row small,
+.error-strip small {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.row-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.range-value {
+  min-width: 34px;
+  text-align: right;
+}
+
+.switch {
+  position: relative;
+  width: 30px;
+  height: 16px;
+  border: 1px solid var(--outline-strong);
+  flex: none;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  background: var(--outline-strong);
+  transition: transform 150ms ease-out;
+}
+
+.row:hover .switch {
+  border-color: var(--text-var);
+}
+
+[aria-checked="true"] > .switch::after {
+  background: var(--text);
+  transform: translateX(14px);
+}
+
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+
+.segmented button {
+  height: 32px;
+  margin-right: -1px;
+  padding: 0 13px;
+  border: 1px solid var(--outline-strong);
+  background: none;
+  color: var(--text-dim);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.segmented button:hover {
+  color: var(--text);
+}
+
+.segmented button[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--s-base);
+}
+
+/* ── Состояния и прогресс ── */
+
+.state-mark {
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--outline-strong);
+  flex: none;
+}
+
+.state-mark.is-approved {
+  border-color: var(--text);
+  background: var(--text);
+}
+
+.is-running {
+  background: linear-gradient(
+      -45deg,
+      var(--primary-solid) 25%,
+      transparent 25% 50%,
+      var(--primary-solid) 50% 75%,
+      transparent 75%
+    )
+    0 0 / 6px 6px;
+  animation: hatch-move 0.7s linear infinite;
+}
+
+.state-mark.is-running {
+  border-color: var(--primary-solid);
+}
+
+@keyframes hatch-move {
+  to {
+    background-position: 6px 0;
+  }
+}
+
+.pbar {
+  display: flex;
+  gap: 1px;
+  height: 5px;
+}
+
+.pbar i {
+  min-width: 2px;
+}
+
+.pbar .approved {
+  background: var(--text);
+}
+
+.pbar .draft {
+  background: var(--draft);
+}
+
+.pbar .staged {
+  min-width: 8px;
+  background: var(--hatch);
+}
+
+.pbar .empty {
+  box-shadow: inset 0 0 0 1px var(--outline-strong);
+}
+
+.workbar {
+  display: block;
+  height: 11px;
+  box-shadow: inset 0 0 0 1px var(--outline-strong);
+}
+
+.workbar i {
+  display: block;
+  height: 100%;
+  transition: width 200ms linear;
+}
+
+.work-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  color: var(--text-var);
+  font-size: 13px;
+}
+
+/* ── Меню ── */
+
+.menu-root {
+  position: relative;
+  flex: none;
+}
+
+.menu-trigger[aria-expanded="true"] {
+  background: var(--s-high);
+  color: var(--text);
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 210px;
+  padding: 5px;
+  border: 1px solid var(--mark);
+  background: var(--s-cont);
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  background: none;
+  color: var(--text-var);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+  background: var(--s-high);
+  color: var(--text);
+}
+
+.menu button.is-danger {
+  color: var(--warning);
+}
+
+.menu button.is-separated {
+  margin-top: 11px;
+  position: relative;
+}
+
+.menu button.is-separated::before {
+  content: "";
+  position: absolute;
+  inset: -6px 0 auto;
+  height: 1px;
+  background: var(--outline);
+}
+
+/* ── Полоса ошибки ── */
+
+.error-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 9px 6px 9px 13px;
+  border: 1px solid var(--outline);
+  border-left: 2px solid var(--warning);
+}
+
+.error-strip > svg {
+  color: var(--warning);
+  flex: none;
+}
+
+.error-strip-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Маленькое окно ── */
+
+.dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--s-base) 72%, transparent);
+}
+
+.dialog {
+  width: min(500px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 22px 24px 20px;
+}
+
+.dialog h2 {
+  margin: 0 0 8px;
+  font: 600 21px/27px var(--font-head);
+}
+
+.dialog p {
+  margin: 0;
+  color: var(--text-var);
+  overflow-wrap: anywhere;
+}
+
+.dialog dl {
+  margin: 12px 0 0;
+  border-bottom: 1px solid var(--outline);
+}
+
+.dialog dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 6px 0;
+  border-top: 1px solid var(--outline);
+}
+
+.dialog dt {
+  color: var(--text-var);
+}
+
+.dialog dd {
+  margin: 0;
+}
+
+.dialog .btn-row {
+  margin-top: 20px;
+}
+
+.dialog .btn-row .is-quiet:first-child {
+  margin-right: auto;
+}
+
+/* ── Уведомления ── */
+
+.toasts {
+  position: fixed;
+  top: 58px;
+  right: 14px;
+  z-index: 140;
+  display: grid;
+  gap: 8px;
+  width: min(360px, calc(100% - 28px));
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 6px 9px 14px;
+  border: 1px solid var(--outline-strong);
+  border-left: 2px solid var(--text);
+  background: var(--s-cont);
+}
+
+.toast-warning,
+.toast-error {
+  border-left-color: var(--warning);
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  max-height: 160px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}

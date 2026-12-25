@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { shortLangCode } from "../../utils/format";
 import { pickProjectFolder } from "../../api/dialogs";
 import type { BatchJobSummary, BatchMode } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
@@ -27,23 +28,6 @@ function parseJobModeLabel(job: BatchJobSummary): string {
     // ignore invalid config_json
   }
   return job.driver_kind === "builtin_api" ? "Конвейер" : "Агент";
-}
-
-function shortLangCode(lang: string | null | undefined): string {
-  const raw = (lang ?? "").trim().toLowerCase();
-  if (!raw) return "—";
-  if (raw.startsWith("ru")) return "RU";
-  if (raw.startsWith("en")) return "EN";
-  if (raw.startsWith("es")) return "ES";
-  if (raw.startsWith("de")) return "DE";
-  if (raw.startsWith("fr")) return "FR";
-  if (raw.startsWith("ja") || raw.startsWith("jp")) return "JA";
-  if (raw.startsWith("zh") || raw.startsWith("cn")) return "ZH";
-  if (raw.startsWith("ko")) return "KO";
-  if (raw.startsWith("uk")) return "UK";
-  if (raw.startsWith("pt")) return "PT";
-  if (raw.startsWith("pl")) return "PL";
-  return raw.slice(0, 3).toUpperCase();
 }
 
 export function ProjectsSidebar() {

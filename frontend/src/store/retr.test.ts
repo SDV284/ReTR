@@ -548,7 +548,7 @@ describe("useRetrStore", () => {
 
     expect(await useRetrStore.getState().refreshFromGame()).toBe(true);
     expect(mocks.retrExportTl).not.toHaveBeenCalled();
-    expect(useRetrStore.getState().preparing?.returnToWorkbench).toBe(true);
+    expect(useRetrStore.getState().preparing?.returnToWork).toBe(true);
     mocks.retrOpenProject.mockClear();
     useRetrStore
       .getState()

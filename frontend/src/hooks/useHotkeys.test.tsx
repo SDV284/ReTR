@@ -95,10 +95,13 @@ describe("useHotkeys (layout-independent via e.code)", () => {
     await vi.waitFor(() => expect(api.retrExportTl).toHaveBeenCalledWith(false));
   });
 
-  it("Ctrl+, toggles Settings drawer and Ctrl+B toggles Bible drawer in RU layout", () => {
+  it("Ctrl+, opens the last settings section and goes back, Ctrl+B toggles the Bible in RU layout", () => {
+    useRetrStore.setState({ settingsTab: "agent" });
     render(<Harness />);
     pressKey({ ctrlKey: true, code: "Comma", key: "б" });
-    expect(useRetrStore.getState().settingsOpen).toBe(true);
+    expect(useRetrStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: "agent" });
+    pressKey({ ctrlKey: true, code: "Comma", key: "б" });
+    expect(useRetrStore.getState().settingsOpen).toBe(false);
     pressKey({ ctrlKey: true, code: "KeyB", key: "и" });
     expect(useRetrStore.getState().bibleDrawerOpen).toBe(true);
   });
@@ -136,7 +139,6 @@ describe("useHotkeys (layout-independent via e.code)", () => {
       rightPanelTab: "chat",
     });
     render(<Harness />);
-    pressKey({ ctrlKey: true, shiftKey: true, code: "KeyE", key: "E" });
     pressKey({ ctrlKey: true, code: "KeyS", key: "s" });
     pressKey({ ctrlKey: true, code: "KeyB", key: "b" });
     pressKey({ ctrlKey: true, code: "KeyL", key: "l" });
@@ -150,6 +152,14 @@ describe("useHotkeys (layout-independent via e.code)", () => {
 
     pressKey({ ctrlKey: true, code: "Comma", key: "," });
     expect(useRetrStore.getState().settingsOpen).toBe(true);
+
+    // Ctrl+Shift+E с «Главной» возвращает на последний экран
+    pressKey({ ctrlKey: true, shiftKey: true, code: "KeyE", key: "E" });
+    expect(useRetrStore.getState()).toMatchObject({
+      settingsOpen: false,
+      startScreenMode: "closed",
+      uiMode: "workbench",
+    });
   });
 
   it("does not enter Workbench via Ctrl+Shift+E when working without a project", () => {
