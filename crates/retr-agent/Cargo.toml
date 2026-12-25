@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono = { workspace = true }
 retr-mcp = { workspace = true }
 retr-project = { workspace = true }
 retr-qa = { workspace = true }

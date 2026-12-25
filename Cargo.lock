@@ -3196,6 +3196,7 @@ dependencies = [
 name = "retr-agent"
 version = "1.0.0-beta.2"
 dependencies = [
+ "chrono",
  "retr-mcp",
  "retr-project",
  "retr-qa",

@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use retr_mcp::http_server::dispatch_jsonrpc_with_run;
-use retr_mcp::{tool_definitions, McpService};
+use retr_mcp::http_server::{dispatch_for_turn, dispatch_jsonrpc_with_run};
+use retr_mcp::{tool_definitions, CallCtx, McpService, TurnScope};
 use retr_project::{BibleWritePolicy, ProjectDb};
 use serde_json::{json, Value};
 
@@ -337,5 +337,130 @@ fn cancel_subagent_enforces_subagent_kind_and_invokes_callback() {
     assert_eq!(ok["status"], "cancelled");
     assert_eq!(*cancelled_ids.lock().unwrap(), vec![sub_id]);
 
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Файл на 160 реплик и Библия с длинными правилами: на таких ответах программы сдавались.
+fn setup_long(name: &str) -> (PathBuf, McpService, i64) {
+    let dir = temp_dir(name);
+    let tl_dir = dir.join("game/tl/russian");
+    std::fs::create_dir_all(&tl_dir).unwrap();
+    let text: String = (0..160)
+        .map(|i| {
+            format!("translate russian mod_{i:08x}:\n\n    # n \"Line number {i} of the scene.\"\n    n \"\"\n\n")
+        })
+        .collect();
+    std::fs::write(tl_dir.join("mod.rpy"), text).unwrap();
+    let mut db = ProjectDb::open_in_memory().unwrap();
+    db.import_tl_dir(&tl_dir, None).unwrap();
+    let file_id = db.list_files().unwrap()[0].id;
+    let svc = McpService::from_shared(Arc::new(Mutex::new(db)));
+    svc.call_tool(
+        "s",
+        None,
+        "update_bible_rules",
+        json!({ "rules_md": "Правило. ".repeat(300) }),
+    )
+    .unwrap();
+    svc.call_tool(
+        "s",
+        None,
+        "upsert_character",
+        json!({ "tag": "n", "original_name": "Natsuki", "translated_name": "Нацуки" }),
+    )
+    .unwrap();
+    (dir, svc, file_id)
+}
+
+#[test]
+fn long_reads_fit_the_limit_and_continue_from_next_offset() {
+    let (dir, svc, file_id) = setup_long("paging");
+    let ctx = CallCtx {
+        session_key: "agy",
+        run_id: Some(1),
+        max_bytes: 9_000,
+    };
+    let (mut offset, mut seen, mut cards) = (0, Vec::new(), 0);
+    loop {
+        let out = svc
+            .call_tool_in(
+                &ctx,
+                "read_scene",
+                json!({ "file_id": file_id, "offset": offset, "limit": 200 }),
+            )
+            .unwrap();
+        assert!(out.to_string().len() <= 9_500, "{}", out.to_string().len());
+        assert_eq!(out["total"], 160);
+        cards += out["characters"].as_array().map_or(0, Vec::len);
+        for e in out["entries"].as_array().unwrap() {
+            // Пустой перевод и прочие пустые поля не передаются.
+            assert!(e.get("current").is_none() && e.get("qa_issues").is_none());
+            seen.push(e["entry_id"].as_i64().unwrap());
+        }
+        match out["next_offset"].as_u64() {
+            Some(n) => offset = n,
+            None => break,
+        }
+    }
+    seen.dedup();
+    assert_eq!(seen.len(), 160);
+    assert_eq!(cards, 1, "карточка персонажа приходит один раз за ход");
+
+    // Реплики, которых модель не увидела, прочитанными не считаются: их правка не устареет.
+    let bible = svc
+        .call_tool_in(&ctx, "get_bible", json!({ "section": "all" }))
+        .unwrap();
+    assert!(bible["style_rules_md"].as_str().unwrap().len() > 4_000);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn every_call_leaves_details_for_the_chat() {
+    let (dir, svc, file_id) = setup_long("details");
+    let scope = TurnScope::new(None);
+    let call = |name: &str, args: Value| {
+        dispatch_for_turn(
+            &svc,
+            "s",
+            &scope,
+            &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } }),
+        )
+    };
+    let first = json!({ "file_id": file_id, "offset": 0, "limit": 5 });
+    let second = json!({ "file_id": file_id, "offset": 5, "limit": 5 });
+    call("read_scene", first.clone());
+    let read: Value = serde_json::from_str(
+        call("read_scene", second.clone())["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    // Одновременные чтения различаем по аргументам, а не по порядку.
+    let rec = scope.log.take("read_scene", &second).unwrap();
+    assert_eq!(rec.info["file"], "mod.rpy");
+    assert_eq!(
+        (&rec.info["from"], &rec.info["to"]),
+        (&json!(6), &json!(10))
+    );
+    assert_eq!(rec.info["total"], 160);
+    assert_eq!(
+        scope.log.take("read_scene", &first).unwrap().info["from"],
+        1
+    );
+
+    let id = read["entries"][0]["entry_id"].as_i64().unwrap();
+    let edits = json!({ "edits": [{ "entry_id": id, "proposed_text": "Строка." }] });
+    call("stage_edits", edits.clone());
+    let staged = scope.log.take("stage_edits", &edits).unwrap().info;
+    assert_eq!(staged["count"], 1);
+    assert_eq!(staged["file"], "mod.rpy");
+    assert_eq!(staged["rows"][0]["n"], 6);
+    assert_eq!(staged["rows"][0]["original"], "Line number 5 of the scene.");
+    assert_eq!(staged["rows"][0]["text"], "Строка.");
+
+    call("read_scene", json!({}));
+    let failed = scope.log.take_except(&[]).remove(0);
+    assert!(!failed.ok);
+    assert!(failed.info["reason"].as_str().unwrap().contains("file_id"));
     std::fs::remove_dir_all(&dir).ok();
 }

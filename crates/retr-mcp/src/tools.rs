@@ -23,19 +23,20 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
                 "properties": {
                     "file_id": { "type": "integer", "description": "ID файла (опционально)" },
                     "only_untranslated": { "type": "boolean" },
-                    "only_qa_issues": { "type": "boolean" }
+                    "only_qa_issues": { "type": "boolean" },
+                    "offset": { "type": "integer", "description": "Откуда продолжить: `next_offset` из прошлого ответа" }
                 }
             }),
         },
         ToolDefinition {
             name: "read_scene".into(),
-            description: "Читает реплики файла/сцены вместе с AST-ремарками Ren'Py (scene/show/play), карточками участвующих персонажей и релевантными терминами глоссария. Фиксирует base_rev для безопасного stage_edits.".into(),
+            description: "Читает реплики файла/сцены вместе с AST-ремарками Ren'Py (scene/show/play), карточками участвующих персонажей и релевантными терминами глоссария. Пустые поля не передаются: нет `current`, значит перевода ещё нет. Карточки и термины приходят один раз за ход. Если в ответе есть `next_offset`, продолжай чтение с него.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "file_id": { "type": "integer" },
                     "scene_label": { "type": "string", "description": "Имя label сцены (опционально)" },
-                    "offset": { "type": "integer", "default": 0 },
+                    "offset": { "type": "integer", "default": 0, "description": "Откуда продолжить: `next_offset` из прошлого ответа" },
                     "limit": { "type": "integer", "default": 50 }
                 },
                 "required": ["file_id"]
@@ -62,7 +63,8 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             parameters: json!({
                 "type": "object",
                 "properties": {
-                    "section": { "type": "string", "enum": ["rules", "characters", "glossary", "qa_rules", "all"], "default": "all" }
+                    "section": { "type": "string", "enum": ["rules", "characters", "glossary", "qa_rules", "all"], "default": "all" },
+                    "offset": { "type": "integer", "description": "Откуда продолжить: `next_offset` из прошлого ответа" }
                 }
             }),
         },
@@ -111,7 +113,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "stage_edits".into(),
-            description: "Записывает предложенные переводы в буфер staged_edits с немедленной проверкой retr-qa и детектом stale-конфликтов. Никогда не правит файлы на диске напрямую.".into(),
+            description: "Записывает предложенные переводы в буфер staged_edits с немедленной проверкой retr-qa и детектом stale-конфликтов. Никогда не правит файлы на диске напрямую. В ответе `problems` перечислены только строки с замечаниями.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -140,7 +142,8 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
                 "properties": {
                     "file_id": { "type": "integer" },
                     "scene_label": { "type": "string" },
-                    "include_staged": { "type": "boolean", "default": true }
+                    "include_staged": { "type": "boolean", "default": true },
+                    "offset": { "type": "integer", "description": "Откуда продолжить: `next_offset` из прошлого ответа" }
                 }
             }),
         },

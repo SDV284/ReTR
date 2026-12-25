@@ -4,13 +4,16 @@
 //! поддерживает JSON-RPC 2.0 `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
-use crate::service::McpService;
+use crate::answer::DEFAULT_MAX_BYTES;
+use crate::call_log::{CallLog, CallRecord};
+use crate::service::{CallCtx, McpService};
 use crate::tools::tool_definitions;
 
 pub struct McpHttpHandle {
@@ -33,18 +36,40 @@ impl Drop for McpHttpHandle {
     }
 }
 
+/// Ход, к которому относятся вызовы инструментов.
+#[derive(Clone)]
+pub struct TurnScope {
+    pub run_id: Option<i64>,
+    /// Ответ какого размера программа отдаёт модели целиком.
+    pub max_bytes: usize,
+    pub log: CallLog,
+    /// Для служебных запросов инструменты не объявляем: они только занимают контекст.
+    pub tools: bool,
+}
+
+impl TurnScope {
+    pub fn new(run_id: Option<i64>) -> Self {
+        Self {
+            run_id,
+            max_bytes: DEFAULT_MAX_BYTES,
+            log: CallLog::default(),
+            tools: true,
+        }
+    }
+}
+
 pub struct McpHttpServer;
 
 impl McpHttpServer {
     /// Запускает локальный MCP HTTP сервер на `127.0.0.1:0` с одноразовым Bearer-токеном.
     pub async fn start(service: Arc<McpService>) -> Result<McpHttpHandle, std::io::Error> {
-        Self::start_with_run_id(service, None).await
+        Self::start_for_turn(service, TurnScope::new(None)).await
     }
 
-    /// Запускает локальный MCP HTTP сервер с привязкой вызовов инструментов к конкретному `run_id`.
-    pub async fn start_with_run_id(
+    /// Запускает локальный MCP HTTP сервер для одного хода агента.
+    pub async fn start_for_turn(
         service: Arc<McpService>,
-        run_id: Option<i64>,
+        scope: TurnScope,
     ) -> Result<McpHttpHandle, std::io::Error> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
@@ -60,8 +85,9 @@ impl McpHttpServer {
                         let Ok((stream, _)) = accepted else { break; };
                         let svc = service.clone();
                         let tok = token_clone.clone();
+                        let scope = scope.clone();
                         tokio::spawn(async move {
-                            let _ = handle_connection(stream, svc, &tok, run_id).await;
+                            let _ = handle_connection(stream, svc, &tok, scope).await;
                         });
                     }
                 }
@@ -94,7 +120,7 @@ async fn handle_connection(
     mut stream: TcpStream,
     service: Arc<McpService>,
     expected_token: &str,
-    run_id: Option<i64>,
+    scope: TurnScope,
 ) -> std::io::Result<()> {
     let mut raw = Vec::with_capacity(4096);
     let mut buf = [0u8; 4096];
@@ -196,7 +222,7 @@ async fn handle_connection(
     let svc_blocking = service.clone();
     let sid_blocking = session_id.clone();
     let response = tokio::task::spawn_blocking(move || {
-        dispatch_jsonrpc_with_run(&svc_blocking, &sid_blocking, run_id, &req)
+        dispatch_for_turn(&svc_blocking, &sid_blocking, &scope, &req)
     })
     .await
     .unwrap_or_else(|e| {
@@ -252,6 +278,15 @@ pub fn dispatch_jsonrpc_with_run(
     run_id: Option<i64>,
     req: &Value,
 ) -> Value {
+    dispatch_for_turn(service, session_key, &TurnScope::new(run_id), req)
+}
+
+pub fn dispatch_for_turn(
+    service: &McpService,
+    session_key: &str,
+    scope: &TurnScope,
+    req: &Value,
+) -> Value {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
     let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -274,6 +309,7 @@ pub fn dispatch_jsonrpc_with_run(
         "tools/list" => {
             let tools: Vec<Value> = tool_definitions()
                 .into_iter()
+                .filter(|_| scope.tools)
                 .map(|t| {
                     let read_only = matches!(
                         t.name.as_str(),
@@ -310,7 +346,23 @@ pub fn dispatch_jsonrpc_with_run(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match service.call_tool(session_key, run_id, tool_name, tool_args) {
+            let ctx = CallCtx {
+                session_key,
+                run_id: scope.run_id,
+                max_bytes: scope.max_bytes,
+            };
+            let started = Instant::now();
+            let res = service.call_tool_in(&ctx, tool_name, tool_args.clone());
+            let ms = started.elapsed().as_millis() as u64;
+            scope.log.push(CallRecord {
+                name: tool_name.to_string(),
+                ok: res.is_ok(),
+                started,
+                ms,
+                info: service.describe(tool_name, &tool_args, &res),
+                args: tool_args,
+            });
+            match res {
                 Ok(val) => json!({
                     "jsonrpc": "2.0",
                     "id": id,

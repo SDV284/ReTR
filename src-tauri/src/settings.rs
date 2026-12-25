@@ -192,6 +192,10 @@ pub struct Settings {
     pub subagent_strong_slot: ModelSlot,
     /// Разрешать ли агенту явно указывать произвольный настроенный `endpoint_id`/`model` при вызове субагента/батча.
     pub subagent_allow_model_override: bool,
+    /// Придумывать ли названия новым чатам по первому сообщению.
+    pub session_titles: bool,
+    /// Модель для названий. Пустой слот: слабая модель того же подключения, что и чат.
+    pub session_title_slot: ModelSlot,
     pub window: WindowSettings,
 }
 
@@ -235,6 +239,8 @@ impl Default for Settings {
             subagent_fast_slot: ModelSlot::default(),
             subagent_strong_slot: ModelSlot::default(),
             subagent_allow_model_override: false,
+            session_titles: true,
+            session_title_slot: ModelSlot::default(),
             window: WindowSettings::default(),
         }
     }

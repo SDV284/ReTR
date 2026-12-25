@@ -8,6 +8,7 @@ pub mod batch;
 pub mod builtin_driver;
 pub mod harness;
 pub mod prompts;
+pub mod titles;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -78,6 +79,17 @@ pub enum AgentEvent {
         name: String,
         ok: bool,
         summary: String,
+        /// Подробности шага, см. `McpService::describe`.
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        info: Value,
+        #[serde(default)]
+        ms: u64,
+    },
+    /// Модель придумала название чата. Названия самих CLI не берём: `agy` составляет их
+    /// по-английски и по нашей инструкции, а не по сообщению.
+    TitleSuggested {
+        session_id: i64,
+        title: String,
     },
     UsageUpdate {
         session_id: i64,

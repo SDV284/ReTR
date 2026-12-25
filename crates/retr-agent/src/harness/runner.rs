@@ -4,11 +4,12 @@
 //! - `CodexDriver` (`codex exec --json`);
 //! - `PiRpcDriver` (`pi -p --mode json --no-builtin-tools`).
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use retr_mcp::{McpHttpServer, McpService};
+use retr_mcp::{tool_definitions, CallLog, CallRecord, McpHttpServer, McpService, TurnScope};
 use retr_project::ProjectDb;
 use rpy_ai::Reasoning;
 use serde_json::{json, Value};
@@ -40,6 +41,13 @@ pub struct HarnessTurnOutput {
     pub duration_ms: u64,
 }
 
+/// Начатый программой шаг, на который ещё нет ответа.
+struct PendingCall {
+    name: String,
+    args: Value,
+    started: Instant,
+}
+
 struct TurnAccumulator<'a> {
     session_id: i64,
     profile_id: String,
@@ -53,6 +61,15 @@ struct TurnAccumulator<'a> {
     cache_read_tokens: i64,
     context_used: Option<i64>,
     context_limit: Option<i64>,
+    /// Что на самом деле вызвал агент: записывает наш MCP-сервер.
+    log: CallLog,
+    pending: HashMap<String, PendingCall>,
+    started: Instant,
+    /// Когда закончился прошлый шаг: отсюда считается время размышления.
+    last_step: Instant,
+    /// Инструмент программы, в котором ReTR отказал с начала запроса.
+    denied: Option<String>,
+    system_prompt: &'static str,
 }
 
 impl<'a> TurnAccumulator<'a> {
@@ -70,7 +87,17 @@ impl<'a> TurnAccumulator<'a> {
             cache_read_tokens: 0,
             context_used: None,
             context_limit: None,
+            log: CallLog::default(),
+            pending: HashMap::new(),
+            started: Instant::now(),
+            last_step: Instant::now(),
+            denied: None,
+            system_prompt: SYSTEM_PROMPT_TRANSLATOR,
         }
+    }
+
+    fn since_start(&self, at: Instant) -> u64 {
+        at.saturating_duration_since(self.started).as_millis() as u64
     }
 
     fn with_profile(mut self, id: impl Into<String>, name: impl Into<String>) -> Self {
@@ -111,19 +138,16 @@ impl<'a> TurnAccumulator<'a> {
         if delta.is_empty() {
             return;
         }
-        if let Some(last) = self.timeline_blocks.last_mut() {
-            if last.get("type").and_then(|v| v.as_str()) == Some("reasoning") {
-                if let Some(prev) = last.get("text").and_then(|v| v.as_str()) {
-                    let combined = format!("{prev}{delta}");
-                    last["text"] = json!(combined);
-                }
-            } else {
-                self.timeline_blocks
-                    .push(json!({ "type": "reasoning", "text": delta }));
-            }
+        let is_reasoning =
+            |b: &&mut Value| b.get("type").and_then(|v| v.as_str()) == Some("reasoning");
+        let ms = self.last_step.elapsed().as_millis() as u64;
+        if let Some(last) = self.timeline_blocks.last_mut().filter(is_reasoning) {
+            let prev = last["text"].as_str().unwrap_or_default();
+            last["text"] = json!(format!("{prev}{delta}"));
+            last["ms"] = json!(ms);
         } else {
             self.timeline_blocks
-                .push(json!({ "type": "reasoning", "text": delta }));
+                .push(json!({ "type": "reasoning", "text": delta, "ms": ms }));
         }
         let _ = self
             .events_tx
@@ -136,19 +160,29 @@ impl<'a> TurnAccumulator<'a> {
 
     async fn push_tool_start(&mut self, call_id: String, name: String, arguments: Value) {
         let name = retr_tool_name(&name).to_string();
+        // agy передаёт аргументы строкой с JSON внутри.
+        let args = match arguments.as_str().map(serde_json::from_str::<Value>) {
+            Some(Ok(parsed)) => parsed,
+            _ => arguments,
+        };
+        self.pending.insert(
+            call_id.clone(),
+            PendingCall {
+                name: name.clone(),
+                args: args.clone(),
+                started: Instant::now(),
+            },
+        );
         let _ = self
             .events_tx
             .send(AgentEvent::ToolCallStart {
                 session_id: self.session_id,
                 call_id: call_id.clone(),
                 name: name.clone(),
-                arguments,
+                arguments: args,
             })
             .await;
-        if !self.timeline_blocks.iter().any(|b| {
-            b.get("type").and_then(|v| v.as_str()) == Some("tool")
-                && b.get("id").and_then(|v| v.as_str()) == Some(call_id.as_str())
-        }) {
+        if self.tool_block(&call_id).is_none() {
             self.timeline_blocks.push(json!({
                 "type": "tool",
                 "id": call_id,
@@ -159,36 +193,82 @@ impl<'a> TurnAccumulator<'a> {
         }
     }
 
+    fn tool_block(&mut self, call_id: &str) -> Option<&mut Value> {
+        self.timeline_blocks
+            .iter_mut()
+            .find(|b| b["type"] == "tool" && b["id"] == call_id)
+    }
+
     async fn push_tool_result(&mut self, call_id: String, name: String, ok: bool, summary: String) {
-        let name = retr_tool_name(&name).to_string();
-        let mut updated = false;
-        for b in &mut self.timeline_blocks {
-            if b.get("type").and_then(|v| v.as_str()) == Some("tool")
-                && b.get("id").and_then(|v| v.as_str()) == Some(call_id.as_str())
-            {
-                b["ok"] = json!(ok);
-                b["summary"] = json!(summary);
-                updated = true;
-                break;
+        let call = self.pending.remove(&call_id).unwrap_or(PendingCall {
+            name: retr_tool_name(&name).to_string(),
+            args: Value::Null,
+            started: Instant::now(),
+        });
+        let now = Instant::now();
+        self.last_step = now;
+        if let Some(rec) = self.log.take(&call.name, &call.args) {
+            return self.finish_step(call_id, rec, summary).await;
+        }
+        if !is_retr_tool(&call.name) {
+            // Программа вызвала наши инструменты через свою обёртку: показываем их, а не её.
+            // Вызовы, о которых она ещё сообщит сама, не трогаем.
+            let awaited: Vec<&str> = self.pending.values().map(|p| p.name.as_str()).collect();
+            let inner = self.log.take_except(&awaited);
+            if !inner.is_empty() {
+                for (i, rec) in inner.into_iter().enumerate() {
+                    let id = if i == 0 {
+                        call_id.clone()
+                    } else {
+                        format!("{call_id}:{i}")
+                    };
+                    self.finish_step(id, rec, summary.clone()).await;
+                }
+                return;
             }
         }
-        if !updated {
-            self.timeline_blocks.push(json!({
-                "type": "tool",
-                "id": call_id,
-                "name": name,
-                "ok": ok,
-                "summary": summary,
-            }));
+        let info = match &self.denied {
+            Some(command) if !ok && !is_retr_tool(&call.name) => {
+                json!({ "denied": true, "text": command })
+            }
+            _ => Value::Null,
+        };
+        let rec = CallRecord {
+            name: call.name,
+            args: call.args,
+            ok,
+            started: call.started,
+            ms: now.saturating_duration_since(call.started).as_millis() as u64,
+            info,
+        };
+        self.finish_step(call_id, rec, summary).await;
+    }
+
+    async fn finish_step(&mut self, call_id: String, rec: CallRecord, summary: String) {
+        let block = json!({
+            "type": "tool",
+            "id": call_id,
+            "name": rec.name,
+            "ok": rec.ok,
+            "summary": summary,
+            "info": rec.info,
+            "at": self.since_start(rec.started),
+            "ms": rec.ms,
+        });
+        match self.tool_block(&call_id) {
+            Some(b) => *b = block,
+            None => self.timeline_blocks.push(block),
         }
         let _ = self
             .events_tx
             .send(AgentEvent::ToolCallResult {
                 session_id: self.session_id,
                 call_id,
-                name,
-                ok,
+                name: rec.name,
+                ok: rec.ok,
                 summary,
+                info: rec.info,
+                ms: rec.ms,
             })
             .await;
     }
@@ -212,6 +292,9 @@ impl<'a> TurnAccumulator<'a> {
         }
     }
 }
+
+/// Ответ инструмента больше ~10 КБ `agy` складывает в файл, и модель идёт разбирать его скриптом.
+const AGY_MAX_ANSWER_BYTES: usize = 9_000;
 
 pub struct ExternalHarnessRunner;
 
@@ -528,6 +611,79 @@ impl ExternalHarnessRunner {
         events_tx: &mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<HarnessTurnOutput, AgentError> {
+        let mut scope = TurnScope::new(run_id);
+        if profile.resolved_kind() == HarnessKind::Antigravity {
+            scope.max_bytes = AGY_MAX_ANSWER_BYTES;
+        }
+        Self::run_prompt(
+            db_path,
+            mcp,
+            profile,
+            model_override,
+            reasoning,
+            session_id,
+            scope,
+            SYSTEM_PROMPT_TRANSLATOR,
+            external_session_id,
+            prompt,
+            events_tx,
+            cancel,
+        )
+        .await
+    }
+
+    /// Короткий служебный запрос рядом с чатом: свой системный промпт, без инструментов
+    /// и без следов в самом чате.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_bare_prompt(
+        db_path: &Path,
+        mcp: Arc<McpService>,
+        profile: &HarnessProfile,
+        model: Option<&str>,
+        reasoning: Reasoning,
+        session_id: i64,
+        system_prompt: &'static str,
+        prompt: &str,
+        cancel: CancellationToken,
+    ) -> Result<String, AgentError> {
+        let mut scope = TurnScope::new(None);
+        scope.tools = false;
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let out = Self::run_prompt(
+            db_path,
+            mcp,
+            profile,
+            model,
+            reasoning,
+            // Отдельный каталог: в каталоге чата прямо сейчас может работать сам агент.
+            -session_id,
+            scope,
+            system_prompt,
+            None,
+            prompt,
+            &tx,
+            cancel,
+        )
+        .await?;
+        Ok(out.final_text)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_prompt(
+        db_path: &Path,
+        mcp: Arc<McpService>,
+        profile: &HarnessProfile,
+        model_override: Option<&str>,
+        reasoning: Reasoning,
+        session_id: i64,
+        scope: TurnScope,
+        system_prompt: &'static str,
+        external_session_id: Option<&str>,
+        prompt: &str,
+        events_tx: &mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> Result<HarnessTurnOutput, AgentError> {
         let binary = resolve_harness_binary(profile).ok_or_else(|| {
             AgentError::Other(format!(
                 "Внешний harness «{}» не найден в PATH. Проверьте установку или укажите путь в Настройках → Внешние Harness'ы.",
@@ -537,13 +693,16 @@ impl ExternalHarnessRunner {
         let sandbox_dir = prepare_sandbox_dir(db_path, session_id)
             .map_err(|e| AgentError::Other(format!("не удалось создать sandbox-каталог: {e}")))?;
 
-        let mut mcp_handle = McpHttpServer::start_with_run_id(mcp, run_id)
+        let log = scope.log.clone();
+        let mut mcp_handle = McpHttpServer::start_for_turn(mcp, scope)
             .await
             .map_err(|e| AgentError::Other(format!("не удалось запустить ReTR MCP HTTP: {e}")))?;
 
         let started = Instant::now();
         let mut acc =
             TurnAccumulator::new(session_id, events_tx).with_profile(&profile.id, &profile.name);
+        acc.log = log;
+        acc.system_prompt = system_prompt;
         if let Some(lim) = resolve_harness_model_context_limit(
             profile,
             model_override.unwrap_or(profile.default_model.as_str()),
@@ -1020,52 +1179,74 @@ where
     let full_text_prompt = if resumed {
         prompt.to_string()
     } else {
-        format!("{SYSTEM_PROMPT_TRANSLATOR}\n\n---\nЗапрос пользователя:\n{prompt}")
+        format!(
+            "{}\n\n---\nЗапрос пользователя:\n{prompt}",
+            acc.system_prompt
+        )
     };
-    let prompt_id = next_id;
-    let prompt_req = json!({
-        "jsonrpc": "2.0",
-        "id": prompt_id,
-        "method": "session/prompt",
-        "params": {
-            "sessionId": acp_session_id,
-            "prompt": [{ "type": "text", "text": full_text_prompt }]
-        }
-    });
-    write_ndjson(stdin, &prompt_req).await?;
+    let mut text = full_text_prompt;
+    for attempt in 0.. {
+        let prompt_id = next_id;
+        next_id += 1;
+        acc.denied = None;
+        write_ndjson(
+            stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": prompt_id,
+                "method": "session/prompt",
+                "params": {
+                    "sessionId": acp_session_id,
+                    "prompt": [{ "type": "text", "text": text }]
+                }
+            }),
+        )
+        .await?;
 
-    let mut prompt_cfg: Option<Value> = None;
-    let res = wait_acp_response(
-        lines,
-        stdin,
-        prompt_id,
-        strict_isolation,
-        acc,
-        &mut prompt_cfg,
-        cancel,
-    )
-    .await;
-
-    if matches!(res, Err(AgentError::Cancelled)) {
-        let cancel_notif = json!({
-            "jsonrpc": "2.0",
-            "method": "session/cancel",
-            "params": { "sessionId": acp_session_id }
-        });
-        let _ = write_ndjson(stdin, &cancel_notif).await;
-        return Err(AgentError::Cancelled);
-    }
-
-    // Отмену пользователя обработали выше. Здесь ход прервал сам CLI, обычно после отказа ReTR
-    // в разрешении на встроенный инструмент: без пояснения пользователь увидел бы пустой ответ.
-    if res?["stopReason"] == "cancelled" {
-        acc.push_text(
-            "\n\n⚠ Ход прерван: модель попыталась вызвать инструмент, запрещённый изоляцией ReTR. Повторите запрос или выберите другую модель.",
+        let mut prompt_cfg: Option<Value> = None;
+        let res = wait_acp_response(
+            lines,
+            stdin,
+            prompt_id,
+            strict_isolation,
+            acc,
+            &mut prompt_cfg,
+            cancel,
         )
         .await;
+
+        if matches!(res, Err(AgentError::Cancelled)) {
+            let cancel_notif = json!({
+                "jsonrpc": "2.0",
+                "method": "session/cancel",
+                "params": { "sessionId": acp_session_id }
+            });
+            let _ = write_ndjson(stdin, &cancel_notif).await;
+            return Err(AgentError::Cancelled);
+        }
+
+        // Отмену пользователя обработали выше. Здесь ход прервал сам CLI: `agy` так отвечает
+        // на отказ ReTR в разрешении. Модель не виновата, поэтому просим её продолжить.
+        if res?["stopReason"] != "cancelled" {
+            break;
+        }
+        if acc.denied.is_some() && attempt < MAX_CONTINUES {
+            text = CONTINUE_AFTER_DENIAL.to_string();
+            continue;
+        }
+        acc.push_text(
+            "\n\n⚠ Ход прерван: модель снова и снова вызывает инструмент, который ReTR не разрешает. Повторите запрос или выберите другую модель.",
+        )
+        .await;
+        break;
     }
     Ok(())
 }
+
+/// Сколько раз ReTR сам продолжает ход, который CLI оборвал из-за отказа в разрешении.
+const MAX_CONTINUES: usize = 3;
+
+const CONTINUE_AFTER_DENIAL: &str = "Командная строка, файлы и веб в ReTR недоступны, поэтому последний вызов отклонён. Продолжай ту же задачу с места остановки только инструментами сервера `retr`. Длинные списки читай частями: передай `offset` из `next_offset` прошлого ответа. Не повторяй уже сделанное и не пересказывай этот отказ.";
 
 /// Модели OpenCode Zen (`opencode/…`); без выбранной модели и аккаунта OpenCode берёт одну из них.
 ///
@@ -1279,6 +1460,12 @@ where
         {
             let reply =
                 handle_acp_server_request(req_id, method, msg.get("params"), strict_isolation);
+            if method == "session/request_permission" {
+                let call = msg.pointer("/params/toolCall").unwrap_or(&Value::Null);
+                if !permission_allowed(call, strict_isolation) {
+                    acc.denied = Some(denied_command(call));
+                }
+            }
             let _ = write_ndjson(stdin, &reply).await;
             continue;
         }
@@ -1313,32 +1500,7 @@ pub fn handle_acp_server_request(
 ) -> Value {
     if method == "session/request_permission" {
         let p = params.unwrap_or(&Value::Null);
-        let tool_name = p
-            .get("toolCall")
-            .and_then(acp_tool_name)
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let name = retr_tool_name(&tool_name);
-        let is_retr_mcp = matches!(
-            name,
-            "project_overview"
-                | "list_scenes"
-                | "read_scene"
-                | "search_entries"
-                | "get_bible"
-                | "update_bible_rules"
-                | "upsert_character"
-                | "upsert_glossary_term"
-                | "stage_edits"
-                | "run_qa"
-                | "resolve_qa_issue"
-                | "upsert_qa_rule"
-                | "start_batch_translate"
-                | "spawn_subagent"
-                | "subagent_status"
-                | "cancel_subagent"
-        );
-        let allow = !strict_isolation || is_retr_mcp;
+        let allow = permission_allowed(p.get("toolCall").unwrap_or(&Value::Null), strict_isolation);
         let options = p
             .get("options")
             .and_then(|o| o.as_array())
@@ -1377,6 +1539,21 @@ pub fn handle_acp_server_request(
             "message": format!("Method `{method}` disabled by ReTR isolation sandbox")
         }
     })
+}
+
+/// Под изоляцией разрешены только инструменты ReTR.
+fn permission_allowed(call: &Value, strict_isolation: bool) -> bool {
+    let name = acp_tool_name(call).unwrap_or("").to_ascii_lowercase();
+    !strict_isolation || is_retr_tool(retr_tool_name(&name))
+}
+
+/// Что именно хотела сделать программа: команда, а если её нет, название действия.
+fn denied_command(call: &Value) -> String {
+    ["/rawInput/CommandLine", "/rawInput/command", "/title"]
+        .iter()
+        .find_map(|p| call.pointer(p).and_then(|v| v.as_str()))
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Имя инструмента из ACP `toolCall`. `agy` 1.6 вызывает любой MCP-инструмент через `call_mcp_tool`,
@@ -1497,7 +1674,7 @@ async fn run_claude_turn(
         "none".to_string(),
         "--disable-slash-commands".to_string(),
         "--system-prompt".to_string(),
-        SYSTEM_PROMPT_TRANSLATOR.to_string(),
+        acc.system_prompt.to_string(),
     ];
     if profile.strict_isolation {
         // `--tools ""` отключает все встроенные файловые/shell-инструменты Claude Code, оставляя только ReTR MCP!
@@ -1700,10 +1877,16 @@ async fn parse_claude_stream_event(
                     .or_else(|| info.get("resets_at"))
                     .and_then(|n| n.as_i64());
                 let label = match rl_type {
-                    "five_hour" => "5ч лимит".to_string(),
-                    "seven_day" => "7д лимит".to_string(),
+                    "five_hour" => "5ч".to_string(),
+                    "seven_day" => "7д".to_string(),
                     other => other.replace('_', " "),
                 };
+                // Пока до предела далеко, CLI присылает только статус «allowed» без процентов:
+                // показывать его нечего.
+                let used = used.or_else(|| (status == "rejected").then_some(100.0));
+                if used.is_none() {
+                    return;
+                }
                 upsert_live_harness_quota_window(
                     &acc.profile_id,
                     &acc.profile_name,
@@ -1712,11 +1895,7 @@ async fn parse_claude_stream_event(
                         label,
                         used_percent: used,
                         resets_at,
-                        detail: if used.is_none() {
-                            Some(status.to_string())
-                        } else {
-                            None
-                        },
+                        detail: None,
                     },
                 );
             }
@@ -1758,6 +1937,7 @@ fn build_codex_exec_args(
     model_override: Option<&str>,
     reasoning: Reasoning,
     external_session_id: Option<&str>,
+    system_prompt: &str,
     prompt: &str,
 ) -> (Vec<String>, String) {
     if let Some(ext_id) = external_session_id.filter(|s| !s.trim().is_empty()) {
@@ -1833,7 +2013,7 @@ fn build_codex_exec_args(
         a.push("-".to_string());
         (
             a,
-            format!("{SYSTEM_PROMPT_TRANSLATOR}\n\n---\nЗапрос пользователя:\n{prompt}"),
+            format!("{system_prompt}\n\n---\nЗапрос пользователя:\n{prompt}"),
         )
     }
 }
@@ -1861,6 +2041,7 @@ async fn run_codex_turn(
         model_override,
         reasoning,
         external_session_id,
+        acc.system_prompt,
         prompt,
     );
 
@@ -2067,7 +2248,7 @@ async fn run_pi_turn(
         "--no-context-files".to_string(),
         "--approve".to_string(),
         "--system-prompt".to_string(),
-        SYSTEM_PROMPT_TRANSLATOR.to_string(),
+        acc.system_prompt.to_string(),
     ];
     if profile.strict_isolation {
         // `--no-builtin-tools` отключает read/bash/edit/write в pi, оставляя MCP-инструменты ReTR!
@@ -2285,6 +2466,13 @@ fn map_codex_reasoning_effort(reasoning: Reasoning) -> Option<&'static str> {
 
 /// Каждый CLI по-своему называет инструменты ReTR (`mcp__retr__stage_edits`, `retr_stage_edits`…);
 /// в чате и в проверке разрешений нужно само имя.
+fn is_retr_tool(name: &str) -> bool {
+    static NAMES: OnceLock<HashSet<String>> = OnceLock::new();
+    NAMES
+        .get_or_init(|| tool_definitions().into_iter().map(|t| t.name).collect())
+        .contains(name)
+}
+
 fn retr_tool_name(name: &str) -> &str {
     ["mcp__retr__", "retr_", "retr/"]
         .iter()
@@ -2616,6 +2804,7 @@ mod tests {
             Some("gpt-5.4"),
             Reasoning::High,
             None,
+            SYSTEM_PROMPT_TRANSLATOR,
             "translate scene",
         );
         assert!(fresh_args
@@ -2632,6 +2821,7 @@ mod tests {
             Some("gpt-5.4"),
             Reasoning::Low,
             Some("sess-uuid-123"),
+            SYSTEM_PROMPT_TRANSLATOR,
             "continue",
         );
         assert_eq!(&resume_args[0..2], &["exec", "resume"]);
@@ -3003,5 +3193,158 @@ mod tests {
         let sent = fallback_prompt.lock().unwrap().clone();
         assert!(sent.contains(SYSTEM_PROMPT_TRANSLATOR));
         assert!(sent.contains("fresh prompt"));
+    }
+
+    /// Так `agy` ведёт себя на самом деле: отказ в разрешении обрывает весь ход.
+    #[tokio::test]
+    async fn turn_goes_on_after_the_cli_aborts_it_because_of_a_denied_command() {
+        for stubborn in [false, true] {
+            let (client_io, server_io) = tokio::io::duplex(32 * 1024);
+            let (c_read, mut c_write) = tokio::io::split(client_io);
+            let (s_read, mut s_write) = tokio::io::split(server_io);
+            let prompts = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let prompts_s = prompts.clone();
+            let srv = tokio::spawn(async move {
+                let mut s_lines = BufReader::new(s_read).lines();
+                while let Ok(Some(line)) = s_lines.next_line().await {
+                    let req: Value = serde_json::from_str(&line).unwrap();
+                    let id = req["id"].clone();
+                    let result = match req["method"].as_str().unwrap() {
+                        "initialize" => json!({ "protocolVersion": 1 }),
+                        "session/new" => json!({ "sessionId": "s" }),
+                        "session/prompt" => {
+                            let text = req["params"]["prompt"][0]["text"].as_str().unwrap();
+                            let first = {
+                                let mut p = prompts_s.lock().unwrap();
+                                p.push(text.to_string());
+                                p.len() == 1
+                            };
+                            if first || stubborn {
+                                let call = json!({
+                                    "toolCallId": "c1", "title": "python -c \"…\"", "kind": "execute",
+                                    "rawInput": { "CommandLine": "python -c \"…\"" }
+                                });
+                                let mut started = call.clone();
+                                started["sessionUpdate"] = json!("tool_call");
+                                let ask = json!({ "jsonrpc": "2.0", "id": 900, "method": "session/request_permission",
+                                    "params": { "toolCall": call, "options": [
+                                        { "kind": "allow_once", "optionId": "yes" },
+                                        { "kind": "reject_once", "optionId": "no" }] } });
+                                for msg in [
+                                    json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": started } }),
+                                    ask,
+                                ] {
+                                    write_ndjson(&mut s_write, &msg).await.unwrap();
+                                }
+                                let answer: Value = serde_json::from_str(
+                                    &s_lines.next_line().await.unwrap().unwrap(),
+                                )
+                                .unwrap();
+                                assert_eq!(answer["result"]["outcome"]["optionId"], "no");
+                                let failed = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": {
+                                    "sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "failed" } } });
+                                write_ndjson(&mut s_write, &failed).await.unwrap();
+                                json!({ "stopReason": "cancelled" })
+                            } else {
+                                let done = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": {
+                                    "sessionUpdate": "agent_message_chunk", "content": { "text": "Готово." } } } });
+                                write_ndjson(&mut s_write, &done).await.unwrap();
+                                json!({ "stopReason": "end_turn" })
+                            }
+                        }
+                        other => panic!("unexpected method {other}"),
+                    };
+                    let resp = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+                    write_ndjson(&mut s_write, &resp).await.unwrap();
+                }
+            });
+
+            let (tx, mut rx) = mpsc::channel(128);
+            let mut acc = TurnAccumulator::new(1, &tx);
+            let mut c_lines = BufReader::new(c_read).lines();
+            run_acp_protocol(
+                &mut c_lines,
+                &mut c_write,
+                false,
+                true,
+                "/sandbox",
+                &json!([]),
+                None,
+                Reasoning::Auto,
+                None,
+                "проанализируй мод",
+                &mut acc,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+            drop(c_lines);
+            drop(c_write);
+            let _ = srv.await;
+            rx.close();
+
+            let prompts = prompts.lock().unwrap();
+            let step = acc
+                .timeline_blocks
+                .iter()
+                .find(|b| b["type"] == "tool")
+                .unwrap();
+            assert_eq!(step["ok"], false);
+            assert_eq!(
+                step["info"],
+                json!({ "denied": true, "text": "python -c \"…\"" })
+            );
+            assert_eq!(prompts[1], CONTINUE_AFTER_DENIAL);
+            if stubborn {
+                // Модель, которая не слушает, не гоняет ход бесконечно.
+                assert_eq!(prompts.len(), 1 + MAX_CONTINUES);
+                assert!(acc.final_text.contains("Ход прерван"));
+            } else {
+                assert_eq!(prompts.len(), 2);
+                assert_eq!(acc.final_text, "Готово.");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn steps_get_details_from_the_real_calls_even_inside_a_wrapper() {
+        let (tx, _rx) = mpsc::channel(128);
+        let mut acc = TurnAccumulator::new(1, &tx);
+        let record = |name: &str, args: Value, info: Value| CallRecord {
+            name: name.into(),
+            args,
+            ok: true,
+            started: Instant::now(),
+            ms: 5,
+            info,
+        };
+        // agy: аргументы приходят строкой, а в ответе имени инструмента уже нет.
+        let start = json!({ "update": { "sessionUpdate": "tool_call", "toolCallId": "a", "name": "call_mcp_tool",
+            "rawInput": { "ServerName": "retr", "ToolName": "read_scene", "Arguments": "{\"file_id\":6}" } } });
+        handle_acp_update(&start, &mut acc).await;
+        // OpenCode: наши инструменты спрятаны внутри `execute`.
+        let wrap = json!({ "update": { "sessionUpdate": "tool_call", "toolCallId": "b", "title": "execute" } });
+        handle_acp_update(&wrap, &mut acc).await;
+        acc.log
+            .push(record("get_bible", json!({}), json!({ "section": "all" })));
+        acc.log
+            .push(record("run_qa", json!({}), json!({ "count": 2 })));
+        acc.log.push(record(
+            "read_scene",
+            json!({ "file_id": 6 }),
+            json!({ "file": "mod.rpy" }),
+        ));
+        for id in ["b", "a"] {
+            let done = json!({ "update": { "sessionUpdate": "tool_call_update", "toolCallId": id, "title": "MCP Tool", "status": "completed" } });
+            handle_acp_update(&done, &mut acc).await;
+        }
+        let steps: Vec<(&str, &Value)> = acc
+            .timeline_blocks
+            .iter()
+            .map(|b| (b["name"].as_str().unwrap(), &b["info"]))
+            .collect();
+        assert_eq!(steps[0], ("read_scene", &json!({ "file": "mod.rpy" })));
+        assert_eq!(steps[1], ("get_bible", &json!({ "section": "all" })));
+        assert_eq!(steps[2], ("run_qa", &json!({ "count": 2 })));
     }
 }
