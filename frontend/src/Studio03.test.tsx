@@ -379,10 +379,9 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("agent-view")).toBeInTheDocument());
 
-    // Wordmark in workspace is a non-drag button with tooltip
-    const wmBtn = screen.getByTestId("titlebar-wordmark-btn");
-    expect(wmBtn).toHaveAttribute("title", "На начальный экран");
-    expect(wmBtn).not.toHaveAttribute("data-tauri-drag-region");
+    // Logo is not a button: screens are switched only by the tabs
+    expect(screen.getByTestId("titlebar-wordmark").closest("button")).toBeNull();
+    expect(screen.getByTestId("mode-tab-agent")).toHaveAttribute("aria-current", "page");
 
     // Prepare rich working state in Workbench + composer draft + attachment + manual edit draft
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
@@ -403,12 +402,13 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       streamingBySession: { 1: { text: "Живой ответ...", tools: [], blocks: [{ type: "text", text: "Живой ответ..." }] } },
     });
 
-    // Click Wordmark -> Start overlay opens, Wordmark becomes static, hidden workspace is inert
-    fireEvent.click(wmBtn);
+    // Home tab -> Start overlay opens, all three tabs stay in place, hidden workspace is inert
+    fireEvent.click(screen.getByTestId("mode-tab-home"));
     const startPage = await screen.findByTestId("start-page");
-    expect(screen.getByTestId("titlebar-wordmark-static")).toBeInTheDocument();
-    expect(screen.queryByTestId("titlebar-wordmark-btn")).toBeNull();
-    expect(screen.queryByTestId("mode-tab-workbench")).toBeNull();
+    expect(screen.queryByTestId("titlebar-wordmark")).toBeNull();
+    expect(screen.getByTestId("mode-tab-home")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("mode-tab-workbench")).toBeEnabled();
+    expect(screen.getByTestId("mode-tab-workbench")).not.toHaveAttribute("aria-current");
 
     const hiddenWorkspace = screen.getByTestId("retr-workspace");
     expect(hiddenWorkspace).toHaveAttribute("aria-hidden", "true");
@@ -445,8 +445,16 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(st.composerAttachments["c:/games/alphavn::russian::1"]?.label).toBe("@script.rpy #1 · hero");
     expect(st.streamingBySession[1]?.text).toBe("Живой ответ...");
 
-    // Click Wordmark again and use "Вернуться к работе"
-    fireEvent.click(screen.getByTestId("titlebar-wordmark-btn"));
+    // The editor tab leads straight back from Home
+    fireEvent.click(screen.getByTestId("mode-tab-home"));
+    await screen.findByTestId("start-page");
+    fireEvent.click(screen.getByTestId("mode-tab-workbench"));
+    await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
+    expect(screen.getByTestId("workbench-view")).toBeInTheDocument();
+    expect(useRetrStore.getState().selectedEntryId).toBe(101);
+
+    // Home again and use "Вернуться к работе"
+    fireEvent.click(screen.getByTestId("mode-tab-home"));
     await screen.findByTestId("start-return-btn");
     fireEvent.click(screen.getByTestId("start-return-btn"));
     await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
@@ -471,7 +479,8 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(screen.getByTestId("start-page")).toBeInTheDocument();
 
     // Enter without project -> opens Agent with projects sidebar, settings, no auto-opened project
-    fireEvent.click(screen.getByTestId("start-enter-without-project-btn"));
+    expect(screen.getByTestId("mode-tab-workbench")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("mode-tab-agent"));
     await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
     expect(screen.getByTestId("projects-sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("agent-no-project-stage")).toBeInTheDocument();
@@ -479,7 +488,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(screen.getByTestId("agent-composer-input")).toBeDisabled();
     expect(screen.queryByTestId("titlebar-bible-btn")).toBeNull();
     expect(screen.queryByTestId("titlebar-sync-btn")).toBeNull();
-    expect(screen.queryByTestId("mode-tab-workbench")).toBeNull();
+    expect(screen.getByTestId("mode-tab-workbench")).toBeDisabled();
 
     // Error opening from project-less Agent -> stays in project-less Agent
     apiMocks.retrOpenProject.mockRejectedValueOnce(new Error("Access denied"));

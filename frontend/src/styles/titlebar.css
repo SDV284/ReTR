@@ -1,0 +1,167 @@
+/* Верхняя строка: вкладки экранов по центру, проект слева, действия и кнопки окна справа. */
+
+.titlebar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  height: 46px;
+  flex: none;
+  background: var(--s-base);
+  border-bottom: 1px solid var(--outline);
+  user-select: none;
+  position: relative;
+  z-index: 40;
+}
+
+:root[data-density="compact"] .titlebar {
+  height: 40px;
+}
+
+.tb-left,
+.tb-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tb-left {
+  padding-left: 8px;
+}
+
+.tb-right {
+  justify-content: flex-end;
+}
+
+.tb-wordmark {
+  display: flex;
+  flex: none;
+  margin: 0 8px;
+  color: var(--text);
+}
+
+.tb-wordmark .retr-wordmark {
+  width: auto;
+  height: 19px;
+  display: block;
+}
+
+.tb-collapsed-proj {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-var);
+}
+
+.tb-screens {
+  display: flex;
+  gap: 4px;
+}
+
+.tb-screen {
+  position: relative;
+  border: 0;
+  background: none;
+  padding: 2px 12px 0;
+  font: 600 15px/1 var(--font-head);
+  letter-spacing: 0.005em;
+  color: var(--text-dim);
+}
+
+.tb-screen:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.tb-screen[aria-current] {
+  color: var(--text);
+}
+
+.tb-screen[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--text);
+}
+
+.tb-tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--text-var);
+  white-space: nowrap;
+  flex: none;
+}
+
+.tb-tool-btn:hover:not(:disabled),
+.tb-tool-btn.active {
+  background: var(--s-high);
+  color: var(--text);
+}
+
+.tb-tool-btn.update,
+.tb-tool-btn.update:hover:not(:disabled) {
+  color: var(--primary);
+}
+
+.tb-sync-count {
+  min-width: 17px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  text-align: center;
+  background: var(--s-high);
+  color: var(--text);
+}
+
+.tb-tool-btn:hover .tb-sync-count {
+  background: var(--outline-strong);
+}
+
+.win-controls {
+  display: flex;
+  align-self: stretch;
+  flex: none;
+}
+
+.win-btn {
+  width: 42px;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  display: grid;
+  place-items: center;
+}
+
+.win-btn:hover {
+  background: var(--s-high);
+  color: var(--text);
+}
+
+.win-btn.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+
+/* Кнопки окна видны всегда: сначала сжимаются подписи действий. */
+@media (max-width: 1400px) {
+  .tb-tool-label.is-minor {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .tb-tool-label {
+    display: none;
+  }
+
+  .win-btn {
+    width: 34px;
+  }
+}

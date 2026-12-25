@@ -8,8 +8,9 @@ import {
   IconMaximize,
   IconMinimize,
   IconPanelLeft,
+  IconExport,
   IconSettings,
-  IconSync,
+  IconUpdate,
 } from "../common/Icons";
 
 function safeWindowCall(fn: (win: ReturnType<typeof getCurrentWindow>) => Promise<unknown>): void {
@@ -28,6 +29,7 @@ export function TitleBar() {
   const bibleDrawerOpen = useRetrStore((s) => s.bibleDrawerOpen);
   const project = useRetrStore((s) => s.project);
   const atStart = useRetrStore(isStartScreenVisible);
+  const hasWork = useRetrStore((s) => Boolean(s.project || s.preparing || s.preparePrompt));
   const selectedEntryId = useRetrStore((s) => s.selectedEntryId);
   const entries = useRetrStore((s) => s.entries);
   const drafts = useRetrStore((s) => s.drafts);
@@ -35,6 +37,8 @@ export function TitleBar() {
 
   const setUiMode = useRetrStore((s) => s.setUiMode);
   const openStartScreen = useRetrStore((s) => s.openStartScreen);
+  const returnToWork = useRetrStore((s) => s.returnToWork);
+  const enterWithoutProject = useRetrStore((s) => s.enterWithoutProject);
   const toggleSidebarCollapsed = useRetrStore((s) => s.toggleSidebarCollapsed);
   const setBibleDrawerOpen = useRetrStore((s) => s.setBibleDrawerOpen);
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
@@ -55,80 +59,79 @@ export function TitleBar() {
     setBibleDrawerOpen(!bibleDrawerOpen, speaker);
   };
 
+  const screen = atStart ? "home" : uiMode;
+  const openWork = (mode: "agent" | "workbench") => {
+    if (mode === "agent" && !hasWork) {
+      enterWithoutProject();
+      return;
+    }
+    setUiMode(mode);
+    returnToWork();
+  };
+
   return (
     <header className="titlebar" data-tauri-drag-region>
       <div className="tb-left" data-tauri-drag-region>
         {!atStart && (
-          <button
-            type="button"
-            className={`icon-btn tb-collapse-btn ${sidebarCollapsed ? "active" : ""}`}
-            onClick={toggleSidebarCollapsed}
-            aria-pressed={sidebarCollapsed}
-            title={sidebarCollapsed ? "Раскрыть левую панель" : "Свернуть левую панель"}
-            aria-label={sidebarCollapsed ? "Раскрыть левую панель" : "Свернуть левую панель"}
-            data-testid="sidebar-collapse-btn"
-          >
-            <IconPanelLeft size={15} />
-          </button>
-        )}
-
-        {atStart ? (
-          <span
-            className="tb-wordmark"
-            data-tauri-drag-region
-            data-testid="titlebar-wordmark-static"
-          >
-            <Wordmark />
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="tb-wordmark tb-wordmark-btn"
-            onClick={openStartScreen}
-            title="На начальный экран"
-            aria-label="На начальный экран"
-            data-testid="titlebar-wordmark-btn"
-          >
-            <Wordmark />
-          </button>
-        )}
-
-        {!atStart && project && (
-          <div className="tb-mode-switch" role="tablist" aria-label="Режим работы">
+          <>
             <button
               type="button"
-              role="tab"
-              aria-selected={uiMode === "agent"}
-              aria-pressed={uiMode === "agent"}
-              className={`tb-mode-tab ${uiMode === "agent" ? "active" : ""}`}
-              onClick={() => setUiMode("agent")}
-              data-testid="mode-tab-agent"
+              className="tb-tool-btn"
+              onClick={toggleSidebarCollapsed}
+              aria-pressed={sidebarCollapsed}
+              title={sidebarCollapsed ? "Раскрыть левую панель" : "Свернуть левую панель"}
+              aria-label={sidebarCollapsed ? "Раскрыть левую панель" : "Свернуть левую панель"}
+              data-testid="sidebar-collapse-btn"
             >
-              Agent
+              <IconPanelLeft size={16} />
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={uiMode === "workbench"}
-              aria-pressed={uiMode === "workbench"}
-              className={`tb-mode-tab ${uiMode === "workbench" ? "active" : ""}`}
-              onClick={() => setUiMode("workbench")}
-              data-testid="mode-tab-workbench"
-            >
-              Workbench
-            </button>
-          </div>
+            <span className="tb-wordmark" data-tauri-drag-region data-testid="titlebar-wordmark">
+              <Wordmark />
+            </span>
+            {project && sidebarCollapsed && (
+              <span
+                className="tb-collapsed-proj"
+                title={project.game_root}
+                data-tauri-drag-region
+              >
+                {project.name}
+              </span>
+            )}
+          </>
         )}
       </div>
 
-      {/* Free drag region — shows active project name when left sidebar is collapsed */}
-      <div className="tb-drag" data-tauri-drag-region>
-        {!atStart && project && sidebarCollapsed && (
-          <span className="tb-collapsed-proj" title={project.game_root} data-tauri-drag-region>
-            {project.name}
-          </span>
-        )}
-      </div>
+      <nav className="tb-screens" aria-label="Экраны">
+        <button
+          type="button"
+          className="tb-screen"
+          aria-current={screen === "home" ? "page" : undefined}
+          onClick={openStartScreen}
+          data-testid="mode-tab-home"
+        >
+          Главная
+        </button>
+        <button
+          type="button"
+          className="tb-screen"
+          aria-current={screen === "agent" ? "page" : undefined}
+          onClick={() => openWork("agent")}
+          data-testid="mode-tab-agent"
+        >
+          Агент
+        </button>
+        <button
+          type="button"
+          className="tb-screen"
+          aria-current={screen === "workbench" ? "page" : undefined}
+          disabled={!project}
+          title={project ? undefined : "Сначала откройте игру"}
+          onClick={() => openWork("workbench")}
+          data-testid="mode-tab-workbench"
+        >
+          Редактор
+        </button>
+      </nav>
 
       <div className="tb-right" data-tauri-drag-region>
         {!atStart && project && (
@@ -141,20 +144,22 @@ export function TitleBar() {
               aria-label="Библия перевода"
               data-testid="titlebar-bible-btn"
             >
-              <IconBook size={14} />
-              <span className="tb-tool-label">Библия</span>
+              <IconBook size={16} />
+              <span className="tb-tool-label is-minor">Библия</span>
             </button>
 
             <button
               type="button"
               className={`tb-tool-btn ${hasUnsyncedWork ? "has-dirty" : ""}`}
               onClick={() => void exportTl(false)}
-              title="Синхронизировать изменения из БД обратно в game/tl/ (Ctrl+S)"
-              aria-label="Синхронизировать с игрой"
+              title="Записать перевод в папку игры (Ctrl+S)"
+              aria-label={
+                dirtyCount > 0 ? `Записать в игру, файлов: ${dirtyCount}` : "Записать в игру"
+              }
               data-testid="titlebar-sync-btn"
             >
-              <IconSync size={13} />
-              <span className="tb-tool-label">Sync</span>
+              <IconExport size={16} />
+              <span className="tb-tool-label">Записать в игру</span>
               {dirtyCount > 0 && (
                 <strong className="tb-sync-count" data-testid="titlebar-sync-count">
                   {dirtyCount}
@@ -167,27 +172,27 @@ export function TitleBar() {
         {availableUpdate && (
           <button
             type="button"
-            className="ctrl-btn tonal-primary"
+            className="tb-tool-btn update"
             onClick={() => setUpdateModalOpen(true)}
-            title={`Доступно обновление ReTR v${availableUpdate.version} — нажмите для просмотра изменений`}
+            title={`Вышла версия ${availableUpdate.version}, посмотреть изменения`}
+            aria-label={`Доступно обновление ${availableUpdate.version}`}
             data-testid="titlebar-update-badge"
           >
-            <span>↑ v{availableUpdate.version}</span>
+            <IconUpdate size={16} />
+            <span className="tb-tool-label is-minor">{availableUpdate.version}</span>
           </button>
         )}
 
         <button
           type="button"
-          className={`icon-btn ${settingsOpen ? "active" : ""}`}
+          className={`tb-tool-btn ${settingsOpen ? "active" : ""}`}
           onClick={() => setSettingsOpen(!settingsOpen)}
           title="Настройки (Ctrl+,)"
           aria-label="Настройки"
           data-testid="settings-toggle-btn"
         >
-          <IconSettings size={15} />
+          <IconSettings size={16} />
         </button>
-
-        <div className="win-sep" />
 
         <div className="win-controls">
           <button

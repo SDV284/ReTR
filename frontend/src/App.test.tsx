@@ -1579,7 +1579,7 @@ describe("ReTR", () => {
     );
 
     const badge = await screen.findByTestId("titlebar-update-badge");
-    expect(badge.textContent).toContain("↑ v1.0.0");
+    expect(badge.textContent).toContain("1.0.0");
     expect(screen.queryByTestId("update-modal")).toBeNull();
 
     // Click badge -> opens UpdateModal with Changelog and channel badge

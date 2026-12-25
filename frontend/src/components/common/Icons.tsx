@@ -14,8 +14,7 @@ export function IconFolder({ size = 14, className }: IconProps) {
 export function IconBook({ size = 14, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M3 2.8h7.5a2 2 0 0 1 2 2v8.4H5a2 2 0 0 0-2 2V2.8z" />
-      <path d="M3 13.2h9.5" />
+      <path d="M3 2h10v12H4.5A1.5 1.5 0 0 1 3 12.5zM3 12.5A1.5 1.5 0 0 1 4.5 11H13" />
     </svg>
   );
 }
@@ -44,6 +43,22 @@ export function IconSync({ size = 13, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
       <path d="M13 8a5 5 0 0 1-8.7 3.3M3 8a5 5 0 0 1 8.7-3.3M11.5 2.5v2.7H8.8M4.5 13.5v-2.7h2.7" />
+    </svg>
+  );
+}
+
+export function IconExport({ size = 14, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className={className} aria-hidden="true">
+      <path d="M8 2v8M4.5 6.8 8 10.3l3.5-3.5M2 13.5h12" />
+    </svg>
+  );
+}
+
+export function IconUpdate({ size = 14, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className={className} aria-hidden="true">
+      <path d="M8 11V2.5M4.5 6 8 2.5 11.5 6M2.5 13.5h11" />
     </svg>
   );
 }

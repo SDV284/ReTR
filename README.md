@@ -77,3 +77,5 @@ npm --prefix frontend run typecheck && npm --prefix frontend run lint && npm --p
 ## Лицензия
 
 [MIT](LICENSE)
+
+Шрифты Tektur, Golos Text и Cascadia Mono распространяются по SIL Open Font License, тексты лежат в [licenses](licenses).

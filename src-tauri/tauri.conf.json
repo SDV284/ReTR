@@ -31,6 +31,7 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "externalBin": ["sidecar/retr-unrpyc"],
+    "resources": { "../licenses/": "licenses/" },
     "publisher": "SDV284",
     "homepage": "https://github.com/SDV284/ReTR",
     "licenseFile": "../LICENSE",
