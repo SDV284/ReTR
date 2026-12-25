@@ -20,6 +20,15 @@ export function BiblePanel() {
   const buildBible = useRetrStore((s) => s.buildBibleWithAgent);
   const [tab, setTab] = useState<Tab>("characters");
   const [openTag, setOpenTag] = useState<string | null>(null);
+  // В «Редакторе» раскрыт тот, кто говорит в выбранной реплике.
+  const speaker = useRetrStore((s) =>
+    s.uiMode === "workbench"
+      ? (s.entries.find((e) => e.id === s.selectedEntryId)?.speaker_tag ?? null)
+      : null,
+  );
+  useEffect(() => {
+    if (speaker) setOpenTag(speaker);
+  }, [speaker]);
 
   useEffect(() => {
     if (!bible) void loadBible();

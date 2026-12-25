@@ -163,6 +163,7 @@ function ActiveProject() {
   const removeRecentProject = useRetrStore((s) => s.removeRecentProject);
   const createSession = useRetrStore((s) => s.createSession);
   const setBatchOpen = useRetrStore((s) => s.setBatchOpen);
+  const editor = useRetrStore((s) => s.uiMode === "workbench");
   const [open, setOpen] = useState(true);
 
   const children = useMemo(() => {
@@ -222,7 +223,8 @@ function ActiveProject() {
           ]}
         />
       </div>
-      {open && (
+      {open && editor && <ProjectFiles />}
+      {open && !editor && (
         <div role="group" aria-label={`Чаты ${project.name}`}>
           {main.map((s) => (
             <div key={s.id}>
@@ -247,6 +249,42 @@ function ActiveProject() {
         </div>
       )}
     </section>
+  );
+}
+
+/** В «Редакторе» на месте чатов стоят файлы проекта. */
+function ProjectFiles() {
+  const files = useRetrStore((s) => s.project?.files ?? []);
+  const selected = useRetrStore((s) => s.selectedFileId);
+  const searching = useRetrStore((s) => s.searchQuery.trim() !== "");
+  const selectFile = useRetrStore((s) => s.selectFile);
+  return (
+    <div role="group" aria-label="Файлы проекта">
+      <button
+        type="button"
+        className="chat-item is-all"
+        aria-current={(selected === null && !searching) || undefined}
+        onClick={() => void selectFile(null, undefined)}
+        data-testid="wb-file-all"
+      >
+        <span>Весь проект</span>
+      </button>
+      {files.map((f) => (
+        <button
+          key={f.id}
+          type="button"
+          className="file-item"
+          aria-current={(selected === f.id && !searching) || undefined}
+          title={f.dirty_export ? `${f.rel_tl_path}, ещё не записан в игру` : f.rel_tl_path}
+          onClick={() => void selectFile(f.id, undefined)}
+          data-testid={`wb-file-${f.id}`}
+        >
+          <span>{f.rel_tl_path}</span>
+          <small>{percent(f.progress) ?? 100}%</small>
+          <ProgressBar progress={f.progress} />
+        </button>
+      ))}
+    </div>
   );
 }
 

@@ -340,8 +340,7 @@ beforeEach(() => {
     entriesLoading: false,
     bulkActionBusy: false,
     selectedEntryId: null,
-    inspectorOpen: true,
-    rightPanelTab: "chat",
+    editorTool: "chat",
     stagedPreview: [],
     drafts: {},
     composerDrafts: {},
@@ -605,19 +604,11 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     fireEvent.click(screen.getByTestId("tool-panel-close"));
     expect(screen.queryByTestId("panel-subagents")).toBeNull();
 
-    // Switch to Workbench -> Subagents tab shares the same list and opens history in Workbench Chat tab
+    // The same chat is open in the editor, where a subagent's report cannot be answered either
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
-    await waitFor(() => expect(screen.getByTestId("workbench-view")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("wb-tab-subagents"));
-    const wbSubTab = screen.getByTestId("workbench-subagents-tab");
-    expect(within(wbSubTab).getByTestId("wb-subagents-row-11")).toBeInTheDocument();
-    expect(within(wbSubTab).queryByTestId("wb-subagents-row-20")).toBeNull();
-
-    // Selecting a subagent in Workbench opens its history in Workbench Chat with back-to-parent strip
-    fireEvent.click(within(wbSubTab).getByTestId("wb-subagents-open-11"));
-    await waitFor(() => expect(screen.getByTestId("workbench-chat-tab")).toBeInTheDocument());
-    expect(screen.getByTestId("wb-child-strip")).toBeInTheDocument();
-    expect(screen.getByTestId("wb-child-back-btn")).toHaveTextContent("Проверка терминов");
+    const editorChat = await screen.findByTestId("workbench-chat-tab");
+    expect(editorChat).toHaveTextContent("История сессии #12");
+    expect(editorChat).toHaveTextContent("Писать можно в основном чате");
 
     // Switching projects clears foreign subagents state
     apiMocks.retrListSessions.mockResolvedValue([mkSession({ id: 50, title: "Чат Beta" })]);
@@ -879,7 +870,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       fireEvent.click(screen.getByTestId("agent-child-back-btn"));
       await waitFor(() => expect(useRetrStore.getState().activeSessionId).toBe(1));
       fireEvent.click(screen.getByTestId("mode-tab-workbench"));
-      const wbTrigger = await screen.findByTestId("workbench-model-picker-trigger");
+      const wbTrigger = await screen.findByTestId("agent-model-picker-trigger");
       expect(wbTrigger.getAttribute("title")).toContain(longCliName);
       expect(wbTrigger.getAttribute("title")).toContain(longModelId);
     } finally {

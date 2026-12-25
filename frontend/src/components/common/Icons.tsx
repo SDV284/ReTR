@@ -285,3 +285,19 @@ export function IconSubagents({ size = 14, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconChevronLeft({ size = 12, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M9.8 4.2L6 8l3.8 3.8" />
+    </svg>
+  );
+}
+
+export function IconChevronRight({ size = 12, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M6.2 4.2L10 8l-3.8 3.8" />
+    </svg>
+  );
+}

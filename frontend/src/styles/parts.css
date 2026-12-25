@@ -429,6 +429,11 @@
   background: var(--s-cont);
 }
 
+.menu.is-up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
 .menu button {
   display: flex;
   align-items: center;
@@ -471,8 +476,9 @@
 
 .error-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 14px;
   padding: 9px 6px 9px 13px;
   border: 1px solid var(--outline);
@@ -485,7 +491,7 @@
 }
 
 .error-strip-text {
-  flex: 1;
+  flex: 1 1 150px;
   min-width: 0;
 }
 

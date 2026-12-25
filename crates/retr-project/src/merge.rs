@@ -405,7 +405,15 @@ impl ProjectDb {
         tx.execute(
             "INSERT INTO checkpoints (kind, label, run_id, created_at)
              VALUES ('entries', ?1, ?2, ?3)",
-            params![format!("Принята реплика #{entry_id}"), run_id, now],
+            params![
+                if mark_approved {
+                    "Утверждена реплика"
+                } else {
+                    "Реплика принята в черновик"
+                },
+                run_id,
+                now
+            ],
         )?;
         let cp_id = tx.last_insert_rowid();
 
@@ -649,23 +657,27 @@ impl ProjectDb {
             return Ok(report);
         }
 
-        let scope_label = match scope {
-            MergeScope::All => "проект".to_string(),
-            MergeScope::File { file_id } => format!("файл #{file_id}"),
-            MergeScope::Scene { scene_label, .. } => {
-                format!("метка {}", scene_label.as_deref().unwrap_or("не указана"))
-            }
-            MergeScope::StagedIds { .. } => "выборка".to_string(),
+        let action = match (mark_approved, clean_only) {
+            (true, _) => "Утверждено",
+            (false, true) => "Принято без замечаний",
+            (false, false) => "Принято в черновики",
         };
-        let label = format!(
-            "{} ({scope_label}, строк: {})",
-            match (mark_approved, clean_only) {
-                (true, _) => "Утверждено",
-                (false, true) => "Принято без замечаний",
-                (false, false) => "Принято",
+        let label = match scope {
+            MergeScope::All => format!("{action}: весь проект"),
+            MergeScope::File { file_id } => {
+                let path: String = tx.query_row(
+                    "SELECT rel_tl_path FROM files WHERE id = ?1",
+                    [file_id],
+                    |r| r.get(0),
+                )?;
+                format!("{action}: {path}")
+            }
+            MergeScope::Scene { scene_label, .. } => match scene_label {
+                Some(name) => format!("{action}: метка {name}"),
+                None => format!("{action}: реплики вне меток"),
             },
-            to_apply.len()
-        );
+            MergeScope::StagedIds { .. } => action.to_string(),
+        };
         let first_run_id = to_apply.first().and_then(|c| c.run_id);
         tx.execute(
             "INSERT INTO checkpoints (kind, label, run_id, created_at) VALUES ('entries', ?1, ?2, ?3)",

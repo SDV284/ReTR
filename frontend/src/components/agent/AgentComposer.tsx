@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { makeSessionStorageKey, useRetrStore } from "../../store/retr";
+import type { EntryRow } from "../../api/types";
+import {
+  entryToAttachment,
+  formatEntryContextLabel,
+  makeSessionStorageKey,
+  type SessionComposerAttachment,
+  useRetrStore,
+} from "../../store/retr";
 import { IconClose, IconSend } from "../common/Icons";
 import { ContextQuotaPopover } from "./ContextQuotaPopover";
 import { ModelPickerPopover } from "./ModelPickerPopover";
@@ -8,7 +15,16 @@ import { filterSlashCommands, type SlashCommandDef, SlashCommandMenu } from "./S
 export const COMPOSER_ID = "agent-ask";
 
 /** Поле ввода чата: текст и вложение помнятся для каждого чата отдельно. */
-export function AgentComposer({ canRetry }: { canRetry: boolean }) {
+export function AgentComposer({
+  canRetry,
+  entry = null,
+  compact = false,
+}: {
+  canRetry: boolean;
+  /** Выбранная в «Редакторе» реплика: уходит вместе с сообщением, если её не убрали. */
+  entry?: EntryRow | null;
+  compact?: boolean;
+}) {
   const project = useRetrStore((s) => s.project);
   const activeSessionId = useRetrStore((s) => s.activeSessionId);
   const streaming = useRetrStore((s) =>
@@ -29,8 +45,35 @@ export function AgentComposer({ canRetry }: { canRetry: boolean }) {
   // Пока чата нет, текст живёт здесь и не теряется.
   const [looseDraft, setLooseDraft] = useState("");
   const text = key ? storedDraft : looseDraft;
-  const setText = (next: string) => (key ? setDraft(key, next) : setLooseDraft(next));
-  const attached = storedAttach && !storedAttach.dismissed ? storedAttach : null;
+  const fromEntry = useMemo<SessionComposerAttachment | null>(
+    () =>
+      entry && {
+        attachment: entryToAttachment(entry),
+        label: formatEntryContextLabel(entry, project?.files),
+        dismissed: false,
+      },
+    [entry, project?.files],
+  );
+  const attached = storedAttach ? (storedAttach.dismissed ? null : storedAttach) : fromEntry;
+  const setText = (next: string) => {
+    if (!key) {
+      setLooseDraft(next);
+      return;
+    }
+    // Начали писать о реплике: она остаётся за этим чатом, даже если выбрать другую.
+    if (next.trim() && !storedAttach && fromEntry) setAttachment(key, fromEntry);
+    setDraft(key, next);
+  };
+
+  // В «Редакторе» начатое сообщение переходит к реплике, которую выбрали следующей.
+  const lastEntryId = useRef(entry?.id);
+  useEffect(() => {
+    if (!entry || lastEntryId.current === entry.id) return;
+    lastEntryId.current = entry.id;
+    if (key && fromEntry && !storedAttach?.dismissed && (storedAttach || text.trim())) {
+      setAttachment(key, fromEntry);
+    }
+  }, [entry, key, fromEntry, storedAttach, text, setAttachment]);
 
   const [slashIdx, setSlashIdx] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -80,7 +123,7 @@ export function AgentComposer({ canRetry }: { canRetry: boolean }) {
       setSlashIdx(0);
       setSlashDismissed(false);
     }
-    if (sentAttach?.attachment && now.composerAttachments[key] === sentAttach) {
+    if (sentAttach?.attachment && now.composerAttachments[key]?.label === sentAttach.label) {
       setAttachment(key, null);
     }
   };
@@ -113,7 +156,7 @@ export function AgentComposer({ canRetry }: { canRetry: boolean }) {
   const hasText = Boolean(text.trim());
 
   return (
-    <div className="ask-wrap" data-testid="agent-bottom-composer">
+    <div className="ask-wrap" data-testid={compact ? "editor-composer" : "agent-bottom-composer"}>
       <div className="ask">
         <SlashCommandMenu
           items={commands}
@@ -144,7 +187,9 @@ export function AgentComposer({ canRetry }: { canRetry: boolean }) {
               ? "Сначала откройте игру"
               : streaming
                 ? "Новое сообщение прервёт текущую работу"
-                : "Что делаем дальше?"
+                : entry
+                  ? `Спросить о реплике ${entry.order_index + 1}`
+                  : "Что делаем дальше?"
           }
           value={text}
           disabled={!project}
@@ -157,9 +202,9 @@ export function AgentComposer({ canRetry }: { canRetry: boolean }) {
           data-testid="agent-composer-input"
         />
         <div className="ask-bar">
-          <ModelPickerPopover preferredPlacement="top" testIdPrefix="agent-model-picker" />
+          <ModelPickerPopover preferredPlacement="top" testIdPrefix="agent-model-picker" compact={compact} />
           <span className="ask-gap" />
-          <ContextQuotaPopover testIdPrefix="composer-context" />
+          <ContextQuotaPopover testIdPrefix="composer-context" compact={compact} />
           {streaming && hasText && (
             <button
               type="button"

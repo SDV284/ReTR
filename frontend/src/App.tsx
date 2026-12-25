@@ -13,10 +13,10 @@ import { ProjectsSidebar } from "./components/agent/ProjectsSidebar";
 import { BibleDrawer } from "./components/bible/BibleEditor";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
 import { Toasts } from "./components/common/Toasts";
+import { EditorView } from "./components/editor/EditorView";
 import { HomePage } from "./components/home/HomePage";
 import { TitleBar } from "./components/shell/TitleBar";
-import { AgentTools } from "./components/tools/AgentTools";
-import { WorkbenchView } from "./components/workbench/WorkbenchView";
+import { AgentTools, EditorTools } from "./components/tools/ToolPanel";
 import { useHotkeys } from "./hooks/useHotkeys";
 import { countDirtyManualDrafts, isStartScreenVisible, useRetrStore } from "./store/retr";
 import { settingsRef, useSettingsStore } from "./store/settings";
@@ -244,14 +244,17 @@ export default function App() {
             aria-hidden={atStart || undefined}
             data-testid="retr-workspace"
           >
-            {uiMode === "agent" || !project ? (
+            <ProjectsSidebar />
+            {project && uiMode === "workbench" ? (
               <>
-                <ProjectsSidebar />
+                <EditorView />
+                {!toolsHidden && <EditorTools />}
+              </>
+            ) : (
+              <>
                 {batchOpen && project ? <BatchPage /> : <AgentView />}
                 {project && !toolsHidden && <AgentTools />}
               </>
-            ) : (
-              <WorkbenchView />
             )}
           </div>
         )}

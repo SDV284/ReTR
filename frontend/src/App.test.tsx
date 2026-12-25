@@ -5,7 +5,6 @@ import { onExitRequested } from "./api/events";
 import { IpcError } from "./api/ipc";
 import type { RetrProjectState, Settings } from "./api/types";
 import { useRetrStore } from "./store/retr";
-import { RewindStagedDialog } from "./components/agent/RewindStagedDialog";
 import { useSettingsStore } from "./store/settings";
 import { useUiStore } from "./store/ui";
 import { setPendingUpdateForTest, useUpdateStore } from "./updates";
@@ -457,8 +456,8 @@ beforeEach(() => {
     entriesLoading: false,
     bulkActionBusy: false,
     selectedEntryId: null,
-    inspectorOpen: true,
-    rightPanelTab: "chat",
+    editorTool: "chat",
+    bible: null,
     stagedPreview: [],
     drafts: {},
     composerDrafts: {},
@@ -624,12 +623,11 @@ describe("ReTR", () => {
     // Switch Agent -> Workbench directly via shared TitleBar tabs
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
     await waitFor(() => expect(screen.getByTestId("workbench-view")).toBeInTheDocument());
-    expect(screen.getByTestId("workbench-right-panel")).toBeInTheDocument();
     expect(screen.getByTestId("workbench-chat-tab")).toBeInTheDocument();
 
-    // Switch right panel to Inspector tab and back
-    fireEvent.click(screen.getByRole("tab", { name: "Инспектор" }));
-    expect(screen.getByTestId("workbench-inspector-tab")).toBeInTheDocument();
+    // Another tool replaces the chat
+    fireEvent.click(screen.getByTestId("tool-history"));
+    expect(screen.getByTestId("panel-history")).toBeInTheDocument();
   });
 
   it("lets the user pick Carbon/Index/Obsidian app icon, reset to theme, density, and theme Obsidian in tabbed Settings", async () => {
@@ -1906,7 +1904,8 @@ describe("ReTR", () => {
     // Wait for entries to load on Workbench switch, select Mira's entry & open Bible from TitleBar
     await waitFor(() => expect(useRetrStore.getState().entries.length).toBeGreaterThan(0));
     await useRetrStore.getState().selectEntry(101);
-    fireEvent.click(screen.getByTestId("titlebar-bible-btn"));
+    fireEvent.click(screen.getByTestId("tool-bible"));
+    fireEvent.click(await screen.findByRole("button", { name: "Изменить" }));
     await waitFor(() => expect(screen.getByTestId("bible-modal")).toBeInTheDocument());
     const styleField = screen.getByTestId("bible-char-style") as HTMLTextAreaElement;
     expect(styleField.value).toBe("Говорит коротко.");
@@ -1948,11 +1947,7 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("bible-close-btn"));
     await waitFor(() => expect(screen.queryByTestId("bible-modal")).toBeNull());
 
-    fireEvent.click(screen.getByRole("tab", { name: "Инспектор" }));
-    await waitFor(() => expect(screen.getByTestId("inspector-character-card")).toBeInTheDocument());
-    expect(screen.getByTestId("inspector-character-card").textContent).toContain(
-      "Говорит коротко и с иронией.",
-    );
+    expect(screen.getByTestId("panel-bible")).toHaveTextContent("Говорит коротко и с иронией.");
   });
 
   it("scopes Workbench bulk actions to visible search results (R5) and resets filters on Agent Review", async () => {
@@ -2009,13 +2004,15 @@ describe("ReTR", () => {
 
     // Search narrows bulk actions strictly to visible staged_ids via retrAcceptScope (NEVER retrAcceptSingle)
     await useRetrStore.getState().setSearchQuery("let it go");
-    await waitFor(() => expect(screen.getByTestId("wb-accept-clean-btn")).toBeInTheDocument());
-    expect(screen.getByTestId("wb-bulk-scope").textContent).toContain("Поиск «let it go»");
-    fireEvent.click(screen.getByTestId("wb-accept-clean-btn"));
+    await waitFor(() => expect(screen.getByTestId("wb-accept-all-btn")).toBeInTheDocument());
+    expect(screen.getByTestId("editor-scope")).toHaveTextContent("Поиск по проекту");
+    // Замечаний нет, поэтому второй кнопки «Только без замечаний» тоже нет
+    expect(screen.queryByTestId("wb-accept-clean-btn")).toBeNull();
+    fireEvent.click(screen.getByTestId("wb-accept-all-btn"));
     await waitFor(() =>
       expect(apiMocks.retrAcceptScope).toHaveBeenCalledWith(
         { kind: "staged_ids", staged_ids: [901] },
-        true,
+        false,
         false,
       ),
     );
@@ -2185,13 +2182,13 @@ describe("ReTR", () => {
     await waitFor(() => expect(screen.getByTestId("wb-accept-clean-btn")).toBeInTheDocument());
 
     // 1. Normal view: Clean = 1 (QA OK only, excludes warning/stale/competing), All = 2 (excludes stale & competing)
-    expect(screen.getByTestId("wb-accept-clean-btn")).toHaveTextContent("Чистые (1)");
-    expect(screen.getByTestId("wb-accept-all-btn")).toHaveTextContent("Принять все (2)");
+    expect(screen.getByTestId("wb-accept-clean-btn")).toHaveTextContent("Только без замечаний, 1");
+    expect(screen.getByTestId("wb-accept-all-btn")).toHaveTextContent("Принять все, 2");
 
-    // 2. Conflicts filter: both Accept Clean and Accept All MUST be disabled (0 eligible!)
-    fireEvent.click(screen.getByTestId("wb-filter-conflicts"));
-    await waitFor(() => expect(screen.getByTestId("wb-accept-all-btn")).toHaveTextContent("Принять все (0)"));
-    expect(screen.getByTestId("wb-accept-clean-btn")).toBeDisabled();
+    // 2. Conflicts filter: nothing can be accepted in bulk (0 eligible!)
+    fireEvent.click(screen.getByTestId("wb-filter-more"));
+    fireEvent.click(screen.getByTestId("wb-filter-more-conflicts"));
+    await waitFor(() => expect(screen.getByTestId("wb-accept-all-btn")).toHaveTextContent("Принять все, 0"));
     expect(screen.getByTestId("wb-accept-all-btn")).toBeDisabled();
 
     // 3. Search view: same counts, and double-click fires ONLY ONE retrAcceptScope (never retrAcceptSingle)
@@ -2200,8 +2197,8 @@ describe("ReTR", () => {
       () => new Promise((resolve) => { resolveAccept = resolve; }),
     );
     await useRetrStore.getState().setSearchQuery("line");
-    await waitFor(() => expect(screen.getByTestId("wb-accept-all-btn")).toHaveTextContent("Принять все (2)"));
-    expect(screen.getByTestId("wb-accept-clean-btn")).toHaveTextContent("Чистые (1)");
+    await waitFor(() => expect(screen.getByTestId("wb-accept-all-btn")).toHaveTextContent("Принять все, 2"));
+    expect(screen.getByTestId("wb-accept-clean-btn")).toHaveTextContent("Только без замечаний, 1");
 
     const acceptAllBtn = screen.getByTestId("wb-accept-all-btn");
     fireEvent.click(acceptAllBtn);
@@ -2223,9 +2220,12 @@ describe("ReTR", () => {
     await waitFor(() => expect(useRetrStore.getState().bulkActionBusy).toBe(false));
 
     // 4. Reject sends ONLY the exact confirmed staged_ids snapshot
-    fireEvent.click(screen.getByTestId("wb-reject-btn"));
+    fireEvent.click(screen.getByTestId("wb-bulk-menu"));
+    fireEvent.click(screen.getByTestId("wb-bulk-menu-reject"));
     await waitFor(() => expect(screen.getByText("Отклонить предложения?")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Отклонить (5)" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Отклонить" }),
+    );
     await waitFor(() =>
       expect(apiMocks.retrRejectScope).toHaveBeenCalledWith({
         kind: "staged_ids",
@@ -2312,10 +2312,6 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
     await waitFor(() => expect(screen.getByTestId("workbench-view")).toBeInTheDocument());
 
-    // No duplicate "Чистые → Draft" button inside the right panel!
-    const rightPanel = screen.getByTestId("workbench-right-panel");
-    expect(within(rightPanel).queryByText(/Чистые → Draft/)).toBeNull();
-
     // Select File A (slow), then immediately switch to File B (faster)
     fireEvent.click(screen.getByTestId("wb-file-1"));
     await waitFor(() => expect(screen.getByTestId("wb-loading-state")).toBeInTheDocument());
@@ -2324,13 +2320,14 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("wb-file-2"));
     await waitFor(() => expect(resolveB).toBeDefined());
     resolveB([rowB]);
-    await waitFor(() => expect(screen.getByTestId("wb-bulk-scope")).toHaveTextContent("fileB.rpy · 1"));
+    await waitFor(() => expect(screen.getByTestId("wb-bulk-scope")).toHaveTextContent("1 ждёт решения"));
 
     // Late out-of-order response for File A resolves AFTER File B -> MUST be ignored!
     resolveSlowA?.([rowA]);
     await new Promise((r) => setTimeout(r, 20));
     expect(useRetrStore.getState().entries.map((e) => e.id)).toEqual([402]);
-    expect(screen.getByTestId("wb-bulk-scope")).toHaveTextContent("fileB.rpy · 1");
+    expect(screen.getByTestId("editor-scope")).toHaveTextContent("fileB.rpy");
+    expect(screen.getByTestId("wb-bulk-scope")).toHaveTextContent("1 ждёт решения");
 
     // Switching back to File A with an error clears File B's stale rows and disables bulk actions
     apiMocks.retrQueryEntries.mockRejectedValueOnce(new Error("DB busy"));
@@ -2708,20 +2705,20 @@ describe("ReTR", () => {
 
     // Chat 1: select entry A, draft text
     await useRetrStore.getState().selectEntry(501);
-    await waitFor(() => expect(screen.getByTestId("wb-ctx-chip")).toHaveTextContent("@script.rpy #1 · mira"));
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 1"));
 
     // Switch to Chat 2, select entry B
     await useRetrStore.getState().selectSession(2);
     await useRetrStore.getState().selectEntry(502);
-    await waitFor(() => expect(screen.getByTestId("wb-ctx-chip")).toHaveTextContent("@script.rpy #2 · ren"));
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 2"));
 
     // Return to Chat 1 in Workbench -> STILL shows entry A (NOT entry B!)
     await useRetrStore.getState().selectSession(1);
-    await waitFor(() => expect(screen.getByTestId("wb-ctx-chip")).toHaveTextContent("@script.rpy #1 · mira"));
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 1"));
 
     // Switch to Agent mode -> STILL shows entry A and sends attachment A!
     fireEvent.click(screen.getByTestId("mode-tab-agent"));
-    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("@script.rpy #1 · mira"));
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 1"));
     fireEvent.click(screen.getByTestId("send-prompt-btn"));
     await waitFor(() =>
       expect(apiMocks.retrAgentSend).toHaveBeenCalledWith(
@@ -2737,14 +2734,14 @@ describe("ReTR", () => {
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
     await waitFor(() => expect(screen.getByTestId("workbench-view")).toBeInTheDocument());
     await useRetrStore.getState().selectEntry(501);
-    await waitFor(() => expect(screen.getByTestId("wb-ctx-chip-remove")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("wb-ctx-chip-remove"));
-    expect(screen.queryByTestId("wb-ctx-chip")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip-remove")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("agent-ctx-chip-remove"));
+    expect(screen.queryByTestId("agent-ctx-chip")).toBeNull();
 
     await useRetrStore.getState().selectSession(2);
     await useRetrStore.getState().selectEntry(502);
     await useRetrStore.getState().selectSession(1);
-    expect(screen.queryByTestId("wb-ctx-chip")).toBeNull();
+    expect(screen.queryByTestId("agent-ctx-chip")).toBeNull();
     fireEvent.click(screen.getByTestId("mode-tab-agent"));
     await waitFor(() => expect(screen.getByTestId("agent-view")).toBeInTheDocument());
     expect(screen.queryByTestId("agent-ctx-chip")).toBeNull();
@@ -2861,9 +2858,9 @@ describe("ReTR", () => {
     await Promise.resolve();
 
     // 2. Workbench Chat -> Inspector -> Chat WITHOUT reloading history: scroll after return MUST be saved and restored!
-    fireEvent.click(screen.getByRole("tab", { name: "Инспектор" }));
-    await waitFor(() => expect(screen.getByTestId("workbench-inspector-tab")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("tab", { name: "Чат" }));
+    fireEvent.click(screen.getByTestId("tool-history"));
+    expect(screen.queryByTestId("wb-chat-scroll")).toBeNull();
+    fireEvent.click(screen.getByTestId("tool-chat"));
     await waitFor(() => expect(screen.getByTestId("wb-chat-scroll").scrollTop).toBe(510));
     await Promise.resolve();
 
@@ -2872,21 +2869,21 @@ describe("ReTR", () => {
     fireEvent.scroll(wbFeed);
     expect(useRetrStore.getState().feedScrollByKey[storageKey]).toBe(375);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Инспектор" }));
-    await waitFor(() => expect(screen.getByTestId("workbench-inspector-tab")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("tab", { name: "Чат" }));
+    fireEvent.click(screen.getByTestId("tool-history"));
+    expect(screen.queryByTestId("wb-chat-scroll")).toBeNull();
+    fireEvent.click(screen.getByTestId("tool-chat"));
     await waitFor(() => expect(screen.getByTestId("wb-chat-scroll").scrollTop).toBe(375));
 
     // 3. Workbench chat: send with A, select B + type new text BEFORE send A resolves -> B & new text stay intact!
     await waitFor(() => expect(useRetrStore.getState().entries).toHaveLength(2));
     await useRetrStore.getState().selectEntry(601);
-    await waitFor(() => expect(screen.getByTestId("wb-ctx-chip")).toHaveTextContent("@script.rpy #1 · mira"));
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 1"));
 
     let resolveWbSendA!: () => void;
     apiMocks.retrAgentSend.mockImplementationOnce(
       () => new Promise<void>((resolve) => { resolveWbSendA = resolve; }),
     );
-    const wbTextarea = screen.getByPlaceholderText("Спросить агента или / для команд…") as HTMLTextAreaElement;
+    const wbTextarea = screen.getByTestId("agent-composer-input") as HTMLTextAreaElement;
     fireEvent.change(wbTextarea, { target: { value: "Запрос по A" } });
     fireEvent.keyDown(wbTextarea, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(resolveWbSendA).toBeDefined());
@@ -2894,20 +2891,24 @@ describe("ReTR", () => {
     // While send A is still pending, user switches attachment to B and writes a new draft
     await useRetrStore.getState().selectEntry(602);
     fireEvent.change(wbTextarea, { target: { value: "Новый текст про B" } });
-    await waitFor(() => expect(screen.getByTestId("wb-ctx-chip")).toHaveTextContent("@script.rpy #2 · ren"));
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 2"));
 
     // Resolve old send A -> B and "Новый текст про B" MUST NOT be cleared!
     resolveWbSendA();
     await waitFor(() => expect(apiMocks.retrAgentSend).toHaveBeenCalledTimes(1));
     await new Promise((r) => setTimeout(r, 10));
-    expect(screen.getByTestId("wb-ctx-chip")).toHaveTextContent("@script.rpy #2 · ren");
+    expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 2");
     expect(wbTextarea.value).toBe("Новый текст про B");
 
     // 4. Agent chat: send with A, change attachment to B + type new text BEFORE send A resolves -> B & new text stay intact!
     useRetrStore.setState({ streamingBySession: {} });
+    // Выбор реплики в «Редакторе» сам по себе чат «Агента» не трогает, только явное «Обсудить в чате»
     await useRetrStore.getState().selectEntry(601);
+    useRetrStore.getState().setComposerAttachment("c:/games/ddu-dev::russian::1", null);
     fireEvent.click(screen.getByTestId("mode-tab-agent"));
-    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("@script.rpy #1 · mira"));
+    await screen.findByTestId("agent-view");
+    useRetrStore.getState().attachEntryToActiveSession(entryA);
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 1"));
 
     let resolveAgentSendA!: () => void;
     apiMocks.retrAgentSend.mockImplementationOnce(
@@ -2921,13 +2922,13 @@ describe("ReTR", () => {
     // While Agent send A is still pending, session attachment changes to B and user types a new draft
     useRetrStore.getState().attachEntryToActiveSession(entryB);
     fireEvent.change(agentComposer, { target: { value: "Agent новый текст B" } });
-    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("@script.rpy #2 · ren"));
+    await waitFor(() => expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 2"));
 
     // Resolve old send A -> B and "Agent новый текст B" MUST NOT be cleared!
     resolveAgentSendA();
     await waitFor(() => expect(apiMocks.retrAgentSend).toHaveBeenCalledTimes(2));
     await new Promise((r) => setTimeout(r, 10));
-    expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("@script.rpy #2 · ren");
+    expect(screen.getByTestId("agent-ctx-chip")).toHaveTextContent("script.rpy, реплика 2");
     expect(agentComposer.value).toBe("Agent новый текст B");
   });
 
@@ -3317,7 +3318,7 @@ describe("ReTR", () => {
       const ta = screen.getByLabelText("Перевод реплики #1") as HTMLTextAreaElement;
       fireEvent.change(ta, { target: { value: "Пойдём! (черновик)" } });
 
-      fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
+      act(() => useRetrStore.getState().setBibleDrawerOpen(true));
       await waitFor(() => expect(screen.getByTestId("bible-modal")).toBeInTheDocument());
       expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
       // TitleBar must stay interactive while a modal is open
@@ -3343,30 +3344,5 @@ describe("ReTR", () => {
       if (origOffsetH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetH);
       if (origClientH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientH);
     }
-  });
-
-  it("closes RewindStagedDialog on Escape and traps focus on its dialog card", () => {
-    const onConfirm = vi.fn();
-    const onCancel = vi.fn();
-    render(
-      <RewindStagedDialog
-        pending={{
-          mode: "edit",
-          sessionId: 1,
-          messageId: 10,
-          newContent: "updated",
-          preview: {
-            deleted_messages_count: 2,
-            pending_staged_count: 3,
-            affected_run_ids: [1],
-          },
-        }}
-        onConfirm={onConfirm}
-        onCancel={onCancel}
-      />,
-    );
-    expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

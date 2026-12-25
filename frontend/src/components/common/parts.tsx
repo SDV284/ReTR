@@ -1,6 +1,6 @@
 /** Общие элементы нового интерфейса: строки настроек, меню, полосы прогресса и ошибок. */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { LineProgress } from "../../api/types";
 import { IconAlert, IconClose, IconMore } from "./Icons";
 
@@ -162,19 +162,39 @@ export interface MenuItem {
   run: () => void;
 }
 
+/** Нижний край области, в которой меню видно целиком. */
+function visibleBottom(el: HTMLElement): number {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (getComputedStyle(p).overflowY !== "visible") {
+      return Math.min(window.innerHeight, p.getBoundingClientRect().bottom);
+    }
+  }
+  return window.innerHeight;
+}
+
 /** Кнопка «···» со списком действий: стрелки, Escape и клик мимо закрывают его как обычно. */
 export function ActionMenu({
   label,
   items,
   testId,
+  trigger: triggerContent,
 }: {
   label: string;
   items: MenuItem[];
   testId?: string;
+  /** Подпись вместо «···». */
+  trigger?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLSpanElement>(null);
+  const [up, setUp] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = open ? menu.current : null;
+    setUp(el !== null && el.getBoundingClientRect().bottom > visibleBottom(el));
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -217,10 +237,10 @@ export function ActionMenu({
         onClick={() => setOpen((v) => !v)}
         data-testid={testId}
       >
-        <IconMore size={16} />
+        {triggerContent ?? <IconMore size={16} />}
       </button>
       {open && (
-        <span className="menu" role="menu" aria-label={label}>
+        <span ref={menu} className={`menu ${up ? "is-up" : ""}`} role="menu" aria-label={label}>
           {items.map((item) => (
             <button
               key={item.id}

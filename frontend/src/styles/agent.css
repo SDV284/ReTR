@@ -263,6 +263,12 @@
   background: var(--s-high);
 }
 
+.batch-line > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .batch-line .workbar {
   grid-column: 1 / -1;
   height: 5px;
@@ -840,19 +846,22 @@ button.decision-row:hover {
   margin-top: 12px;
 }
 
-.decision del {
+.decision del,
+.line del {
   color: var(--text-dim);
   text-decoration-thickness: 1px;
 }
 
-.decision ins {
+.decision ins,
+.line ins {
   padding-bottom: 4px;
   background: var(--hatch) 0 100% / 100% 4px no-repeat;
   font-weight: 600;
   text-decoration: none;
 }
 
-.decision del + ins {
+.decision del + ins,
+.line del + ins {
   margin-left: 0.28em;
 }
 

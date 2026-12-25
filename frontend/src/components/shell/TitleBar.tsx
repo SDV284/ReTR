@@ -3,7 +3,6 @@ import { countDirtyManualDrafts, isStartScreenVisible, useRetrStore } from "../.
 import { useUpdateStore } from "../../updates";
 import { Wordmark } from "../brand/Wordmark";
 import {
-  IconBook,
   IconClose,
   IconMaximize,
   IconMinimize,
@@ -25,10 +24,8 @@ function safeWindowCall(fn: (win: ReturnType<typeof getCurrentWindow>) => Promis
 export function TitleBar() {
   const uiMode = useRetrStore((s) => s.uiMode);
   const sidebarCollapsed = useRetrStore((s) => s.sidebarCollapsed);
-  const bibleDrawerOpen = useRetrStore((s) => s.bibleDrawerOpen);
   const project = useRetrStore((s) => s.project);
   const atStart = useRetrStore(isStartScreenVisible);
-  const selectedEntryId = useRetrStore((s) => s.selectedEntryId);
   const entries = useRetrStore((s) => s.entries);
   const drafts = useRetrStore((s) => s.drafts);
   const pendingDraftSavesCount = useRetrStore((s) => s.pendingDraftSavesCount);
@@ -38,7 +35,6 @@ export function TitleBar() {
   const returnToWork = useRetrStore((s) => s.returnToWork);
   const enterWithoutProject = useRetrStore((s) => s.enterWithoutProject);
   const toggleSidebarCollapsed = useRetrStore((s) => s.toggleSidebarCollapsed);
-  const setBibleDrawerOpen = useRetrStore((s) => s.setBibleDrawerOpen);
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
   const toolsHidden = useRetrStore((s) => s.toolsHidden);
   const toggleTools = useRetrStore((s) => s.toggleTools);
@@ -49,14 +45,6 @@ export function TitleBar() {
   const dirtyCount = project?.overview.dirty_files_count ?? 0;
   const unsavedDraftsCount = countDirtyManualDrafts({ drafts, entries });
   const hasUnsyncedWork = dirtyCount > 0 || unsavedDraftsCount > 0 || pendingDraftSavesCount > 0;
-
-  const handleOpenBible = () => {
-    const speaker =
-      uiMode === "workbench" && selectedEntryId !== null
-        ? (entries.find((e) => e.id === selectedEntryId)?.speaker_tag ?? null)
-        : null;
-    setBibleDrawerOpen(!bibleDrawerOpen, speaker);
-  };
 
   const screen = atStart ? "home" : uiMode;
   const openWork = (mode: "agent" | "workbench") => {
@@ -135,20 +123,6 @@ export function TitleBar() {
       <div className="tb-right" data-tauri-drag-region>
         {!atStart && project && (
           <>
-            {uiMode === "workbench" && (
-              <button
-                type="button"
-                className={`tb-tool-btn ${bibleDrawerOpen ? "active" : ""}`}
-                onClick={handleOpenBible}
-                title="Библия перевода (Ctrl+B)"
-                aria-label="Библия перевода"
-                data-testid="titlebar-bible-btn"
-              >
-                <IconBook size={16} />
-                <span className="tb-tool-label is-minor">Библия</span>
-              </button>
-            )}
-
             <button
               type="button"
               className={`tb-tool-btn ${hasUnsyncedWork ? "has-dirty" : ""}`}
@@ -184,7 +158,7 @@ export function TitleBar() {
           </button>
         )}
 
-        {!atStart && project && uiMode === "agent" && (
+        {!atStart && project && (
           <button
             type="button"
             className="tb-tool-btn"
