@@ -8,6 +8,7 @@ pub mod keystore;
 pub mod prepare;
 pub mod settings;
 pub mod sidecar;
+pub mod turns;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -49,8 +50,8 @@ pub struct AppState {
     pub retr: Mutex<Option<commands::retr::ActiveRetrProject>>,
     /// Монотонный счётчик переключений проекта/языка для защиты от гонки `retr_open_project`.
     pub open_epoch: AtomicU64,
-    /// Токены отмены активных чат-сессий агента, изолированные по `(db_scope_key, session_id)`.
-    pub chat_cancels: Mutex<HashMap<(PathBuf, i64), tokio_util::sync::CancellationToken>>,
+    /// Выполняющиеся ходы чат-сессий агента, изолированные по `(db_scope_key, session_id)`.
+    pub chat_turns: turns::ChatTurns,
     /// Токены отмены активных задач BatchEngine, изолированные по `(db_scope_key, job_id)`.
     pub batch_cancels: Mutex<HashMap<(PathBuf, i64), tokio_util::sync::CancellationToken>>,
     /// Токены отмены активных процессов входа в аккаунт внешних CLI harness'ов.
@@ -87,7 +88,7 @@ impl AppState {
             jobs: Mutex::new(jobs::JobRegistry::new()),
             retr: Mutex::new(None),
             open_epoch: AtomicU64::new(0),
-            chat_cancels: Mutex::new(HashMap::new()),
+            chat_turns: turns::ChatTurns::default(),
             batch_cancels: Mutex::new(HashMap::new()),
             harness_auth_cancels: Mutex::new(HashMap::new()),
             harness_auth_inputs: Mutex::new(HashMap::new()),
@@ -244,7 +245,7 @@ pub fn compute_exit_guard(state: &AppState) -> ExitRequestedPayload {
         .and_then(|proj| proj.db.overview().ok())
         .map(|ov| ov.dirty_files_count)
         .unwrap_or(0);
-    let active_jobs = lock(&state.chat_cancels).len() + lock(&state.batch_cancels).len();
+    let active_jobs = state.chat_turns.active_count() + lock(&state.batch_cancels).len();
     let unsaved_drafts = state.unsaved_drafts.load(Ordering::SeqCst);
     let pending_saves = state.pending_saves.load(Ordering::SeqCst);
     ExitRequestedPayload {

@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::AppError;
 use crate::keystore::mask_key_tail;
+use crate::turns::PREVIOUS_TURN_TIMEOUT;
 use crate::{db_scope_key, lock, AppState};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1275,9 +1276,7 @@ pub async fn retr_delete_session(
         .ok_or_else(|| AppError::NotFound("no active ReTR project".into()))?;
     ensure_expected_project(proj, expected_project_key.as_deref())?;
     let scope_key = (db_scope_key(&proj.db_path), session_id);
-    if let Some(tok) = lock(&state.chat_cancels).remove(&scope_key) {
-        tok.cancel();
-    }
+    state.chat_turns.cancel(&scope_key);
     Ok(proj.db.delete_chat_session(session_id)?)
 }
 
@@ -1334,9 +1333,7 @@ pub async fn retr_delete_chat_message(
         .ok_or_else(|| AppError::NotFound("no active ReTR project".into()))?;
     ensure_expected_project(proj, expected_project_key.as_deref())?;
     let scope_key = (db_scope_key(&proj.db_path), session_id);
-    if let Some(tok) = lock(&state.chat_cancels).remove(&scope_key) {
-        tok.cancel();
-    }
+    state.chat_turns.cancel(&scope_key);
     Ok(proj
         .db
         .delete_chat_message_from(session_id, message_id, discard_staged)?)
@@ -1367,9 +1364,7 @@ pub async fn retr_edit_chat_message<R: Runtime>(
             .ok_or_else(|| AppError::NotFound("no active ReTR project".into()))?;
         ensure_expected_project(proj, expected_project_key.as_deref())?;
         let scope_key = (db_scope_key(&proj.db_path), session_id);
-        if let Some(tok) = lock(&state.chat_cancels).remove(&scope_key) {
-            tok.cancel();
-        }
+        state.chat_turns.cancel(&scope_key);
         let ctx = ActiveProjectContext {
             db_path: proj.db_path.clone(),
             game_root: proj.game_root.to_string_lossy().into_owned(),
@@ -1664,7 +1659,7 @@ fn build_subagent_trigger<R: Runtime>(
             cancel_parent_for_sync.child_token()
         };
         let cancel_key = (db_scope_key(&ctx.db_path), child_session.id);
-        lock(&st.chat_cancels).insert(cancel_key.clone(), child_cancel.clone());
+        let child_turn = st.chat_turns.begin(cancel_key, child_cancel.clone());
 
         let (child_tx, mut child_rx) = mpsc::channel::<AgentEvent>(128);
         let app_child_emit = app_sub.clone();
@@ -1738,11 +1733,9 @@ fn build_subagent_trigger<R: Runtime>(
         };
 
         if req.background {
-            let app_bg_done = app_sub.clone();
             tauri::async_runtime::spawn(async move {
+                let _turn = child_turn;
                 let _ = fut.await;
-                let st_done = app_bg_done.state::<AppState>();
-                lock(&st_done.chat_cancels).remove(&cancel_key);
             });
 
             let mut out = serde_json::json!({
@@ -1763,7 +1756,7 @@ fn build_subagent_trigger<R: Runtime>(
 
         let handle = tokio::runtime::Handle::current();
         let child_result = handle.block_on(fut);
-        lock(&st.chat_cancels).remove(&cancel_key);
+        drop(child_turn);
         let final_text = child_result.map_err(|e| e.to_string())?;
 
         let mut out = serde_json::json!({
@@ -1804,12 +1797,7 @@ fn cancel_session_state<R: Runtime>(
     }
 
     let cancel_key = (db_scope_key(&ctx.db_path), session_id);
-    let was_running = if let Some(tok) = lock(&state.chat_cancels).remove(&cancel_key) {
-        tok.cancel();
-        true
-    } else {
-        false
-    };
+    let was_running = state.chat_turns.cancel(&cancel_key);
 
     let should_sync = was_running || sess.status == "running";
     let next_status = if should_sync {
@@ -1887,13 +1875,9 @@ fn spawn_chat_turn<R: Runtime>(
 
     // Отменяем предыдущий незавершённый ход в этой же сессии (в пределах той же БД), если он был.
     let cancel = CancellationToken::new();
-    let cancel_key = (db_scope_key(&ctx.db_path), session_id);
-    {
-        let mut cancels = lock(&state.chat_cancels);
-        if let Some(prev) = cancels.insert(cancel_key.clone(), cancel.clone()) {
-            prev.cancel();
-        }
-    }
+    let mut turn = state
+        .chat_turns
+        .begin((db_scope_key(&ctx.db_path), session_id), cancel.clone());
 
     let (tx, mut rx) = mpsc::channel::<AgentEvent>(128);
     let app_emit = app.clone();
@@ -1928,9 +1912,9 @@ fn spawn_chat_turn<R: Runtime>(
             .with_subagent_trigger(subagent_trigger)
             .with_subagent_cancel(subagent_cancel),
     );
-    let app_done = app.clone();
     let db_path = ctx.db_path;
     tauri::async_runtime::spawn(async move {
+        turn.wait_previous(PREVIOUS_TURN_TIMEOUT).await;
         let _ = BuiltinApiDriver::run_chat_turn_with_config(
             &db_path,
             mcp,
@@ -1946,8 +1930,7 @@ fn spawn_chat_turn<R: Runtime>(
             cancel,
         )
         .await;
-        let st = app_done.state::<AppState>();
-        lock(&st.chat_cancels).remove(&cancel_key);
+        drop(turn);
     });
     Ok(())
 }
@@ -1990,13 +1973,9 @@ fn spawn_harness_chat_turn<R: Runtime>(
     };
 
     let cancel = CancellationToken::new();
-    let cancel_key = (db_scope_key(&ctx.db_path), session_id);
-    {
-        let mut cancels = lock(&state.chat_cancels);
-        if let Some(prev) = cancels.insert(cancel_key.clone(), cancel.clone()) {
-            prev.cancel();
-        }
-    }
+    let mut turn = state
+        .chat_turns
+        .begin((db_scope_key(&ctx.db_path), session_id), cancel.clone());
 
     let (tx, mut rx) = mpsc::channel::<AgentEvent>(128);
     let app_emit = app.clone();
@@ -2031,10 +2010,10 @@ fn spawn_harness_chat_turn<R: Runtime>(
             .with_subagent_trigger(subagent_trigger)
             .with_subagent_cancel(subagent_cancel),
     );
-    let app_done = app.clone();
     let db_path = ctx.db_path;
     let tl_dir = ctx.tl_dir;
     tauri::async_runtime::spawn(async move {
+        turn.wait_previous(PREVIOUS_TURN_TIMEOUT).await;
         let _ = ExternalHarnessRunner::run_chat_turn(
             &db_path,
             Some(&tl_dir),
@@ -2051,8 +2030,7 @@ fn spawn_harness_chat_turn<R: Runtime>(
             cancel,
         )
         .await;
-        let st = app_done.state::<AppState>();
-        lock(&st.chat_cancels).remove(&cancel_key);
+        drop(turn);
     });
     Ok(())
 }

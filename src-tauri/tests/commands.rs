@@ -1084,3 +1084,186 @@ fn retr_legacy_beta1_migration_language_isolation_and_batch_restart_recovery_ipc
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Ждёт выполнения условия не дольше 15 секунд.
+fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !ready() {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Проект с одной строкой и чатом. Возвращает приложение, окно, корень игры и id чата.
+fn app_with_chat(dir: &std::path::Path) -> (MockApp, MockWebview, i64) {
+    let game_root = dir.join("vn_game");
+    let tl_dir = game_root.join("game/tl/russian");
+    std::fs::create_dir_all(&tl_dir).unwrap();
+    std::fs::write(
+        tl_dir.join("script.rpy"),
+        "translate russian strings:\n\n    old \"Save\"\n    new \"\"\n",
+    )
+    .unwrap();
+    let (app, webview) = build_app_memory_keys(Some(dir.join("cfg")));
+    let _: Value = invoke_ok(
+        &webview,
+        "retr_open_project",
+        json!({ "game_root": game_root.to_string_lossy(), "target_lang": "russian" }),
+    );
+    let session: Value = invoke_ok(&webview, "retr_create_session", json!({ "title": "Чат" }));
+    let session_id = session["id"].as_i64().unwrap();
+    (app, webview, session_id)
+}
+
+fn session_status(webview: &MockWebview, session_id: i64) -> String {
+    let list: Value = invoke_ok(webview, "retr_list_sessions", Value::Null);
+    let session = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == session_id)
+        .unwrap();
+    session["status"].as_str().unwrap().to_string()
+}
+
+fn message_texts(webview: &MockWebview, session_id: i64) -> Vec<String> {
+    let list: Value = invoke_ok(
+        webview,
+        "retr_list_messages",
+        json!({ "session_id": session_id }),
+    );
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["content"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn stop_works_on_a_turn_that_replaced_a_running_one() {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    // Сервер принимает запрос и молчит: ход «работает», пока его не остановят.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (opened, closed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (srv_opened, srv_closed) = (opened.clone(), closed.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            srv_opened.fetch_add(1, Ordering::SeqCst);
+            let done = srv_closed.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while matches!(stream.read(&mut buf), Ok(n) if n > 0) {}
+                done.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+    });
+
+    let dir = temp_dir("replace-turn");
+    let (app, webview, session_id) = app_with_chat(&dir);
+    let _: Value = invoke_ok(
+        &webview,
+        "retr_endpoint_upsert",
+        json!({
+            "endpoint": {
+                "id": "local",
+                "name": "Local",
+                "protocol": "open_ai_compat",
+                "base_url": format!("http://127.0.0.1:{port}/v1"),
+                "default_model": "test-model",
+                "reasoning": "auto",
+                "max_concurrency": 2,
+                "request_delay_ms": 0
+            },
+            "api_key": "sk-test"
+        }),
+    );
+    let send = |prompt: &str| {
+        let _: Value = invoke_ok(
+            &webview,
+            "retr_agent_send",
+            json!({ "session_id": session_id, "prompt": prompt, "endpoint_id": "local" }),
+        );
+    };
+
+    send("Первое");
+    wait_until("first request", || opened.load(Ordering::SeqCst) == 1);
+    send("Второе");
+    wait_until("second request", || opened.load(Ordering::SeqCst) == 2);
+
+    // Старый ход уже завершён и не тронул ни статус, ни запись нового.
+    assert_eq!(closed.load(Ordering::SeqCst), 1);
+    assert_eq!(session_status(&webview, session_id), "running");
+    assert_eq!(app.state::<AppState>().chat_turns.active_count(), 1);
+    assert_eq!(
+        retr_app_lib::compute_exit_guard(&app.state::<AppState>()).active_jobs,
+        1
+    );
+
+    let stopped: bool = invoke_ok(
+        &webview,
+        "retr_agent_cancel",
+        json!({ "session_id": session_id }),
+    );
+    assert!(stopped);
+    wait_until("second request aborted", || {
+        closed.load(Ordering::SeqCst) == 2
+    });
+    wait_until("chat is idle", || {
+        session_status(&webview, session_id) == "idle"
+    });
+    assert_eq!(message_texts(&webview, session_id), ["Первое", "Второе"]);
+    assert_eq!(app.state::<AppState>().chat_turns.active_count(), 0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn external_turn_waits_for_the_previous_one_and_stops_before_launch() {
+    let dir = temp_dir("external-turn");
+    let (app, webview, session_id) = app_with_chat(&dir);
+    let _: Value = invoke_ok(
+        &webview,
+        "settings_set",
+        json!({ "patch": { "external_harnesses": retr_agent::default_harness_profiles() } }),
+    );
+
+    // Предыдущий ход остановлен, но ещё закрывается.
+    let state = app.state::<AppState>();
+    let db_path = dir.join("vn_game/.retr/langs/russian/project.db");
+    assert!(db_path.is_file());
+    let key = (retr_app_lib::db_scope_key(&db_path), session_id);
+    let closing = state
+        .chat_turns
+        .begin(key.clone(), tokio_util::sync::CancellationToken::new());
+    assert!(state.chat_turns.cancel(&key));
+
+    let _: Value = invoke_ok(
+        &webview,
+        "retr_agent_send",
+        json!({ "session_id": session_id, "prompt": "Новое", "harness_id": "codex" }),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(message_texts(&webview, session_id).is_empty());
+    assert_eq!(state.chat_turns.active_count(), 1);
+
+    // Остановка во время ожидания: сообщение сохраняется, но внешняя программа не запускается.
+    let stopped: bool = invoke_ok(
+        &webview,
+        "retr_agent_cancel",
+        json!({ "session_id": session_id }),
+    );
+    assert!(stopped);
+    drop(closing);
+    wait_until("message saved", || {
+        message_texts(&webview, session_id) == ["Новое"]
+    });
+    wait_until("chat is idle", || {
+        session_status(&webview, session_id) == "idle"
+    });
+    assert_eq!(message_texts(&webview, session_id), ["Новое"]);
+    std::fs::remove_dir_all(&dir).ok();
+}

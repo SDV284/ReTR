@@ -368,24 +368,29 @@ impl ExternalHarnessRunner {
             .map(|d| detect_unauthorized_disk_edits(db_path, d))
             .unwrap_or_default();
 
-        let res = Self::run_single_prompt(
-            db_path,
-            mcp,
-            &profile,
-            if model_name.is_empty() {
-                None
-            } else {
-                Some(model_name.as_str())
-            },
-            reasoning,
-            session_id,
-            Some(run_id),
-            prev_external_sid.as_deref(),
-            &prompt,
-            &events_tx,
-            cancel,
-        )
-        .await;
+        // Ход могли остановить, пока он ждал завершения предыдущего: тогда CLI не запускаем.
+        let res = if cancel.is_cancelled() {
+            Err(AgentError::Cancelled)
+        } else {
+            Self::run_single_prompt(
+                db_path,
+                mcp,
+                &profile,
+                if model_name.is_empty() {
+                    None
+                } else {
+                    Some(model_name.as_str())
+                },
+                reasoning,
+                session_id,
+                Some(run_id),
+                prev_external_sid.as_deref(),
+                &prompt,
+                &events_tx,
+                cancel,
+            )
+            .await
+        };
 
         // Слой 4 изоляции: проверяем при любом исходе — отменённый или упавший harness
         // тоже мог успеть изменить файлы.
