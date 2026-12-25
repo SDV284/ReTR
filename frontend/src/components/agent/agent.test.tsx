@@ -5,6 +5,7 @@ import { useRetrStore } from "../../store/retr";
 import { useUiStore } from "../../store/ui";
 import { IssuesPanel } from "../tools/IssuesPanel";
 import { MapPanel } from "../tools/MapPanel";
+import { AgentTimeline, groupStreamBlocks } from "./AgentTimelineBlocks";
 import { DecisionCard } from "./DecisionCard";
 import { UserMessage } from "./UserMessage";
 
@@ -205,5 +206,38 @@ describe("IssuesPanel", () => {
         pattern_type: "always",
       }),
     );
+  });
+});
+
+describe("work log", () => {
+  it("opens a step and goes to a proposed reply", () => {
+    const jumpToEntry = vi.fn();
+    useRetrStore.setState({ jumpToEntry });
+    const blocks = groupStreamBlocks([
+      { type: "reasoning", text: "Думаю", ms: 12_400 },
+      {
+        type: "tool",
+        id: "a",
+        name: "stage_edits",
+        ok: true,
+        summary: "ok",
+        ms: 900,
+        info: {
+          file: "script.rpy",
+          count: 1,
+          rows: [{ entry_id: 5, file_id: 1, n: 5, original: "Again.", text: "Опять." }],
+        },
+      },
+      { type: "text", text: "Готово." },
+    ]);
+    render(<AgentTimeline segments={blocks} durationMs={13_300} />);
+    fireEvent.click(screen.getByTestId("agent-steps-summary"));
+    expect(screen.getByTestId("agent-reasoning-block")).toHaveTextContent("12 с");
+    const step = screen.getByRole("button", { name: /Предложил перевод/ });
+    expect(step).toHaveTextContent("1 реплика, script.rpy");
+    expect(step).toHaveTextContent("0,9 с");
+    fireEvent.click(step);
+    fireEvent.click(screen.getByRole("button", { name: /Опять/ }));
+    expect(jumpToEntry).toHaveBeenCalledWith(1, 5, "all");
   });
 });

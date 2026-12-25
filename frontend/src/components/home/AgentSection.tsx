@@ -43,6 +43,34 @@ function matchHarnessSlotModel(
   return null;
 }
 
+interface SlotDef {
+  key: "subagent_fast_slot" | "subagent_strong_slot" | "session_title_slot";
+  title: string;
+  desc: string;
+  /** Подпись, если подключение не выбрано. По умолчанию «Как в чате». */
+  auto?: string;
+}
+
+const SUBAGENT_SLOTS: ReadonlyArray<SlotDef> = [
+  {
+    key: "subagent_fast_slot",
+    title: "Быстрая модель",
+    desc: "Простые задачи и пакетный перевод",
+  },
+  {
+    key: "subagent_strong_slot",
+    title: "Сильная модель",
+    desc: "Сложные места, Библия и вычитка",
+  },
+];
+
+const TITLE_SLOT: SlotDef = {
+  key: "session_title_slot",
+  title: "Модель для названий",
+  desc: "По умолчанию самая лёгкая модель подключения, в котором идёт чат",
+  auto: "Авто",
+};
+
 export function AgentSection({ settings }: { settings: Settings }) {
   const endpoints = useRetrStore((s) => s.endpoints);
   const endpointModels = useRetrStore((s) => s.endpointModels);
@@ -59,6 +87,7 @@ export function AgentSection({ settings }: { settings: Settings }) {
     const slotHarnessIds = [
       settings.subagent_fast_slot?.harness_id,
       settings.subagent_strong_slot?.harness_id,
+      settings.session_title_slot?.harness_id,
     ].filter((id): id is string => Boolean(id));
     for (const hid of slotHarnessIds) {
       const h = harnesses.find((x) => x.id === hid);
@@ -87,10 +116,251 @@ export function AgentSection({ settings }: { settings: Settings }) {
   };
   const autoCompact = settings.auto_compact_enabled ?? true;
 
+  const slotRow = (slotDef: SlotDef) => {
+    const slot: ModelSlot = settings[slotDef.key] ?? {};
+    const slotHarness = slot.harness_id
+      ? (harnesses.find((h) => h.id === slot.harness_id) ?? null)
+      : null;
+    const slotEp =
+      !slotHarness && slot.endpoint_id
+        ? (endpoints.find((e) => e.id === slot.endpoint_id) ?? null)
+        : null;
+    const providerValue = slotHarness
+      ? `harness:${slotHarness.id}`
+      : slotEp
+        ? `ep:${slotEp.id}`
+        : "";
+
+    const slotApiModels = slotEp
+      ? buildModelOptions(
+          slotEp.protocol,
+          endpointModels[slotEp.id],
+          slot.model ?? "",
+          slotEp.default_model,
+        )
+      : [];
+
+    const hModels: HarnessModelInfo[] = slotHarness
+      ? (harnessModels[slotHarness.id] ?? [])
+      : [];
+    const hModelsLoading = slotHarness ? Boolean(harnessModelsLoading[slotHarness.id]) : false;
+    const matchedHarnessModel = slotHarness
+      ? matchHarnessSlotModel(hModels, slot.model || slotHarness.default_model)
+      : null;
+    const activeHarnessModelValue = matchedHarnessModel
+      ? matchedHarnessModel.model.id
+      : (slot.model ?? "");
+    const harnessHasVariantIds = Boolean(
+      matchedHarnessModel?.model.reasoning_levels?.some((r) => r.model_id_override),
+    );
+    const slotReasoningOptions: ReadonlyArray<{
+      value: ReasoningMode;
+      label: string;
+      modelIdOverride?: string | null;
+    }> =
+      slotHarness && matchedHarnessModel?.model.reasoning_levels?.length
+        ? matchedHarnessModel.model.reasoning_levels.map((r) => ({
+            value: r.value,
+            label: REASONING_LABELS[r.value] || r.value,
+            modelIdOverride: r.model_id_override,
+          }))
+        : ALL_SLOT_REASONING_MODES.map((m) => ({
+            value: m,
+            label: REASONING_LABELS[m],
+          }));
+    const effectiveReasoningValue: string = harnessHasVariantIds
+      ? (matchedHarnessModel?.variantReasoning ?? slot.reasoning ?? "")
+      : (slot.reasoning ?? "");
+
+    const updateSlot = (patch: Partial<ModelSlot>) => {
+      const next: ModelSlot = {
+        harness_id: slot.harness_id ?? null,
+        endpoint_id: slot.endpoint_id ?? null,
+        model: slot.model ?? null,
+        reasoning: slot.reasoning ?? null,
+        ...patch,
+      };
+      void setPatch({ [slotDef.key]: next });
+    };
+    return (
+      <div key={slotDef.key} className="model-slot" data-testid={`settings-${slotDef.key}`}>
+        <span className="row-text">
+          {slotDef.title}
+          <small>{slotDef.desc}</small>
+        </span>
+        <div className="model-slot-fields">
+          <select
+            className="input"
+            value={providerValue}
+            onChange={(e) => {
+              const raw = e.target.value;
+              if (!raw) {
+                updateSlot({
+                  harness_id: null,
+                  endpoint_id: null,
+                  model: null,
+                  reasoning: null,
+                });
+                return;
+              }
+              if (raw.startsWith("harness:")) {
+                const hid = raw.slice("harness:".length);
+                const nextH = harnesses.find((x) => x.id === hid) ?? null;
+                if (
+                  nextH?.installed &&
+                  nextH.supports_model_listing &&
+                  !harnessModels[hid] &&
+                  !harnessModelsLoading[hid]
+                ) {
+                  void fetchHarnessModels(hid);
+                }
+                updateSlot({
+                  harness_id: hid,
+                  endpoint_id: null,
+                  model: nextH?.default_model || null,
+                  reasoning: null,
+                });
+                return;
+              }
+              if (raw.startsWith("ep:")) {
+                const eid = raw.slice("ep:".length);
+                const nextEp = endpoints.find((x) => x.id === eid) ?? null;
+                updateSlot({
+                  harness_id: null,
+                  endpoint_id: eid,
+                  model: nextEp ? nextEp.default_model : null,
+                  reasoning: null,
+                });
+              }
+            }}
+            aria-label={`${slotDef.title} — провайдер`}
+            data-testid={`${slotDef.key}-provider-select`}
+          >
+            <option value="">{slotDef.auto ?? "Как в чате"}</option>
+            {endpoints.length > 0 && (
+              <optgroup label="API и серверы">
+                {endpoints.map((ep) => (
+                  <option key={ep.id} value={`ep:${ep.id}`}>
+                    {ep.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {harnesses.length > 0 && (
+              <optgroup label="Программы">
+                {harnesses.map((h) => (
+                  <option key={h.id} value={`harness:${h.id}`}>
+                    {h.name}
+                    {h.installed ? "" : ", не найдена"}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+
+          {slotHarness ? (
+            <select
+              className="input"
+              value={activeHarnessModelValue}
+              onChange={(e) => {
+                const pickedId = e.target.value || null;
+                if (!pickedId) {
+                  updateSlot({ model: null });
+                  return;
+                }
+                const picked = hModels.find((m) => m.id === pickedId);
+                const defLvl = picked?.reasoning_levels?.find(
+                  (r) => r.value === picked.default_reasoning,
+                );
+                const resolvedId = defLvl?.model_id_override || pickedId;
+                updateSlot({ model: resolvedId });
+              }}
+              aria-label={`${slotDef.title} — модель`}
+              data-testid={`${slotDef.key}-model-select`}
+            >
+              <option value="">
+                {hModelsLoading
+                  ? "Загружаю модели"
+                  : slotHarness.default_model
+                    ? `По умолчанию (${modelLabel(slotHarness.default_model, slotHarness.id)})`
+                    : "Как в программе"}
+              </option>
+              {slot.model &&
+                !matchedHarnessModel &&
+                slot.model !== slotHarness.default_model && (
+                  <option value={slot.model}>{slot.model}</option>
+                )}
+              {hModels.map((m) => (
+                <option key={m.id} value={m.id} disabled={Boolean(m.disabled)}>
+                  {m.display_name || m.id}
+                  {m.badge ? ` (${m.badge})` : ""}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              className="input"
+              disabled={!slotEp}
+              value={slot.model ?? slotEp?.default_model ?? ""}
+              onChange={(e) => updateSlot({ model: e.target.value || null })}
+              aria-label={`${slotDef.title} — модель`}
+              data-testid={`${slotDef.key}-model-select`}
+            >
+              {!slotEp ? (
+                <option value="">{slotDef.auto ? "Самая лёгкая" : "Модель чата"}</option>
+              ) : (
+                slotApiModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))
+              )}
+            </select>
+          )}
+
+          <select
+            className="input"
+            disabled={Boolean(
+              slotHarness &&
+              matchedHarnessModel &&
+              matchedHarnessModel.model.supports_reasoning === false,
+            )}
+            value={effectiveReasoningValue}
+            onChange={(e) => {
+              const val = (e.target.value || null) as ReasoningMode | null;
+              if (val && harnessHasVariantIds && matchedHarnessModel) {
+                const opt = matchedHarnessModel.model.reasoning_levels?.find(
+                  (r) => r.value === val,
+                );
+                if (opt?.model_id_override) {
+                  updateSlot({
+                    model: opt.model_id_override,
+                    reasoning: val,
+                  });
+                  return;
+                }
+              }
+              updateSlot({ reasoning: val });
+            }}
+            aria-label={`${slotDef.title} — уровень рассуждений`}
+            data-testid={`${slotDef.key}-reasoning-select`}
+          >
+            <option value="">Рассуждения: по умолчанию</option>
+            {slotReasoningOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <>
       <h1>Поведение агента</h1>
-      <p className="home-intro">Ограничения, контекст и модели для субагентов.</p>
+      <p className="home-intro">Ограничения, контекст, модели для субагентов и названия чатов.</p>
       <Row title="Шагов за один ход" hint="0 снимает ограничение">
         <input
           className="input"
@@ -131,259 +401,7 @@ export function AgentSection({ settings }: { settings: Settings }) {
       </Row>
 
       <h2>Субагенты</h2>
-      {(
-        [
-          {
-            key: "subagent_fast_slot" as const,
-            title: "Быстрая модель",
-            desc: "Простые задачи и пакетный перевод",
-          },
-          {
-            key: "subagent_strong_slot" as const,
-            title: "Сильная модель",
-            desc: "Сложные места, Библия и вычитка",
-          },
-        ] as const
-      ).map((slotDef) => {
-        const slot: ModelSlot = settings[slotDef.key] ?? {};
-        const slotHarness = slot.harness_id
-          ? (harnesses.find((h) => h.id === slot.harness_id) ?? null)
-          : null;
-        const slotEp =
-          !slotHarness && slot.endpoint_id
-            ? (endpoints.find((e) => e.id === slot.endpoint_id) ?? null)
-            : null;
-        const providerValue = slotHarness
-          ? `harness:${slotHarness.id}`
-          : slotEp
-            ? `ep:${slotEp.id}`
-            : "";
-
-        const slotApiModels = slotEp
-          ? buildModelOptions(
-              slotEp.protocol,
-              endpointModels[slotEp.id],
-              slot.model ?? "",
-              slotEp.default_model,
-            )
-          : [];
-
-        const hModels: HarnessModelInfo[] = slotHarness
-          ? (harnessModels[slotHarness.id] ?? [])
-          : [];
-        const hModelsLoading = slotHarness ? Boolean(harnessModelsLoading[slotHarness.id]) : false;
-        const matchedHarnessModel = slotHarness
-          ? matchHarnessSlotModel(hModels, slot.model || slotHarness.default_model)
-          : null;
-        const activeHarnessModelValue = matchedHarnessModel
-          ? matchedHarnessModel.model.id
-          : (slot.model ?? "");
-        const harnessHasVariantIds = Boolean(
-          matchedHarnessModel?.model.reasoning_levels?.some((r) => r.model_id_override),
-        );
-        const slotReasoningOptions: ReadonlyArray<{
-          value: ReasoningMode;
-          label: string;
-          modelIdOverride?: string | null;
-        }> =
-          slotHarness && matchedHarnessModel?.model.reasoning_levels?.length
-            ? matchedHarnessModel.model.reasoning_levels.map((r) => ({
-                value: r.value,
-                label: REASONING_LABELS[r.value] || r.value,
-                modelIdOverride: r.model_id_override,
-              }))
-            : ALL_SLOT_REASONING_MODES.map((m) => ({
-                value: m,
-                label: REASONING_LABELS[m],
-              }));
-        const effectiveReasoningValue: string = harnessHasVariantIds
-          ? (matchedHarnessModel?.variantReasoning ?? slot.reasoning ?? "")
-          : (slot.reasoning ?? "");
-
-        const updateSlot = (patch: Partial<ModelSlot>) => {
-          const next: ModelSlot = {
-            harness_id: slot.harness_id ?? null,
-            endpoint_id: slot.endpoint_id ?? null,
-            model: slot.model ?? null,
-            reasoning: slot.reasoning ?? null,
-            ...patch,
-          };
-          void setPatch({ [slotDef.key]: next });
-        };
-        return (
-          <div key={slotDef.key} className="model-slot" data-testid={`settings-${slotDef.key}`}>
-            <span className="row-text">
-              {slotDef.title}
-              <small>{slotDef.desc}</small>
-            </span>
-            <div className="model-slot-fields">
-              <select
-                className="input"
-                value={providerValue}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  if (!raw) {
-                    updateSlot({
-                      harness_id: null,
-                      endpoint_id: null,
-                      model: null,
-                      reasoning: null,
-                    });
-                    return;
-                  }
-                  if (raw.startsWith("harness:")) {
-                    const hid = raw.slice("harness:".length);
-                    const nextH = harnesses.find((x) => x.id === hid) ?? null;
-                    if (
-                      nextH?.installed &&
-                      nextH.supports_model_listing &&
-                      !harnessModels[hid] &&
-                      !harnessModelsLoading[hid]
-                    ) {
-                      void fetchHarnessModels(hid);
-                    }
-                    updateSlot({
-                      harness_id: hid,
-                      endpoint_id: null,
-                      model: nextH?.default_model || null,
-                      reasoning: null,
-                    });
-                    return;
-                  }
-                  if (raw.startsWith("ep:")) {
-                    const eid = raw.slice("ep:".length);
-                    const nextEp = endpoints.find((x) => x.id === eid) ?? null;
-                    updateSlot({
-                      harness_id: null,
-                      endpoint_id: eid,
-                      model: nextEp ? nextEp.default_model : null,
-                      reasoning: null,
-                    });
-                  }
-                }}
-                aria-label={`${slotDef.title} — провайдер`}
-                data-testid={`${slotDef.key}-provider-select`}
-              >
-                <option value="">Как в чате</option>
-                {endpoints.length > 0 && (
-                  <optgroup label="API и серверы">
-                    {endpoints.map((ep) => (
-                      <option key={ep.id} value={`ep:${ep.id}`}>
-                        {ep.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {harnesses.length > 0 && (
-                  <optgroup label="Программы">
-                    {harnesses.map((h) => (
-                      <option key={h.id} value={`harness:${h.id}`}>
-                        {h.name}
-                        {h.installed ? "" : ", не найдена"}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-
-              {slotHarness ? (
-                <select
-                  className="input"
-                  value={activeHarnessModelValue}
-                  onChange={(e) => {
-                    const pickedId = e.target.value || null;
-                    if (!pickedId) {
-                      updateSlot({ model: null });
-                      return;
-                    }
-                    const picked = hModels.find((m) => m.id === pickedId);
-                    const defLvl = picked?.reasoning_levels?.find(
-                      (r) => r.value === picked.default_reasoning,
-                    );
-                    const resolvedId = defLvl?.model_id_override || pickedId;
-                    updateSlot({ model: resolvedId });
-                  }}
-                  aria-label={`${slotDef.title} — модель`}
-                  data-testid={`${slotDef.key}-model-select`}
-                >
-                  <option value="">
-                    {hModelsLoading
-                      ? "Загружаю модели"
-                      : slotHarness.default_model
-                        ? `По умолчанию (${modelLabel(slotHarness.default_model, slotHarness.id)})`
-                        : "Как в программе"}
-                  </option>
-                  {slot.model &&
-                    !matchedHarnessModel &&
-                    slot.model !== slotHarness.default_model && (
-                      <option value={slot.model}>{slot.model}</option>
-                    )}
-                  {hModels.map((m) => (
-                    <option key={m.id} value={m.id} disabled={Boolean(m.disabled)}>
-                      {m.display_name || m.id}
-                      {m.badge ? ` (${m.badge})` : ""}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <select
-                  className="input"
-                  disabled={!slotEp}
-                  value={slot.model ?? slotEp?.default_model ?? ""}
-                  onChange={(e) => updateSlot({ model: e.target.value || null })}
-                  aria-label={`${slotDef.title} — модель`}
-                  data-testid={`${slotDef.key}-model-select`}
-                >
-                  {!slotEp ? (
-                    <option value="">Модель чата</option>
-                  ) : (
-                    slotApiModels.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))
-                  )}
-                </select>
-              )}
-
-              <select
-                className="input"
-                disabled={Boolean(
-                  slotHarness &&
-                  matchedHarnessModel &&
-                  matchedHarnessModel.model.supports_reasoning === false,
-                )}
-                value={effectiveReasoningValue}
-                onChange={(e) => {
-                  const val = (e.target.value || null) as ReasoningMode | null;
-                  if (val && harnessHasVariantIds && matchedHarnessModel) {
-                    const opt = matchedHarnessModel.model.reasoning_levels?.find(
-                      (r) => r.value === val,
-                    );
-                    if (opt?.model_id_override) {
-                      updateSlot({
-                        model: opt.model_id_override,
-                        reasoning: val,
-                      });
-                      return;
-                    }
-                  }
-                  updateSlot({ reasoning: val });
-                }}
-                aria-label={`${slotDef.title} — уровень рассуждений`}
-                data-testid={`${slotDef.key}-reasoning-select`}
-              >
-                <option value="">Рассуждения: по умолчанию</option>
-                {slotReasoningOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        );
-      })}
+      {SUBAGENT_SLOTS.map(slotRow)}
 
       <SwitchRow
         title="Агент может выбирать другие подключения"
@@ -392,6 +410,16 @@ export function AgentSection({ settings }: { settings: Settings }) {
         onChange={(v) => void setPatch({ subagent_allow_model_override: v })}
         testId="subagent-allow-override-checkbox"
       />
+
+      <h2>Названия чатов</h2>
+      <SwitchRow
+        title="Придумывать названия"
+        hint="По первому сообщению. Чаты, которые вы назвали сами, не меняются"
+        checked={settings.session_titles ?? true}
+        onChange={(v) => void setPatch({ session_titles: v })}
+        testId="session-titles-switch"
+      />
+      {(settings.session_titles ?? true) && slotRow(TITLE_SLOT)}
     </>
   );
 }

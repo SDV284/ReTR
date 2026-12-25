@@ -15,6 +15,7 @@ import type {
 } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { IconSearch, IconSettings, IconSync } from "../common/Icons";
+import { type PanelPlace, placePanel } from "../common/placePanel";
 import { buildModelOptions } from "../../utils/endpointModels";
 import { worksWithoutLogin } from "../../utils/harnessPresets";
 
@@ -143,12 +144,7 @@ export function ModelPickerPopover({
 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [coords, setCoords] = useState<{
-    top: number;
-    left: number;
-    width: number;
-    maxHeight: number;
-  } | null>(null);
+  const [coords, setCoords] = useState<PanelPlace | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -340,38 +336,15 @@ export function ModelPickerPopover({
     if (!btn) return;
     // Панель встаёт над всем полем ввода и повторяет его ширину, если та не слишком мала.
     const box = btn.closest(".ask")?.getBoundingClientRect();
-    const rect = box && box.width >= 420 ? box : btn.getBoundingClientRect();
-    const vw = window.innerWidth || 1200;
-    const vh = window.innerHeight || 800;
-    const panelW = Math.min(box && box.width >= 420 ? box.width : 500, vw - 24);
-    const maxHeight = Math.min(360, Math.max(200, vh - 32));
-    const measuredH = panelRef.current?.offsetHeight;
-    const panelH = measuredH && measuredH > 0 ? Math.min(measuredH, maxHeight) : maxHeight;
-
-    let left = rect.left;
-    if (left + panelW > vw - 12) {
-      left = vw - panelW - 12;
-    }
-    if (left < 12) {
-      left = 12;
-    }
-
-    const spaceAbove = rect.top - 12;
-    const spaceBelow = vh - rect.bottom - 12;
-    let top: number;
-    if (preferredPlacement === "bottom") {
-      if (spaceBelow >= panelH || spaceBelow >= spaceAbove) {
-        top = Math.min(vh - panelH - 12, rect.bottom + 6);
-      } else {
-        top = Math.max(12, rect.top - panelH - 6);
-      }
-    } else if (spaceAbove >= panelH || spaceAbove >= spaceBelow) {
-      top = Math.max(12, rect.top - panelH - 6);
-    } else {
-      top = Math.min(vh - panelH - 12, rect.bottom + 6);
-    }
-
-    setCoords({ top, left, width: panelW, maxHeight });
+    const wide = !!box && box.width >= 420;
+    setCoords(
+      placePanel(box ?? btn.getBoundingClientRect(), {
+        width: wide ? box.width : 500,
+        maxHeight: 360,
+        align: box && !wide ? "right" : "left",
+        prefer: preferredPlacement,
+      }),
+    );
   }, [preferredPlacement]);
 
   const visibleCount = activeHarness ? filteredHarnessModels.length : filteredEndpointModels.length;
@@ -379,16 +352,7 @@ export function ModelPickerPopover({
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-  }, [
-    open,
-    updatePosition,
-    reasoningSupported,
-    reasoningOptions.length,
-    visibleCount,
-    search,
-    activeHarness?.id,
-    activeEp?.id,
-  ]);
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open || !activeHarness) return;
@@ -679,12 +643,7 @@ export function ModelPickerPopover({
             role="dialog"
             aria-label="Выбор подключения, модели и уровня рассуждений"
             data-testid={`${testIdPrefix}-popover`}
-            style={{
-              top: coords?.top ?? 120,
-              left: coords?.left ?? 24,
-              width: coords?.width ?? 500,
-              maxHeight: coords?.maxHeight ?? 300,
-            }}
+            style={coords ?? undefined}
           >
             {/* Две независимые прокручиваемые колонки: Подключения + Модели */}
             <div className="mp-columns">
@@ -1027,7 +986,7 @@ export function ModelPickerPopover({
                               handleSelectReasoning(opt);
                             }}
                           >
-                            {reasoningOptions.length > 6
+                            {reasoningOptions.length > 5
                               ? REASONING_META[opt.value].shortLabel
                               : opt.label}
                           </button>

@@ -9,15 +9,16 @@ function windowLabel(label: string): string {
   return n === 7 ? "Неделя" : formatPlural(n, "ru", "день", "дня", "дней");
 }
 
-/** «обновится в 23:40», «обновится в понедельник», «обновится 3 января». */
+/** «обновится в 23:40», «обновится завтра в 00:40», «обновится в понедельник», «обновится 3 января». */
 export function resetText(at: number | null | undefined, now = new Date()): string | null {
   if (!at || at * 1000 <= now.getTime()) return null;
   const when = new Date(at * 1000);
   const days = (at * 1000 - now.getTime()) / 86_400_000;
-  if (when.toDateString() === now.toDateString()) {
-    const time = when.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
-    return `обновится в ${time}`;
-  }
+  const time = when.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+  if (when.toDateString() === now.toDateString()) return `обновится в ${time}`;
+  const tomorrow = new Date(now);
+  tomorrow.setDate(now.getDate() + 1);
+  if (when.toDateString() === tomorrow.toDateString()) return `обновится завтра в ${time}`;
   if (days < 6) {
     const NAMES = [
       "в воскресенье",

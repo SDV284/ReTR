@@ -46,6 +46,7 @@ import type {
   StageEditInput,
   TlPrepReport,
   TmMatch,
+  StepInfo,
 } from "../api/types";
 import { useUiStore } from "./ui";
 import { canAutoFetchModels } from "../utils/endpointModels";
@@ -113,9 +114,19 @@ export interface StreamToolState {
 }
 
 export type StreamBlock =
-  | { type: "reasoning"; text: string }
+  | { type: "reasoning"; text: string; ms?: number }
   | { type: "text"; text: string }
-  | { type: "tool"; id: string; name: string; ok?: boolean; summary?: string };
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      ok?: boolean;
+      summary?: string;
+      /** С чем вызван, пока ответа ещё нет. */
+      args?: unknown;
+      info?: StepInfo;
+      ms?: number;
+    };
 
 export interface SessionStreamState {
   text: string;
@@ -124,6 +135,9 @@ export interface SessionStreamState {
   /** Когда начался ход, мс. */
   startedAt?: number;
 }
+
+/** Под этим названием чат ждёт, пока ему придумают своё (см. `titles.rs`). */
+const NEW_CHAT = "Новый чат";
 
 function newStream(): SessionStreamState {
   return { text: "", tools: [], blocks: [], startedAt: Date.now() };
@@ -2982,7 +2996,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       if (makeProjectKey(get().project) !== projKey) return;
       if (sessions.length === 0) {
         const activeH = get().harnesses.find((h) => h.id === get().activeHarnessId) ?? null;
-        const created = await api.retrCreateSession("Основная сессия", {
+        const created = await api.retrCreateSession(NEW_CHAT, {
           driverKind: activeH ? activeH.driver_kind : "builtin_api",
           profileId: activeH ? activeH.id : get().activeEndpointId,
           model: get().selectedModel || null,
@@ -3025,9 +3039,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const projKey = makeProjectKey(get().project);
     if (!projKey) return null;
     try {
-      const count = get().sessions.filter((s) => s.kind === "main").length + 1;
       const activeH = get().harnesses.find((h) => h.id === get().activeHarnessId) ?? null;
-      const row = await api.retrCreateSession(title?.trim() || `Сессия #${count}`, {
+      const row = await api.retrCreateSession(title?.trim() || NEW_CHAT, {
         driverKind: activeH ? activeH.driver_kind : "builtin_api",
         profileId: activeH ? activeH.id : get().activeEndpointId,
         model: get().selectedModel || null,
@@ -3163,7 +3176,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     }
     let sessionId = get().activeSessionId;
     if (sessionId === null) {
-      const created = await get().createSession("Основная сессия");
+      const created = await get().createSession();
       sessionId = created?.id ?? null;
     }
     if (sessionId === null) return false;
@@ -3747,7 +3760,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
               [ev.session_id]: {
                 ...cur,
                 tools: [...cur.tools, { id: ev.call_id, name: ev.name }],
-                blocks: [...cur.blocks, { type: "tool", id: ev.call_id, name: ev.name }],
+                blocks: [
+                  ...cur.blocks,
+                  { type: "tool", id: ev.call_id, name: ev.name, args: ev.arguments },
+                ],
               },
             },
           };
@@ -3756,23 +3772,31 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       case "tool_call_result":
         set((s) => {
           const cur = s.streamingBySession[ev.session_id] ?? newStream();
+          const { call_id: id, name, ok, summary, info, ms } = ev;
+          // Программа могла вызвать инструмент внутри своей обёртки: тогда меняется и имя шага,
+          // а остальные шаги из неё приходят сразу готовыми.
+          const known = cur.blocks.some((b) => b.type === "tool" && b.id === id);
+          const step = { id, name, ok, summary, info, ms };
           return {
             streamingBySession: {
               ...s.streamingBySession,
               [ev.session_id]: {
                 ...cur,
-                tools: cur.tools.map((t) =>
-                  t.id === ev.call_id ? { ...t, ok: ev.ok, summary: ev.summary } : t,
-                ),
-                blocks: cur.blocks.map((b) =>
-                  b.type === "tool" && b.id === ev.call_id
-                    ? { ...b, ok: ev.ok, summary: ev.summary }
-                    : b,
-                ),
+                tools: cur.tools.map((t) => (t.id === id ? { ...t, ok, summary } : t)),
+                blocks: known
+                  ? cur.blocks.map((b) => (b.type === "tool" && b.id === id ? { ...b, ...step } : b))
+                  : [...cur.blocks, { type: "tool", ...step }],
               },
             },
           };
         });
+        break;
+      case "title_suggested":
+        set((s) => ({
+          sessions: s.sessions.map((sess) =>
+            sess.id === ev.session_id ? { ...sess, title: ev.title } : sess,
+          ),
+        }));
         break;
       case "usage_update":
         set((s) => ({

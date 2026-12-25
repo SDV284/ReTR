@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRetrStore } from "../../store/retr";
+import { type PanelPlace, placePanel } from "../common/placePanel";
 import { QuotaLimits } from "../common/QuotaLimits";
 
 /** 108 000 → «108 тыс.», 1 200 000 → «1,2 млн». */
@@ -38,7 +39,7 @@ export function ContextQuotaPopover({
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
 
   const [open, setOpen] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [coords, setCoords] = useState<PanelPlace | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const fetchedRef = useRef<Set<string>>(new Set());
@@ -102,34 +103,15 @@ export function ContextQuotaPopover({
   const updatePosition = useCallback(() => {
     const btn = triggerRef.current;
     if (!btn) return;
-    const own = btn.getBoundingClientRect();
     // Над полем ввода, а не поверх него.
-    const box = btn.closest(".ask")?.getBoundingClientRect();
-    const rect = box ? { right: box.right, top: box.top, bottom: box.bottom } : own;
-    const vw = window.innerWidth || 1200;
-    const vh = window.innerHeight || 800;
-    const panelW = Math.min(360, Math.max(250, vw - 24));
-    const measuredH = panelRef.current?.offsetHeight ?? 280;
-    const panelH = Math.min(measuredH || 280, vh - 32);
-
-    let left = rect.right - panelW;
-    if (left < 12) left = 12;
-    if (left + panelW > vw - 12) left = vw - panelW - 12;
-
-    const spaceAbove = rect.top - 12;
-    const spaceBelow = vh - rect.bottom - 12;
-    const top =
-      spaceAbove >= panelH || spaceAbove >= spaceBelow
-        ? Math.max(12, rect.top - panelH - 6)
-        : Math.min(vh - panelH - 12, rect.bottom + 8);
-
-    setCoords({ top, left, width: panelW });
+    const box = (btn.closest(".ask") ?? btn).getBoundingClientRect();
+    setCoords(placePanel(box, { width: 360, maxHeight: 520, align: "right" }));
   }, []);
 
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-  }, [open, updatePosition, harnessQuotas.length, harnessQuotasLoading]);
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) {
@@ -204,7 +186,7 @@ export function ContextQuotaPopover({
             role="dialog"
             aria-label="Контекст чата и лимиты подписки"
             data-testid={`${testIdPrefix}-popover`}
-            style={{ top: coords?.top ?? 120, left: coords?.left ?? 24, width: coords?.width ?? 360 }}
+            style={coords ?? undefined}
           >
             <div className="ctx-total">
               {ctxPct !== null && <b>{ctxPct}%</b>}

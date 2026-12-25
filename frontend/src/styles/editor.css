@@ -891,6 +891,16 @@
   margin-left: 0;
 }
 
+.chat.is-panel .step-result {
+  display: block;
+  margin-left: 0;
+}
+
+.chat.is-panel .step-rows button {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+}
+
 .chat.is-panel .work-head {
   font-size: 13.5px;
 }

@@ -1,5 +1,6 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import type { ChatMessageRow } from "../../api/types";
+import { animate, motionOn } from "../../motion/motion";
 import { makeSessionStorageKey, useRetrStore } from "../../store/retr";
 import { ErrorStrip } from "../common/parts";
 import { AgentTimeline, groupStreamBlocks, parseMessageTimeline } from "./AgentTimelineBlocks";
@@ -84,6 +85,19 @@ export function ChatFeed({
   const clearSessionError = useRetrStore((s) => s.clearSessionError);
 
   const { feedRef, onScroll } = useFeedScroll(chat);
+
+  // Другой чат приходит снизу, когда его сообщения уже прочитаны.
+  const shownKey = useRef(sessionKey);
+  useLayoutEffect(() => {
+    if (shownKey.current === sessionKey || !(chat.loaded || sessionId === null)) return;
+    shownKey.current = sessionKey;
+    if (!motionOn()) return;
+    animate(
+      feedRef.current?.firstElementChild,
+      { opacity: [0, 1], transform: ["translateY(10px)", "none"] },
+      190,
+    );
+  }, [sessionKey, sessionId, chat.loaded, feedRef]);
 
   return (
     <div ref={feedRef} className="chat-feed" data-testid={testId} onScroll={onScroll}>

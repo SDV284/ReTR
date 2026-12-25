@@ -40,7 +40,7 @@ export function AgentView() {
             />
           ) : (
             <header className="chat-head">
-              <h1>{session?.title ?? "Новый чат"}</h1>
+              <h1 key={`${chat.sessionKey}-${session?.title}`}>{session?.title ?? "Новый чат"}</h1>
             </header>
           )}
           <ChatFeed

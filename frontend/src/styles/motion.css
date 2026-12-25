@@ -69,6 +69,20 @@
   animation: rise 160ms var(--ease);
 }
 
+.chat-head h1,
+.chat-item > span {
+  animation: fade 200ms;
+}
+
+.model-picker-popover,
+.ctx-popover {
+  animation: rise 160ms var(--ease);
+}
+
+.step-details {
+  animation: unfold 180ms var(--ease);
+}
+
 .menu {
   animation: menu-in 110ms var(--ease);
 }

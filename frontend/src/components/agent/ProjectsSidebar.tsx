@@ -354,7 +354,7 @@ function ChatItem({ session, canDelete }: { session: ChatSessionRow; canDelete: 
         data-testid={`sidebar-session-${session.id}`}
       >
         <ChatMark running={running} />
-        <span>{session.title}</span>
+        <span key={session.title}>{session.title}</span>
       </button>
       <ActionMenu
         label={`Действия с чатом ${session.title}`}

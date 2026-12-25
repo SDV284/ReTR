@@ -1,12 +1,20 @@
-import { useEffect, useState } from "react";
-import type { StreamBlock } from "../../store/retr";
+import { useEffect, useMemo, useState } from "react";
+import { type StreamBlock, useRetrStore } from "../../store/retr";
 import { IconCheck, IconChevronDown, IconCopy } from "../common/Icons";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { StepDetails } from "./StepDetails";
 import { useModelLabel } from "./useModelLabel";
-import { isStaging, runTotals, stepResult, stepTitle, type ToolStep } from "./workSteps";
+import {
+  isStaging,
+  mergeReads,
+  runTotals,
+  stepResult,
+  stepTitle,
+  type ToolStep,
+} from "./workSteps";
 
 export type RenderSegment =
-  | { kind: "reasoning"; text: string }
+  | { kind: "reasoning"; text: string; ms?: number }
   | { kind: "text"; text: string }
   | { kind: "tools"; tools: ToolStep[] };
 
@@ -81,8 +89,9 @@ export function groupStreamBlocks(blocks: StreamBlock[]): RenderSegment[] {
       const last = segs[segs.length - 1];
       if (last && last.kind === "reasoning") {
         last.text += b.text;
+        last.ms = (last.ms ?? 0) + (b.ms ?? 0);
       } else {
-        segs.push({ kind: "reasoning", text: b.text });
+        segs.push({ kind: "reasoning", text: b.text, ms: b.ms });
       }
     } else if (b.type === "text") {
       if (!b.text) continue;
@@ -111,6 +120,13 @@ export function formatDurationMs(ms: number | null | undefined): string | null {
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return secs > 0 ? `${mins} мин ${secs} с` : `${mins} мин`;
+}
+
+/** Сколько длился шаг. Мгновенные шаги временем не подписываем. */
+export function formatStepMs(ms: number | undefined): string | null {
+  if (!ms || ms < 100) return null;
+  if (ms < 950) return `${(ms / 1000).toFixed(1).replace(".", ",")} с`;
+  return formatDurationMs(ms);
 }
 
 export function formatTimestamp(unixSeconds: number | null | undefined): string | null {
@@ -177,7 +193,17 @@ function LiveSeconds({ startedAt }: { startedAt: number | undefined }) {
 }
 
 /** Рассуждение или промежуточный ответ: две строки, нажатие показывает целиком. */
-function TextStep({ text, thought, live }: { text: string; thought: boolean; live: boolean }) {
+function TextStep({
+  text,
+  thought,
+  live,
+  ms,
+}: {
+  text: string;
+  thought: boolean;
+  live: boolean;
+  ms?: number;
+}) {
   const [full, setFull] = useState(false);
   const cls = `step ${thought ? "is-thought" : "is-note"} ${live ? "is-live" : ""}`;
   const testId = thought ? "agent-reasoning-block" : undefined;
@@ -206,11 +232,31 @@ function TextStep({ text, thought, live }: { text: string; thought: boolean; liv
       data-testid={testId}
     >
       <span className={full ? "step-full" : "step-clip"}>{text.trim()}</span>
+      <StepTime ms={ms} />
     </button>
   );
 }
 
-function ToolStepRow({ step, live }: { step: ToolStep; live: boolean }) {
+function StepTime({ ms }: { ms?: number }) {
+  const time = formatStepMs(ms);
+  return time && <small className="step-time">{time}</small>;
+}
+
+function useFileNames(): ReadonlyMap<number, string> {
+  const files = useRetrStore((s) => s.project?.files);
+  return useMemo(() => new Map((files ?? []).map((f) => [f.id, f.rel_tl_path])), [files]);
+}
+
+function ToolStepRow({
+  step,
+  live,
+  files,
+}: {
+  step: ToolStep;
+  live: boolean;
+  files: ReadonlyMap<number, string>;
+}) {
+  const [open, setOpen] = useState(false);
   const failed = step.ok === false;
   const running = live && step.ok === undefined;
   const mark = running
@@ -221,20 +267,40 @@ function ToolStepRow({ step, live }: { step: ToolStep; live: boolean }) {
         ? "state-mark is-staged"
         : "step-tick";
   const result = stepResult(step);
-  return (
-    <div className={`step ${failed ? "is-failed" : ""}`} title={failed ? step.summary : step.name}>
+  const cls = `step ${failed ? "is-failed" : ""}`;
+  const body = (
+    <>
       <i className={mark} />
-      <span className="step-title">{stepTitle(step, live)}</span>
-      {result && <span className="step-result">{result}</span>}
-    </div>
+      <span>
+        <span className="step-title">{stepTitle(step, live, files)}</span>
+        {result && <span className="step-result">{result}</span>}
+      </span>
+      {!running && <StepTime ms={step.ms} />}
+    </>
+  );
+  // У сообщений из прошлых версий подробностей нет, раскрывать там нечего.
+  if (!step.info) {
+    return (
+      <div className={cls} title={failed ? step.summary : undefined}>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <>
+      <button type="button" className={cls} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {body}
+      </button>
+      {open && <StepDetails step={step} />}
+    </>
   );
 }
 
-function liveTitle(steps: RenderSegment[]): string {
+function liveTitle(steps: RenderSegment[], files: ReadonlyMap<number, string>): string {
   const last = steps[steps.length - 1];
   if (last?.kind === "tools") {
     const running = last.tools.filter((t) => t.ok === undefined).pop();
-    if (running) return stepTitle(running, true);
+    if (running) return stepTitle(running, true, files);
   }
   return "Думаю";
 }
@@ -257,6 +323,7 @@ function WorkLog({
   const open = live ? !toggled : toggled;
   const totals = runTotals(steps.flatMap((s) => (s.kind === "tools" ? s.tools : [])));
   const lastIndex = steps.length - 1;
+  const files = useFileNames();
 
   return (
     <section className={`work-log ${live ? "is-live" : ""}`} data-testid="agent-steps-collapse">
@@ -268,7 +335,7 @@ function WorkLog({
         data-testid="agent-steps-summary"
       >
         {live && <i className="work-stripe is-running" />}
-        <strong>{live ? liveTitle(steps) : "Работал"}</strong>
+        <strong>{live ? liveTitle(steps, files) : "Работал"}</strong>
         {live ? (
           <LiveSeconds startedAt={startedAt} />
         ) : (
@@ -286,8 +353,8 @@ function WorkLog({
         <div className="work-steps">
           {steps.map((seg, i) =>
             seg.kind === "tools" ? (
-              seg.tools.map((t, ti) => (
-                <ToolStepRow key={t.id ?? `${i}-${ti}`} step={t} live={live} />
+              mergeReads(seg.tools).map((t, ti) => (
+                <ToolStepRow key={t.id ?? `${i}-${ti}`} step={t} live={live} files={files} />
               ))
             ) : (
               <TextStep
@@ -295,6 +362,7 @@ function WorkLog({
                 text={seg.text}
                 thought={seg.kind === "reasoning"}
                 live={live && i === lastIndex}
+                ms={seg.kind === "reasoning" ? seg.ms : undefined}
               />
             ),
           )}
