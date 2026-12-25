@@ -11,11 +11,13 @@ use std::sync::{Arc, Mutex};
 
 use regex::Regex;
 use retr_project::{
-    CharacterCard, EntryFilter, GlossaryTermInput, ProjectDb, QaAction, QaSuppressionRuleInput,
-    StageEditInput,
+    CharacterCard, EntryFilter, GlossaryEntry, GlossaryTermInput, ProjectDb, QaAction,
+    QaSuppressionRuleInput, ReviewStatus, StageEditInput,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::answer::{page, prune, size, DEFAULT_MAX_BYTES};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BatchTriggerRequest {
@@ -77,18 +79,40 @@ enum DbBackend {
 pub struct McpService {
     backend: DbBackend,
     last_read_rev: Mutex<HashMap<(String, i64), i64>>,
+    /// Что из Библии уже прочитано в этом ходе: повторять это в каждой порции реплик незачем.
+    told: Mutex<BTreeSet<(String, Option<i64>, String)>>,
     batch_trigger: Option<BatchTriggerFn>,
     subagent_trigger: Option<SubagentTriggerFn>,
     subagent_cancel: Option<SubagentCancelFn>,
 }
 
-/// Разбиение `progress` нужно только интерфейсу: модели хватает обычных счётчиков.
-fn without_progress(summary: &impl serde::Serialize) -> Value {
+/// Сводка без разбиения `progress` (оно нужно только интерфейсу) и без нулей.
+fn compact_summary(summary: &impl serde::Serialize) -> Value {
     let mut value = json!(summary);
     if let Some(obj) = value.as_object_mut() {
         obj.remove("progress");
     }
-    value
+    prune(value)
+}
+
+/// Кто вызывает инструмент и ответ какого размера он прочитает целиком.
+#[derive(Clone, Copy, Debug)]
+pub struct CallCtx<'a> {
+    pub session_key: &'a str,
+    pub run_id: Option<i64>,
+    pub max_bytes: usize,
+}
+
+fn arg_usize(args: &Value, name: &str) -> usize {
+    args.get(name).and_then(|v| v.as_u64()).unwrap_or(0) as usize
+}
+
+/// Добавляет к ответу место, с которого читать дальше.
+fn with_next(mut out: Value, next: Option<usize>) -> Value {
+    if let Some(n) = next {
+        out["next_offset"] = json!(n);
+    }
+    out
 }
 
 impl McpService {
@@ -97,6 +121,7 @@ impl McpService {
         Self {
             backend: DbBackend::Shared(db),
             last_read_rev: Mutex::new(HashMap::new()),
+            told: Mutex::new(BTreeSet::new()),
             batch_trigger: None,
             subagent_trigger: None,
             subagent_cancel: None,
@@ -108,6 +133,7 @@ impl McpService {
         Self {
             backend: DbBackend::FilePath(db_path),
             last_read_rev: Mutex::new(HashMap::new()),
+            told: Mutex::new(BTreeSet::new()),
             batch_trigger: None,
             subagent_trigger: None,
             subagent_cancel: None,
@@ -129,7 +155,10 @@ impl McpService {
         self
     }
 
-    fn with_db<T>(&self, f: impl FnOnce(&mut ProjectDb) -> Result<T, String>) -> Result<T, String> {
+    pub(crate) fn with_db<T>(
+        &self,
+        f: impl FnOnce(&mut ProjectDb) -> Result<T, String>,
+    ) -> Result<T, String> {
         match &self.backend {
             DbBackend::Shared(m) => {
                 let mut guard = m.lock().unwrap_or_else(|e| e.into_inner());
@@ -154,7 +183,15 @@ impl McpService {
         map.get(&(session_key.to_string(), entry_id)).copied()
     }
 
-    /// Единая точка вызова любого из 16 MCP-инструментов.
+    /// `true`, если об этом в текущем ходе ещё не рассказывали.
+    fn first_time(&self, ctx: &CallCtx<'_>, what: String) -> bool {
+        self.told.lock().unwrap_or_else(|e| e.into_inner()).insert((
+            ctx.session_key.to_string(),
+            ctx.run_id,
+            what,
+        ))
+    }
+
     pub fn call_tool(
         &self,
         session_key: &str,
@@ -162,17 +199,40 @@ impl McpService {
         name: &str,
         args: Value,
     ) -> Result<Value, String> {
+        self.call_tool_in(
+            &CallCtx {
+                session_key,
+                run_id,
+                max_bytes: DEFAULT_MAX_BYTES,
+            },
+            name,
+            args,
+        )
+    }
+
+    /// Единая точка вызова любого из 16 MCP-инструментов.
+    pub fn call_tool_in(
+        &self,
+        ctx: &CallCtx<'_>,
+        name: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        let CallCtx {
+            session_key,
+            run_id,
+            ..
+        } = *ctx;
         match name {
             "project_overview" => self.tool_project_overview(),
-            "list_scenes" => self.tool_list_scenes(&args),
-            "read_scene" => self.tool_read_scene(session_key, &args),
-            "search_entries" => self.tool_search_entries(session_key, &args),
-            "get_bible" => self.tool_get_bible(&args),
+            "list_scenes" => self.tool_list_scenes(ctx, &args),
+            "read_scene" => self.tool_read_scene(ctx, &args),
+            "search_entries" => self.tool_search_entries(ctx, &args),
+            "get_bible" => self.tool_get_bible(ctx, &args),
             "update_bible_rules" => self.tool_update_bible_rules(run_id, &args),
             "upsert_character" => self.tool_upsert_character(run_id, &args),
             "upsert_glossary_term" => self.tool_upsert_glossary_term(run_id, &args),
             "stage_edits" => self.tool_stage_edits(session_key, run_id, &args),
-            "run_qa" => self.tool_run_qa(&args),
+            "run_qa" => self.tool_run_qa(ctx, &args),
             "resolve_qa_issue" => self.tool_resolve_qa_issue(run_id, &args),
             "upsert_qa_rule" => self.tool_upsert_qa_rule(run_id, &args),
             "start_batch_translate" => self.tool_start_batch_translate(&args),
@@ -191,24 +251,24 @@ impl McpService {
                 .map_err(|e| e.to_string())?
                 .into_iter()
                 .map(|f| {
-                    json!({
+                    prune(json!({
                         "file_id": f.id,
                         "rel_tl_path": f.rel_tl_path,
                         "total_entries": f.total_entries,
                         "untranslated_count": f.untranslated_count,
                         "pending_staged_count": f.pending_staged_count,
                         "qa_issue_count": f.qa_issue_count,
-                    })
+                    }))
                 })
                 .collect();
             Ok(json!({
-                "overview": without_progress(&ov),
+                "overview": compact_summary(&ov),
                 "files": files,
             }))
         })
     }
 
-    fn tool_list_scenes(&self, args: &Value) -> Result<Value, String> {
+    fn tool_list_scenes(&self, ctx: &CallCtx<'_>, args: &Value) -> Result<Value, String> {
         let file_id = args.get("file_id").and_then(|v| v.as_i64());
         let only_untranslated = args
             .get("only_untranslated")
@@ -227,12 +287,37 @@ impl McpService {
             if only_qa_issues {
                 scenes.retain(|s| s.qa_issue_count > 0);
             }
-            let scenes: Vec<Value> = scenes.iter().map(without_progress).collect();
-            Ok(json!({ "scenes": scenes }))
+            // Пути файлов называем один раз, иначе они занимают половину ответа.
+            let files: BTreeMap<i64, &str> = scenes
+                .iter()
+                .map(|s| (s.file_id, s.rel_tl_path.as_str()))
+                .collect();
+            let files: Vec<Value> = files
+                .iter()
+                .map(|(id, path)| json!({ "file_id": id, "rel_tl_path": path }))
+                .collect();
+            let items: Vec<Value> = scenes
+                .iter()
+                .map(|s| {
+                    let mut v = compact_summary(s);
+                    if let Some(obj) = v.as_object_mut() {
+                        obj.remove("rel_tl_path");
+                    }
+                    v
+                })
+                .collect();
+            let total = items.len();
+            let offset = arg_usize(args, "offset");
+            let budget = ctx.max_bytes.saturating_sub(size(&json!(files)));
+            let (part, next) = page(items, offset, budget);
+            Ok(with_next(
+                json!({ "total": total, "files": files, "scenes": part }),
+                next,
+            ))
         })
     }
 
-    fn tool_read_scene(&self, session_key: &str, args: &Value) -> Result<Value, String> {
+    fn tool_read_scene(&self, ctx: &CallCtx<'_>, args: &Value) -> Result<Value, String> {
         let file_id = args
             .get("file_id")
             .and_then(|v| v.as_i64())
@@ -241,10 +326,7 @@ impl McpService {
             .get("scene_label")
             .and_then(|v| v.as_str())
             .map(ToString::to_string);
-        let offset = args
-            .get("offset")
-            .and_then(|v| v.as_u64())
-            .map(|v| v as usize);
+        let offset = arg_usize(args, "offset");
         let limit = args
             .get("limit")
             .and_then(|v| v.as_u64())
@@ -256,7 +338,7 @@ impl McpService {
                 .query_entries(&EntryFilter {
                     file_id: Some(file_id),
                     scene_label: scene_label.clone(),
-                    offset,
+                    offset: Some(offset),
                     limit: Some(limit),
                     exclude_missing: true,
                     ..Default::default()
@@ -264,79 +346,117 @@ impl McpService {
                 .map_err(|e| e.to_string())?;
 
             let bible = db.get_bible().map_err(|e| e.to_string())?;
-            let mut speaker_tags = BTreeSet::new();
-            let mut combined_orig = String::new();
-            let mut revs = Vec::with_capacity(entries.len());
-
-            let compact_entries: Vec<Value> = entries
+            let total: usize = db
+                .list_scenes(Some(file_id))
+                .map_err(|e| e.to_string())?
                 .iter()
-                .map(|e| {
-                    revs.push((e.id, e.rev));
-                    if let Some(ref sp) = e.speaker_tag {
-                        speaker_tags.insert(sp.clone());
-                    }
-                    combined_orig.push_str(&e.original_text);
-                    combined_orig.push('\n');
-                    let staged = e.pending_staged.first().map(|s| {
-                        json!({
-                            "staged_id": s.id,
-                            "proposed_text": s.proposed_text,
-                            "qa_status": s.qa_status,
-                            "is_stale": s.is_stale,
-                            "reason": s.reason,
-                        })
-                    });
-                    json!({
-                        "entry_id": e.id,
-                        "rev": e.rev,
-                        "order_index": e.order_index,
-                        "block_kind": e.block_kind,
-                        "scene_label": e.scene_label,
-                        "speaker": e.speaker_tag,
-                        "original": e.original_text,
-                        "current": e.current_text,
-                        "review_status": e.review_status,
-                        "qa_status": e.qa_status,
-                        "qa_issues": e.qa_issues,
-                        "stage_directions": e.context.as_ref().map(|c| &c.stage_directions),
-                        "speaker_attrs": e.context.as_ref().map(|c| &c.speaker_attrs),
-                        "staged": staged,
-                    })
-                })
-                .collect();
+                .filter(|s| scene_label.is_none() || s.scene_label == scene_label)
+                .map(|s| s.total_entries)
+                .sum();
 
-            let lower_orig = combined_orig.to_lowercase();
-            let characters: Vec<_> = bible
-                .characters
-                .into_iter()
-                .filter(|c| speaker_tags.contains(&c.tag))
-                .collect();
-            let glossary: Vec<_> = bible
-                .glossary
-                .into_iter()
-                .filter(|g| lower_orig.contains(&g.source_term.to_lowercase()))
-                .collect();
-
-            let mut out = json!({
-                "file_id": file_id,
-                "scene_label": scene_label,
-                "count": compact_entries.len(),
-                "entries": compact_entries,
-                "characters": characters,
-                "relevant_glossary": glossary,
-            });
-            if !bible.style_rules_md.trim().is_empty() {
-                out["style_rules_md"] = json!(bible.style_rules_md.trim());
+            let mut label = scene_label.clone();
+            let mut directions: Vec<String> = Vec::new();
+            let mut items = Vec::with_capacity(entries.len());
+            for e in &entries {
+                let context = e.context.as_ref();
+                let mut item = prune(json!({
+                    "entry_id": e.id,
+                    "speaker": e.speaker_tag,
+                    "original": e.original_text,
+                    "current": e.current_text,
+                    "speaker_attrs": context.map(|c| &c.speaker_attrs),
+                    "qa_issues": e.qa_issues.iter().map(|q| q.message.as_str()).collect::<Vec<_>>(),
+                    "staged": e.pending_staged.first().map(|s| prune(json!({
+                        "staged_id": s.id,
+                        "proposed_text": s.proposed_text,
+                        "is_stale": s.is_stale.then_some(true),
+                    }))),
+                }));
+                // Метку, ремарки и вид блока называем только там, где они сменились или необычны.
+                if e.scene_label != label {
+                    label.clone_from(&e.scene_label);
+                    item["scene_label"] = json!(label);
+                }
+                let now = context
+                    .map(|c| c.stage_directions.as_slice())
+                    .unwrap_or(&[]);
+                if now != directions.as_slice() {
+                    directions = now.to_vec();
+                    item["stage_directions"] = json!(directions);
+                }
+                if !matches!(e.block_kind.as_str(), "dialogue" | "narration") {
+                    item["block_kind"] = json!(e.block_kind);
+                }
+                if e.review_status == ReviewStatus::Approved {
+                    item["review_status"] = json!("approved");
+                }
+                items.push(item);
             }
+
+            // Карточки и термины занимают место заранее, реплики заполняют остальное.
+            let lower_orig = entries
+                .iter()
+                .map(|e| e.original_text.to_lowercase())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let characters: Vec<Value> = bible
+                .characters
+                .iter()
+                .filter(|c| {
+                    entries
+                        .iter()
+                        .any(|e| e.speaker_tag.as_deref() == Some(&c.tag))
+                        && self.first_time(ctx, format!("character:{}", c.tag))
+                })
+                .map(|c| prune(json!(c)))
+                .collect();
+            let glossary: Vec<Value> = bible
+                .glossary
+                .iter()
+                .filter(|g| {
+                    lower_orig.contains(&g.source_term.to_lowercase())
+                        && self.first_time(ctx, format!("term:{}", g.source_term))
+                })
+                .map(compact_term)
+                .collect();
+            let mut out = json!({ "file_id": file_id, "total": total });
+            if !characters.is_empty() {
+                out["characters"] = json!(characters);
+            }
+            if !glossary.is_empty() {
+                out["relevant_glossary"] = json!(glossary);
+            }
+            let rules = bible.style_rules_md.trim();
+            if !rules.is_empty()
+                && size(&out) + rules.len() < ctx.max_bytes / 2
+                && self.first_time(ctx, "rules".into())
+            {
+                out["style_rules_md"] = json!(rules);
+            }
+
+            let budget = ctx
+                .max_bytes
+                .saturating_sub(size(&out))
+                .max(ctx.max_bytes / 3);
+            let (part, _) = page(items, 0, budget);
+            let revs = entries
+                .iter()
+                .take(part.len())
+                .map(|e| (e.id, e.rev))
+                .collect::<Vec<_>>();
+            let next = offset + part.len();
+            out["count"] = json!(part.len());
+            out["entries"] = json!(part);
+            let out = with_next(out, (next < total && !revs.is_empty()).then_some(next));
 
             Ok((out, revs))
         })?;
 
-        self.remember_revs(session_key, &revs);
+        self.remember_revs(ctx.session_key, &revs);
         Ok(payload)
     }
 
-    fn tool_search_entries(&self, session_key: &str, args: &Value) -> Result<Value, String> {
+    fn tool_search_entries(&self, ctx: &CallCtx<'_>, args: &Value) -> Result<Value, String> {
         let query = args
             .get("query")
             .and_then(|v| v.as_str())
@@ -396,30 +516,34 @@ impl McpService {
                 };
                 if matched {
                     revs.push((e.id, e.rev));
-                    matches.push(json!({
+                    matches.push(prune(json!({
                         "entry_id": e.id,
                         "file_id": e.file_id,
-                        "rev": e.rev,
                         "scene_label": e.scene_label,
                         "speaker": e.speaker_tag,
                         "original": e.original_text,
                         "current": e.current_text,
-                        "review_status": e.review_status,
-                        "qa_status": e.qa_status,
-                    }));
+                        "review_status": (e.review_status == ReviewStatus::Approved).then_some("approved"),
+                    })));
                     if matches.len() >= limit {
                         break;
                     }
                 }
             }
-            Ok((json!({ "count": matches.len(), "matches": matches }), revs))
+            let (part, cut) = page(matches, 0, ctx.max_bytes);
+            revs.truncate(part.len());
+            let mut out = json!({ "count": part.len(), "matches": part });
+            if cut.is_some() {
+                out["hint"] = json!("Совпадений больше, уточни запрос");
+            }
+            Ok((out, revs))
         })?;
 
-        self.remember_revs(session_key, &revs);
+        self.remember_revs(ctx.session_key, &revs);
         Ok(payload)
     }
 
-    fn tool_get_bible(&self, args: &Value) -> Result<Value, String> {
+    fn tool_get_bible(&self, ctx: &CallCtx<'_>, args: &Value) -> Result<Value, String> {
         let section = args
             .get("section")
             .and_then(|v| v.as_str())
@@ -427,21 +551,52 @@ impl McpService {
         self.with_db(|db| {
             let bible = db.get_bible().map_err(|e| e.to_string())?;
             let qa_rules = db.list_qa_rules().map_err(|e| e.to_string())?;
+            let characters: Vec<Value> = bible.characters.iter().map(|c| prune(json!(c))).collect();
+            let glossary: Vec<Value> = bible.glossary.iter().map(compact_term).collect();
+            let offset = arg_usize(args, "offset");
+            let list = |key: &str, items: Vec<Value>| {
+                let total = items.len();
+                let (part, next) = page(items, offset, ctx.max_bytes);
+                with_next(json!({ "total": total, key: part }), next)
+            };
+            let told_rules = || {
+                self.first_time(ctx, "rules".into());
+            };
             let out = match section {
-                "rules" => json!({
-                    "write_policy": bible.write_policy,
-                    "style_rules_md": bible.style_rules_md,
-                }),
-                "characters" => json!({ "characters": bible.characters }),
-                "glossary" => json!({ "glossary": bible.glossary }),
+                "rules" => {
+                    told_rules();
+                    json!({
+                        "write_policy": bible.write_policy,
+                        "style_rules_md": bible.style_rules_md,
+                    })
+                }
+                "characters" => list("characters", characters),
+                "glossary" => list("glossary", glossary),
                 "qa_rules" => json!({ "qa_rules": qa_rules }),
-                _ => json!({
-                    "write_policy": bible.write_policy,
-                    "style_rules_md": bible.style_rules_md,
-                    "characters": bible.characters,
-                    "glossary": bible.glossary,
-                    "qa_rules": qa_rules,
-                }),
+                _ => {
+                    told_rules();
+                    let mut out = json!({
+                        "write_policy": bible.write_policy,
+                        "style_rules_md": bible.style_rules_md,
+                    });
+                    let mut omitted = Vec::new();
+                    for (key, value) in [
+                        ("characters", json!(characters)),
+                        ("glossary", json!(glossary)),
+                        ("qa_rules", json!(qa_rules)),
+                    ] {
+                        if size(&out) + size(&value) <= ctx.max_bytes {
+                            out[key] = value;
+                        } else {
+                            omitted.push(key);
+                        }
+                    }
+                    if !omitted.is_empty() {
+                        out["omitted"] = json!(omitted);
+                        out["hint"] = json!("Эти разделы запроси отдельно через `section`");
+                    }
+                    out
+                }
             };
             Ok(out)
         })
@@ -596,11 +751,30 @@ impl McpService {
         }
         self.with_db(|db| {
             let rep = db.stage_edits(run_id, &inputs).map_err(|e| e.to_string())?;
-            serde_json::to_value(rep).map_err(|e| e.to_string())
+            // Удачные строки перечислять незачем: модели важны только проблемные.
+            let problems: Vec<Value> = rep
+                .outcomes
+                .iter()
+                .filter(|o| o.is_stale || !o.qa_issues.is_empty())
+                .map(|o| {
+                    prune(json!({
+                        "entry_id": o.entry_id,
+                        "is_stale": o.is_stale.then_some(true),
+                        "issues": o.qa_issues,
+                    }))
+                })
+                .collect();
+            Ok(json!({
+                "staged": rep.outcomes.len(),
+                "error_count": rep.error_count,
+                "warning_count": rep.warning_count,
+                "stale_count": rep.stale_count,
+                "problems": problems,
+            }))
         })
     }
 
-    fn tool_run_qa(&self, args: &Value) -> Result<Value, String> {
+    fn tool_run_qa(&self, ctx: &CallCtx<'_>, args: &Value) -> Result<Value, String> {
         let file_id = args.get("file_id").and_then(|v| v.as_i64());
         let scene_label = args
             .get("scene_label")
@@ -630,7 +804,6 @@ impl McpService {
                         "file_id": e.file_id,
                         "scene_label": e.scene_label,
                         "layer": "current",
-                        "qa_status": e.qa_status,
                         "issues": e.qa_issues,
                     }));
                 }
@@ -643,14 +816,15 @@ impl McpService {
                                 "file_id": e.file_id,
                                 "scene_label": e.scene_label,
                                 "layer": "staged",
-                                "qa_status": s.qa_status,
                                 "issues": s.qa_issues,
                             }));
                         }
                     }
                 }
             }
-            Ok(json!({ "count": issues.len(), "issues": issues }))
+            let total = issues.len();
+            let (part, next) = page(issues, arg_usize(args, "offset"), ctx.max_bytes);
+            Ok(with_next(json!({ "count": total, "issues": part }), next))
         })
     }
 
@@ -817,6 +991,16 @@ impl McpService {
             }))
         }
     }
+}
+
+fn compact_term(g: &GlossaryEntry) -> Value {
+    prune(json!({
+        "source_term": g.source_term,
+        "target_term": g.target_term,
+        "case_sensitive": g.case_sensitive.then_some(true),
+        "forbidden": g.forbidden,
+        "notes": g.notes,
+    }))
 }
 
 fn match_text(text: &str, q_lower: &str, re: Option<&Regex>) -> bool {

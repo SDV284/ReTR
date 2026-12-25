@@ -1,0 +1,296 @@
+/* Движение, которому хватает CSS: появление элементов, раскрытие, решения на оси. */
+
+:root {
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  interpolate-size: allow-keywords;
+}
+
+/* Пока не известно, включены ли анимации, экран ждёт: иначе заставка мигнёт готовым видом. */
+:root:not([data-motion]) .home {
+  opacity: 0;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes from-right {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes unfold {
+  from {
+    height: 0;
+    opacity: 0;
+    overflow: clip;
+  }
+
+  to {
+    overflow: clip;
+  }
+}
+
+.home-section,
+.bible-card {
+  animation: rise 170ms var(--ease);
+}
+
+.tool-body {
+  animation: from-right 170ms var(--ease);
+}
+
+.tab-content {
+  animation: from-right 170ms var(--ease);
+}
+
+.person > div,
+.issue > div,
+.new-connection > .kind-buttons ~ *,
+.ask-ai,
+.work-log:not(.is-live) .work-steps,
+.bible-build,
+.bible-save {
+  animation: unfold 180ms var(--ease);
+}
+
+.work-log.is-live .step {
+  animation: rise 160ms var(--ease);
+}
+
+.chat-head h1,
+.chat-item > span {
+  animation: fade 200ms;
+}
+
+.model-picker-popover,
+.ctx-popover {
+  animation: rise 160ms var(--ease);
+}
+
+.step-details {
+  animation: unfold 180ms var(--ease);
+}
+
+.menu {
+  animation: menu-in 110ms var(--ease);
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.dialog-scrim {
+  animation: fade 140ms;
+}
+
+.dialog {
+  animation: rise 180ms var(--ease);
+}
+
+.toast {
+  animation: toast-in 200ms var(--ease);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+/* Отправленное сообщение поднимается из поля ввода. */
+.user-msg.is-sent {
+  animation: sent 260ms var(--ease);
+}
+
+@keyframes sent {
+  from {
+    opacity: 0;
+    transform: translateY(46px);
+  }
+}
+
+.projects {
+  overflow: hidden;
+  transition: width 200ms var(--ease);
+}
+
+.pbar i {
+  transition: flex-grow 320ms var(--ease);
+}
+
+.gauge i {
+  transition: width 320ms var(--ease);
+}
+
+/* Число сменилось: новое приходит с той стороны, куда оно выросло. */
+.rolling {
+  display: inline-block;
+}
+
+.rolling.is-up {
+  animation: roll 200ms var(--ease);
+  --roll: 7px;
+}
+
+.rolling.is-down {
+  animation: roll 200ms var(--ease);
+  --roll: -7px;
+}
+
+@keyframes roll {
+  from {
+    opacity: 0;
+    transform: translateY(var(--roll));
+  }
+}
+
+/* ── Решение: штриховка смыкается в сплошной квадрат, потом линия принимает новое состояние ── */
+
+@property --hatch-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 2px;
+}
+
+@property --hatch-color {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+[data-change="approve"] .state-mark,
+[data-change="settle"] .state-mark,
+.state-mark.is-closing {
+  --hatch-color: var(--text);
+  border-color: var(--hatch-color);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--hatch-color) 0 var(--hatch-width),
+    transparent var(--hatch-width) 4.25px
+  );
+}
+
+[data-change="approve"] .state-mark,
+.state-mark.is-closing {
+  --hatch-width: 4.25px;
+  animation: hatch-close 360ms cubic-bezier(0.4, 0, 0.2, 1) var(--change-delay, 0ms) backwards;
+}
+
+.state-mark.is-closing {
+  animation-duration: 200ms;
+  animation-fill-mode: both;
+}
+
+@keyframes hatch-close {
+  0% {
+    --hatch-width: 2px;
+    --hatch-color: var(--primary-solid);
+  }
+
+  60% {
+    --hatch-width: 4.25px;
+    --hatch-color: var(--primary-solid);
+  }
+
+  100% {
+    --hatch-width: 4.25px;
+    --hatch-color: var(--text);
+  }
+}
+
+[data-change="approve"] .line-axis::before {
+  transform-origin: top;
+  animation: axis-grow 260ms var(--ease) calc(var(--change-delay, 0ms) + 150ms) backwards;
+}
+
+@keyframes axis-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+[data-change="settle"] .state-mark {
+  --hatch-width: 0px;
+  --hatch-color: var(--outline-strong);
+  animation: hatch-open 200ms ease-in var(--change-delay, 0ms) backwards;
+}
+
+@keyframes hatch-open {
+  from {
+    --hatch-width: 2px;
+    --hatch-color: var(--primary-solid);
+  }
+}
+
+[data-change="settle"] .line-text {
+  animation: settle 220ms var(--ease) var(--change-delay, 0ms) backwards;
+}
+
+@keyframes settle {
+  from {
+    opacity: 0.2;
+    transform: translateX(-12px);
+  }
+}
+
+/* Новое предложение пишется слева направо. */
+[data-change="write"] .line-text {
+  animation: write 420ms linear var(--change-delay, 0ms) backwards;
+}
+
+@keyframes write {
+  from {
+    clip-path: inset(-4px 100% -8px 0);
+  }
+
+  to {
+    clip-path: inset(-4px 0 -8px 0);
+  }
+}
+
+/* ── Слои, которые создаёт скрипт ── */
+
+.logo-ghost {
+  position: fixed;
+  z-index: 60;
+  display: block;
+  color: var(--text);
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+
+.frame-ghost {
+  --s-cont: transparent;
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* Смена палитры проходит по окну наискосок. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion]) .home {
+    opacity: 1;
+  }
+}

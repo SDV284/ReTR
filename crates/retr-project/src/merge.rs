@@ -405,7 +405,15 @@ impl ProjectDb {
         tx.execute(
             "INSERT INTO checkpoints (kind, label, run_id, created_at)
              VALUES ('entries', ?1, ?2, ?3)",
-            params![format!("Merge 1 строка (entry #{entry_id})"), run_id, now],
+            params![
+                if mark_approved {
+                    "Утверждена реплика"
+                } else {
+                    "Реплика принята в черновик"
+                },
+                run_id,
+                now
+            ],
         )?;
         let cp_id = tx.last_insert_rowid();
 
@@ -475,12 +483,23 @@ impl ProjectDb {
         })
     }
 
-    /// Массовый мердж в статус `draft` (**никогда не ставит `approved`**).
+    /// Массовый мердж одним чекпоинтом. Статус `approved` ставит только при `mark_approved`,
+    /// то есть по явному решению человека, иначе строки остаются черновиками.
     /// Пропускает:
     /// - конфликты (`base_rev < entries.rev`);
     /// - строки с >1 конкурирующим `pending`-кандидатом;
     /// - при `clean_only = true` — любые строки с `qa_status != 'ok'`.
-    pub fn accept_scope(&mut self, scope: &MergeScope, clean_only: bool) -> Result<MergeReport> {
+    pub fn accept_scope(
+        &mut self,
+        scope: &MergeScope,
+        clean_only: bool,
+        mark_approved: bool,
+    ) -> Result<MergeReport> {
+        let after_status = if mark_approved {
+            ReviewStatus::Approved
+        } else {
+            ReviewStatus::Draft
+        };
         let glossary: Vec<GlossaryTerm> = self
             .load_glossary_entries()?
             .iter()
@@ -638,23 +657,27 @@ impl ProjectDb {
             return Ok(report);
         }
 
-        let scope_label = match scope {
-            MergeScope::All => "проект".to_string(),
-            MergeScope::File { file_id } => format!("файл #{file_id}"),
-            MergeScope::Scene { scene_label, .. } => {
-                format!("сцена {}", scene_label.as_deref().unwrap_or("<global>"))
-            }
-            MergeScope::StagedIds { .. } => "выборка".to_string(),
+        let action = match (mark_approved, clean_only) {
+            (true, _) => "Утверждено",
+            (false, true) => "Принято без замечаний",
+            (false, false) => "Принято в черновики",
         };
-        let label = format!(
-            "{} ({scope_label}, {} строк)",
-            if clean_only {
-                "Accept Clean → Draft"
-            } else {
-                "Accept All → Draft"
+        let label = match scope {
+            MergeScope::All => format!("{action}: весь проект"),
+            MergeScope::File { file_id } => {
+                let path: String = tx.query_row(
+                    "SELECT rel_tl_path FROM files WHERE id = ?1",
+                    [file_id],
+                    |r| r.get(0),
+                )?;
+                format!("{action}: {path}")
+            }
+            MergeScope::Scene { scene_label, .. } => match scene_label {
+                Some(name) => format!("{action}: метка {name}"),
+                None => format!("{action}: реплики вне меток"),
             },
-            to_apply.len()
-        );
+            MergeScope::StagedIds { .. } => action.to_string(),
+        };
         let first_run_id = to_apply.first().and_then(|c| c.run_id);
         tx.execute(
             "INSERT INTO checkpoints (kind, label, run_id, created_at) VALUES ('entries', ?1, ?2, ?3)",
@@ -675,17 +698,25 @@ impl ProjectDb {
 
             tx.execute(
                 "INSERT INTO checkpoint_deltas (checkpoint_id, entry_id, before_text, after_text, before_status, after_status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'draft')",
-                params![cp_id, c.entry_id, c.before_text, c.proposed_text, c.before_status],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    cp_id,
+                    c.entry_id,
+                    c.before_text,
+                    c.proposed_text,
+                    c.before_status,
+                    after_status.as_str()
+                ],
             )?;
             tx.execute(
                 "UPDATE entries
-                 SET current_text = ?1, rev = ?2, review_status = 'draft',
-                     qa_status = ?3, qa_json = ?4, updated_at = ?5
-                 WHERE id = ?6",
+                 SET current_text = ?1, rev = ?2, review_status = ?3,
+                     qa_status = ?4, qa_json = ?5, updated_at = ?6
+                 WHERE id = ?7",
                 params![
                     c.proposed_text,
                     c.entry_rev + 1,
+                    after_status.as_str(),
                     qa.status.as_str(),
                     qa_json,
                     now,
@@ -990,6 +1021,13 @@ impl ProjectDb {
                         now,
                         delta.entry_id
                     ],
+                )?;
+                // Отменено решение, а не работа агента: принятое предложение снова ждёт решения.
+                tx.execute(
+                    "UPDATE staged_edits SET state = 'pending', base_rev = ?1
+                     WHERE id = (SELECT MAX(id) FROM staged_edits
+                                 WHERE entry_id = ?2 AND state = 'accepted' AND proposed_text = ?3)",
+                    params![cur.old_rev + 1, delta.entry_id, delta.after_text],
                 )?;
                 dirty_files.insert(cur.file_id);
                 let norm = normalize_tm_key(&cur.orig);

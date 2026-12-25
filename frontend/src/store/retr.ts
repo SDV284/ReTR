@@ -46,6 +46,7 @@ import type {
   StageEditInput,
   TlPrepReport,
   TmMatch,
+  StepInfo,
 } from "../api/types";
 import { useUiStore } from "./ui";
 import { canAutoFetchModels } from "../utils/endpointModels";
@@ -60,15 +61,11 @@ export type ExportTlOutcome =
 export type UiMode = "agent" | "workbench";
 export type StartScreenMode = "auto" | "open" | "closed";
 export type SettingsTab = "connections" | "project" | "agent" | "appearance" | "about";
-export type ConnectionsFilter = "all" | "endpoints" | "local" | "harnesses";
-export type WorkbenchTab = "files" | "bible" | "qa" | "checkpoints";
-export type RightPanelTab = "chat" | "subagents" | "inspector";
+/** Инструмент в панели справа от чата «Агента». */
+export type AgentTool = "bible" | "map" | "subagents" | "issues";
+/** Инструмент справа от реплик «Редактора». */
+export type EditorTool = "bible" | "chat" | "issues" | "history";
 
-export interface OnboardingReturnTarget {
-  settingsOpen: boolean;
-  settingsTab: SettingsTab;
-  connectionsFilter: ConnectionsFilter;
-}
 export type FilterPreset =
   | "all"
   | "untranslated"
@@ -90,8 +87,15 @@ export interface PreparingState {
   baselineProjectKey: string | null;
   /** Счётчик открытий проекта в момент старта подготовки (ловит сценарий A → C → A). */
   baselineOpenSeq: number;
-  /** Обновление запущено из Workbench: после него возвращаемся туда же. */
-  returnToWorkbench?: boolean;
+  /** Обновление запущено во время работы: после него возвращаемся на тот же экран. */
+  returnToWork?: boolean;
+}
+
+/** Почему игра не открылась или не подготовилась: показывается полосой на «Главной». */
+export interface HomeError {
+  title: string;
+  detail: string;
+  retry?: { gameRoot: string; targetLang: string };
 }
 
 export interface ActivityItem {
@@ -110,14 +114,33 @@ export interface StreamToolState {
 }
 
 export type StreamBlock =
-  | { type: "reasoning"; text: string }
+  | { type: "reasoning"; text: string; ms?: number }
   | { type: "text"; text: string }
-  | { type: "tool"; id: string; name: string; ok?: boolean; summary?: string };
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      ok?: boolean;
+      summary?: string;
+      /** С чем вызван, пока ответа ещё нет. */
+      args?: unknown;
+      info?: StepInfo;
+      ms?: number;
+    };
 
 export interface SessionStreamState {
   text: string;
   tools: StreamToolState[];
   blocks: StreamBlock[];
+  /** Когда начался ход, мс. */
+  startedAt?: number;
+}
+
+/** Под этим названием чат ждёт, пока ему придумают своё (см. `titles.rs`). */
+const NEW_CHAT = "Новый чат";
+
+function newStream(): SessionStreamState {
+  return { text: "", tools: [], blocks: [], startedAt: Date.now() };
 }
 
 export interface EntriesScopeSnapshot {
@@ -150,33 +173,25 @@ export function isSameOpenProject(
   return project.target_lang.trim().toLowerCase() === targetLang.trim().toLowerCase();
 }
 
+/** «Главная» открыта: раздел «Начало» или один из разделов настроек (`settingsOpen`). */
 export function isStartScreenVisible(
-  state: Pick<RetrState, "startScreenMode" | "project" | "preparing" | "preparePrompt">,
+  state: Pick<RetrState, "startScreenMode" | "project" | "settingsOpen">,
 ): boolean {
-  if (state.startScreenMode === "open") return true;
+  if (state.settingsOpen || state.startScreenMode === "open") return true;
   if (state.startScreenMode === "closed") return false;
-  return !state.project && !state.preparing && !state.preparePrompt;
+  return !state.project;
 }
 
-export function hasOpenModalDialog(
-  state: Pick<
-    RetrState,
-    "settingsOpen" | "bibleDrawerOpen" | "batchModalOpen" | "onboardingOpen" | "quotasModalOpen"
-  >,
-): boolean {
-  if (
-    state.settingsOpen ||
-    state.bibleDrawerOpen ||
-    state.batchModalOpen ||
-    state.onboardingOpen ||
-    state.quotasModalOpen
-  ) {
-    return true;
-  }
-  if (typeof document !== "undefined" && document.querySelector('[aria-modal="true"]')) {
-    return true;
-  }
-  return false;
+export function hasOpenModalDialog(): boolean {
+  return typeof document !== "undefined" && document.querySelector('[aria-modal="true"]') !== null;
+}
+
+/** Открытая Библия спрашивает про несохранённое, прежде чем её закроют. */
+let bibleGuard: (() => Promise<boolean>) | null = null;
+let leavingBible = false;
+
+export function setBibleGuard(guard: (() => Promise<boolean>) | null): void {
+  bibleGuard = guard;
 }
 
 export function sameEntriesScope(
@@ -200,13 +215,11 @@ export interface SessionComposerAttachment {
 }
 
 export function formatEntryContextLabel(
-  entry: Pick<EntryRow, "order_index" | "speaker_tag" | "file_id">,
+  entry: Pick<EntryRow, "order_index" | "file_id">,
   files?: ReadonlyArray<{ id: number; rel_tl_path: string }> | null,
 ): string {
-  const fileName =
-    files?.find((f) => f.id === entry.file_id)?.rel_tl_path ?? `file#${entry.file_id}`;
-  const spk = entry.speaker_tag ? ` · ${entry.speaker_tag}` : "";
-  return `@${fileName} #${entry.order_index + 1}${spk}`;
+  const file = files?.find((f) => f.id === entry.file_id)?.rel_tl_path;
+  return `${file ? `${file}, ` : ""}реплика ${entry.order_index + 1}`;
 }
 
 export function entryToAttachment(
@@ -244,9 +257,9 @@ export function countDirtyManualDrafts(
 }
 
 function syncBackendUnsavedState(
-  state: Pick<RetrState, "drafts" | "entries" | "pendingDraftSavesCount">,
+  state: Pick<RetrState, "drafts" | "entries" | "pendingDraftSavesCount" | "bibleDirty">,
 ): void {
-  const unsavedDrafts = countDirtyManualDrafts(state);
+  const unsavedDrafts = countDirtyManualDrafts(state) + (state.bibleDirty ? 1 : 0);
   const pendingSaves = state.pendingDraftSavesCount;
   if (unsavedDrafts === lastSyncedUnsavedDrafts && pendingSaves === lastSyncedPendingSaves) {
     return;
@@ -269,7 +282,7 @@ function formatSkippedEntriesSummary(skipped: ExportSkippedEntry[]): string {
     )
     .join("; ");
   const more = skipped.length > 3 ? ` и ещё ${skipped.length - 3}` : "";
-  return `Пропущено реплик при Sync: ${skipped.length} (${preview}${more}). Файл остался несинхронизированным.`;
+  return `Не записано реплик: ${skipped.length} (${preview}${more}). Их перевод сохранён в проекте.`;
 }
 
 function previewPaths(paths: string[]): string {
@@ -289,7 +302,7 @@ function formatFailedFilesSummary(failed: ExportFailedFile[]): string {
   if (other.length > 0) {
     parts.push(`ошибка записи: ${previewPaths(other.map((f) => `${f.rel_tl_path} (${f.message})`))}`);
   }
-  return `Не синхронизировано файлов: ${failed.length} (${parts.join("; ")}).`;
+  return `Не записано файлов: ${failed.length} (${parts.join("; ")}).`;
 }
 
 function formatEncodingErrors(paths: string[]): string {
@@ -323,7 +336,7 @@ function buildEntryFilter(
     only_qa_issues: preset === "qa",
     only_bookmarked: preset === "bookmarked",
     // Счётчики не учитывают исчезнувшие с диска строки, поэтому рабочие фильтры их тоже скрывают.
-    exclude_missing: preset === "untranslated" || preset === "qa",
+    exclude_missing: ["untranslated", "draft", "approved", "qa"].includes(preset),
     offset: null,
     limit: null,
   };
@@ -352,16 +365,21 @@ interface RetrState {
   uiMode: UiMode;
   startScreenMode: StartScreenMode;
   sidebarCollapsed: boolean;
-  subagentsPanelOpen: boolean;
-  batchModalOpen: boolean;
-  quotasModalOpen: boolean;
+  agentTool: AgentTool | null;
+  editorTool: EditorTool | null;
+  /** Панель инструментов справа убрана целиком. */
+  toolsHidden: boolean;
+  /** В центре «Агента» вместо чата открыт пакетный перевод. */
+  batchOpen: boolean;
   bibleDrawerOpen: boolean;
   bibleInitialSpeaker: string | null;
+  /** В открытой Библии есть несохранённые изменения. */
+  bibleDirty: boolean;
+  /** Чат, в котором агент собирает Библию. */
+  bibleBuildSessionId: number | null;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
-  settingsConnectionsFilter: ConnectionsFilter;
-  onboardingReturnTarget: OnboardingReturnTarget | null;
-  workbenchTab: WorkbenchTab;
+  homeError: HomeError | null;
 
   /** Черновики поля ввода, прикрепление контекста и прокрутка на уровне проекта, языка и сессии. */
   composerDrafts: Record<string, string>;
@@ -384,8 +402,6 @@ interface RetrState {
   entriesLoading: boolean;
   bulkActionBusy: boolean;
   selectedEntryId: number | null;
-  inspectorOpen: boolean;
-  rightPanelTab: RightPanelTab;
   tmMatch: TmMatch | null;
 
   /** Черновики активного редактирования по `entry_id` — не теряются при скролле таблицы! */
@@ -429,7 +445,6 @@ interface RetrState {
       error?: string | null;
     }
   >;
-  onboardingOpen: boolean;
   selectedModel: string;
   selectedReasoning: ReasoningMode;
   compactingSessionId: number | null;
@@ -452,19 +467,17 @@ interface RetrState {
   enterWithoutProject: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
-  setSubagentsPanelOpen: (open: boolean) => void;
-  toggleSubagentsPanel: () => void;
-  setBatchModalOpen: (open: boolean) => void;
-  setQuotasModalOpen: (open: boolean) => void;
+  setAgentTool: (tool: AgentTool | null) => void;
+  setEditorTool: (tool: EditorTool | null) => void;
+  toggleTools: () => void;
+  setBatchOpen: (open: boolean) => void;
   setBibleDrawerOpen: (open: boolean, speakerTag?: string | null) => void;
-  setSettingsOpen: (open: boolean, tab?: SettingsTab, connectionsFilter?: ConnectionsFilter) => void;
-  setSettingsConnectionsFilter: (filter: ConnectionsFilter) => void;
-  setOnboardingOpen: (open: boolean) => void;
-  openOnboardingWizard: (returnTarget?: OnboardingReturnTarget | null) => void;
-  closeOnboardingWizard: (opts?: { openApiSettings?: boolean }) => void;
-  setWorkbenchTab: (tab: WorkbenchTab) => void;
-  setInspectorOpen: (open: boolean) => void;
-  setRightPanelTab: (tab: RightPanelTab) => void;
+  /** Закрыть Библию, предложив сохранить правки. `false`, если остались в ней. */
+  leaveBible: () => Promise<boolean>;
+  setBibleDirty: (dirty: boolean) => void;
+  /** Без `tab` остаётся последний открытый раздел. */
+  setSettingsOpen: (open: boolean, tab?: SettingsTab) => void;
+  clearHomeError: () => void;
   setComposerDraft: (key: string, text: string) => void;
   setComposerAttachment: (key: string, value: SessionComposerAttachment | null) => void;
   attachEntryToActiveSession: (entry: EntryRow) => void;
@@ -488,6 +501,7 @@ interface RetrState {
   setSearchQuery: (query: string) => Promise<void>;
   resetWorkbenchFilters: () => Promise<void>;
   reloadEntries: () => Promise<void>;
+  loadScenes: () => Promise<void>;
   loadQaEntries: () => Promise<void>;
   loadStagedPreview: () => Promise<void>;
 
@@ -498,10 +512,10 @@ interface RetrState {
   clearDraft: (entryId: number) => void;
   commitDraft: (entryId: number, reviewStatus?: ReviewStatus | null) => Promise<boolean>;
   flushAllDrafts: () => Promise<boolean>;
-  cycleCandidate: (entryId: number, total: number) => void;
+  cycleCandidate: (entryId: number, total: number, step?: number) => void;
 
   toggleBookmark: (entryId: number, bookmarked: boolean) => Promise<void>;
-  setReviewStatus: (entryId: number, status: ReviewStatus) => Promise<void>;
+  setReviewStatus: (entryId: number, status: ReviewStatus) => Promise<boolean>;
   approveEntries: (entryIds: number[]) => Promise<void>;
 
   stageEdits: (
@@ -513,7 +527,7 @@ interface RetrState {
     overrideText?: string | null,
     markApproved?: boolean,
   ) => Promise<boolean>;
-  acceptScope: (scope: MergeScope, cleanOnly: boolean) => Promise<boolean>;
+  acceptScope: (scope: MergeScope, cleanOnly: boolean, approve?: boolean) => Promise<boolean>;
   rejectScope: (target: RejectTarget) => Promise<boolean>;
   acceptVisibleEntries: (entryRows: EntryRow[], cleanOnly: boolean) => Promise<boolean>;
   rejectVisibleEntries: (entryRows: EntryRow[]) => Promise<boolean>;
@@ -632,16 +646,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   uiMode: "agent",
   startScreenMode: "auto",
   sidebarCollapsed: false,
-  subagentsPanelOpen: false,
-  batchModalOpen: false,
-  quotasModalOpen: false,
+  agentTool: "bible",
+  editorTool: "bible",
+  toolsHidden: false,
+  batchOpen: false,
   bibleDrawerOpen: false,
   bibleInitialSpeaker: null,
+  bibleDirty: false,
+  bibleBuildSessionId: null,
   settingsOpen: false,
   settingsTab: "connections",
-  settingsConnectionsFilter: "all",
-  onboardingReturnTarget: null,
-  workbenchTab: "files",
+  homeError: null,
 
   composerDrafts: {},
   composerAttachments: {},
@@ -663,8 +678,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   entriesLoading: false,
   bulkActionBusy: false,
   selectedEntryId: null,
-  inspectorOpen: true,
-  rightPanelTab: "chat",
   tmMatch: null,
 
   drafts: {},
@@ -693,7 +706,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   harnessQuotas: [],
   harnessQuotasLoading: false,
   harnessAuthState: {},
-  onboardingOpen: false,
   selectedModel: "",
   selectedReasoning: "auto",
   compactingSessionId: null,
@@ -711,6 +723,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
 
   setUiMode: (mode) => {
     if (mode === "workbench" && !get().project) {
+      return;
+    }
+    if (get().bibleDrawerOpen && !isStartScreenVisible(get())) {
+      void get()
+        .leaveBible()
+        .then((left) => left && get().setUiMode(mode));
       return;
     }
     set({
@@ -742,26 +760,38 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   openStartScreen: () => {
-    const cur = get();
-    if (hasOpenModalDialog(cur)) return;
-    set({ startScreenMode: "open" });
+    if (hasOpenModalDialog()) return;
+    set({ startScreenMode: "open", settingsOpen: false });
   },
 
   returnToWork: () => {
-    set({ startScreenMode: "closed" });
+    set({ startScreenMode: "closed", settingsOpen: false });
   },
 
   enterWithoutProject: () => {
-    set({ uiMode: "agent", startScreenMode: "closed", subagentsPanelOpen: false });
+    set({
+      uiMode: "agent",
+      startScreenMode: "closed",
+      settingsOpen: false,
+      batchOpen: false,
+    });
   },
 
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-  setSubagentsPanelOpen: (open) => set({ subagentsPanelOpen: open }),
-  toggleSubagentsPanel: () => set((s) => ({ subagentsPanelOpen: !s.subagentsPanelOpen })),
-  setBatchModalOpen: (open) => set({ batchModalOpen: open }),
-
-  setQuotasModalOpen: (open) => set({ quotasModalOpen: open }),
+  setAgentTool: (tool) =>
+    set(tool ? { agentTool: tool, toolsHidden: false } : { agentTool: null }),
+  setEditorTool: (tool) =>
+    set(tool ? { editorTool: tool, toolsHidden: false } : { editorTool: null }),
+  toggleTools: () => set((s) => ({ toolsHidden: !s.toolsHidden })),
+  setBatchOpen: (open) => {
+    const show = () => set(open ? { batchOpen: true, uiMode: "agent" } : { batchOpen: false });
+    if (!open || !get().bibleDrawerOpen) show();
+    else
+      void get()
+        .leaveBible()
+        .then((left) => left && show());
+  },
 
   setBibleDrawerOpen: (open, speakerTag = null) => {
     set({
@@ -771,6 +801,25 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     if (open && get().project) {
       void get().loadBible();
     }
+  },
+
+  leaveBible: async () => {
+    if (!get().bibleDrawerOpen) return true;
+    if (leavingBible) return false;
+    leavingBible = true;
+    try {
+      if (bibleGuard && !(await bibleGuard())) return false;
+      get().setBibleDrawerOpen(false);
+      return true;
+    } finally {
+      leavingBible = false;
+    }
+  },
+
+  setBibleDirty: (dirty) => {
+    if (get().bibleDirty === dirty) return;
+    set({ bibleDirty: dirty });
+    syncBackendUnsavedState(get());
   },
 
   setComposerDraft: (key, text) =>
@@ -829,64 +878,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     await get().reloadEntries();
   },
 
-  setSettingsOpen: (open, tab = "connections", connectionsFilter) =>
+  setSettingsOpen: (open, tab) =>
     set((s) => ({
       settingsOpen: open,
-      settingsTab: tab,
-      settingsConnectionsFilter:
-        connectionsFilter ?? (open ? s.settingsConnectionsFilter : "all"),
+      settingsTab: tab ?? s.settingsTab,
     })),
-  setSettingsConnectionsFilter: (filter) => set({ settingsConnectionsFilter: filter }),
-  setOnboardingOpen: (open) =>
-    set((s) => ({
-      onboardingOpen: open,
-      onboardingReturnTarget: open ? s.onboardingReturnTarget : null,
-    })),
-  openOnboardingWizard: (returnTarget = null) =>
-    set({
-      settingsOpen: false,
-      onboardingOpen: true,
-      onboardingReturnTarget: returnTarget,
-    }),
-  closeOnboardingWizard: (opts) => {
-    const target = get().onboardingReturnTarget;
-    if (opts?.openApiSettings) {
-      set({
-        onboardingOpen: false,
-        onboardingReturnTarget: null,
-        settingsOpen: true,
-        settingsTab: "connections",
-        settingsConnectionsFilter: "endpoints",
-      });
-      return;
-    }
-    if (target?.settingsOpen) {
-      set({
-        onboardingOpen: false,
-        onboardingReturnTarget: null,
-        settingsOpen: true,
-        settingsTab: target.settingsTab,
-        settingsConnectionsFilter: target.connectionsFilter,
-      });
-      return;
-    }
-    set({
-      onboardingOpen: false,
-      onboardingReturnTarget: null,
-    });
-  },
-
-  setWorkbenchTab: (tab) => {
-    set({ workbenchTab: tab });
-    if (tab === "bible" && get().project) void get().loadBible();
-    if (tab === "qa" && get().project) {
-      void get().loadQaEntries();
-      void get().loadQaRules();
-    }
-  },
-
-  setInspectorOpen: (open) => set({ inspectorOpen: open }),
-  setRightPanelTab: (tab) => set({ rightPanelTab: tab, inspectorOpen: true }),
+  clearHomeError: () => set({ homeError: null }),
 
   loadRecentProjects: async () => {
     try {
@@ -907,16 +904,26 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   inspectFolderForOpen: async (gameRoot) => {
+    const showHome = { startScreenMode: "open", settingsOpen: false } as const;
+    set({ homeError: null, preparePrompt: null });
     try {
       const detected = await api.retrDetectLanguages(gameRoot);
       if (detected.has_db || detected.languages.length > 0) {
         await get().openProject(gameRoot, detected.recommended_lang);
+      } else if (!detected.has_game_dir) {
+        set({
+          ...showHome,
+          homeError: {
+            title: "Это не игра на Ren’Py",
+            detail: `В папке ${gameRoot} нет папки game.`,
+          },
+        });
       } else {
-        // Новый проект без tl/ и без project.db — показываем компактную полосу выбора языка и генерации tl.
-        set({ preparePrompt: detected, uiMode: "agent", startScreenMode: "closed" });
+        // Новый проект без tl/ и без project.db: спрашиваем язык и готовим его на «Главной».
+        set({ ...showHome, preparePrompt: detected });
       }
     } catch (e) {
-      useUiStore.getState().pushToast("error", errMsg(e));
+      set({ ...showHome, homeError: { title: "Папка не открылась", detail: errMsg(e) } });
     }
   },
 
@@ -924,9 +931,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
 
   openProject: async (gameRoot, targetLang) => {
     if (isSameOpenProject(get().project, gameRoot, targetLang)) {
-      set({ startScreenMode: "closed" });
+      get().returnToWork();
       return true;
     }
+    if (get().bibleDrawerOpen && !(await get().leaveBible())) return false;
     // Перед переключением проекта/языка фиксируем несохранённые черновики и ждём активные записи
     // в текущий проект, чтобы данные не потерялись и не попали в чужую БД (R1).
     if (
@@ -958,7 +966,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       set({
         project: state,
         startScreenMode: "closed",
-        subagentsPanelOpen: false,
+        settingsOpen: false,
+        homeError: null,
+        batchOpen: false,
         preparePrompt: null,
         selectedFileId: firstFileId,
         selectedSceneLabel: undefined,
@@ -972,6 +982,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         qaEntries: [],
         qaRules: [],
         bible: null,
+        bibleBuildSessionId: null,
         inlineEditEntryId: null,
         lastExportSkipped: [],
         sessions: [],
@@ -1034,8 +1045,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       const started = await api.retrPrepareProject(gameRoot, targetLang, force);
       set({
         preparePrompt: null,
-        uiMode: "agent",
-        startScreenMode: "closed",
+        homeError: null,
+        startScreenMode: "open",
+        settingsOpen: false,
         preparing: {
           jobId: started.job_id,
           gameRoot: started.game_root,
@@ -1080,10 +1092,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         return false;
       }
     }
-    const returnToWorkbench = get().uiMode === "workbench";
+    const returnToWork = !isStartScreenVisible(get());
     const started = await get().prepareProject(project.game_root, project.target_lang);
-    if (started && returnToWorkbench) {
-      set((s) => (s.preparing ? { preparing: { ...s.preparing, returnToWorkbench } } : {}));
+    if (started && returnToWork) {
+      set((s) => (s.preparing ? { preparing: { ...s.preparing, returnToWork } } : {}));
     }
     return started;
   },
@@ -1134,6 +1146,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   selectFile: async (fileId, sceneLabel) => {
+    if (get().bibleDrawerOpen && !(await get().leaveBible())) return;
     set({
       selectedFileId: fileId,
       selectedSceneLabel: sceneLabel,
@@ -1214,8 +1227,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       ) {
         return;
       }
+      // Реплика с предложением считается «ждущей» и в остальные состояния не входит.
+      const byStatus = ["untranslated", "draft", "approved"].includes(targetScope.filterPreset);
       set({
-        entries: rows,
+        entries: byStatus && !q ? rows.filter((e) => e.pending_staged.length === 0) : rows,
         loadedEntriesScope: targetScope,
         entriesLoading: false,
         entriesError: null,
@@ -1230,6 +1245,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         entriesError: msg,
       });
       useUiStore.getState().pushToast("error", msg);
+    }
+  },
+
+  loadScenes: async () => {
+    const projKey = makeProjectKey(get().project);
+    if (!projKey) return;
+    try {
+      const scenes = await api.retrListScenes(null);
+      if (makeProjectKey(get().project) === projKey) set({ scenes });
+    } catch {
+      // Карта останется с прежними числами до следующего обновления.
     }
   },
 
@@ -1289,19 +1315,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     set({ selectedEntryId: entryId, tmMatch: null });
     if (entryId === null) return;
     const row = get().entries.find((e) => e.id === entryId);
-    if (row) {
-      const sessionKey = makeSessionStorageKey(get().project, get().activeSessionId);
-      if (sessionKey) {
-        const existing = get().composerAttachments[sessionKey];
-        if (!existing?.dismissed) {
-          get().setComposerAttachment(sessionKey, {
-            attachment: entryToAttachment(row),
-            label: formatEntryContextLabel(row, get().project?.files),
-            dismissed: false,
-          });
-        }
-      }
-    }
     if (!row || !row.original_text.trim()) return;
     try {
       const tm = await api.retrFindTmExact(row.original_text);
@@ -1446,12 +1459,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     return countDirtyManualDrafts(get()) === 0;
   },
 
-  cycleCandidate: (entryId, total) => {
+  cycleCandidate: (entryId, total, step = 1) => {
     if (total <= 1) return;
     set((s) => ({
       candidateIndex: {
         ...s.candidateIndex,
-        [entryId]: ((s.candidateIndex[entryId] ?? 0) + 1) % total,
+        [entryId]: ((s.candidateIndex[entryId] ?? 0) + step + total) % total,
       },
     }));
   },
@@ -1472,16 +1485,18 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
 
   setReviewStatus: async (entryId, status) => {
     const projKey = makeProjectKey(get().project);
-    if (!projKey) return;
+    if (!projKey) return false;
     try {
       const res = await api.retrSetReviewStatus(entryId, status);
-      if (makeProjectKey(get().project) !== projKey) return;
+      if (makeProjectKey(get().project) !== projKey) return false;
       set((s) => ({
         entries: s.entries.map((e) => (e.id === entryId ? res.entry : e)),
         project: s.project ? { ...s.project, overview: res.overview } : null,
       }));
+      return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
+      return false;
     }
   },
 
@@ -1542,12 +1557,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           : null,
       }));
       await Promise.all([get().reloadEntries(), get().loadStagedPreview(), get().loadRecentProjects()]);
+      const checkpointId = res.report.checkpoint_id;
       useUiStore
         .getState()
-        .pushToast(
-          "info",
-          markApproved ? "Правка принята и отмечена Approved" : "Правка принята в Draft",
-        );
+        .pushToast("info", markApproved ? "Реплика утверждена" : "Сохранено в черновик", {
+          label: "Отменить",
+          brief: true,
+          run: () => {
+            if (checkpointId !== null) void get().rollbackCheckpoint(checkpointId);
+          },
+        });
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1555,7 +1574,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     }
   },
 
-  acceptScope: async (scope, cleanOnly) => {
+  acceptScope: async (scope, cleanOnly, approve = false) => {
     const projKey = makeProjectKey(get().project);
     if (!projKey || get().bulkActionBusy) return false;
     set({ bulkActionBusy: true });
@@ -1564,7 +1583,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       // и устаревшие staged-кандидаты гарантированно пропустились как конфликты.
       const flushed = await get().flushAllDrafts();
       if (!flushed || makeProjectKey(get().project) !== projKey) return false;
-      const res = await api.retrAcceptScope(scope, cleanOnly);
+      const res = await api.retrAcceptScope(scope, cleanOnly, approve);
       if (makeProjectKey(get().project) !== projKey) return false;
       set((s) => ({
         project: s.project
@@ -1579,7 +1598,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ...s.activityFeed,
           mkActivity(
             "system",
-            `${cleanOnly ? "Accept Clean → Draft" : "Accept All → Draft"}: принято ${res.report.accepted_count}, пропущено конфликтов ${res.report.skipped_conflicts}, конкурирующих ${res.report.skipped_competing}, QA ${res.report.skipped_qa}.`,
+            `${approve ? "Утверждение" : "Приём в черновики"}: принято ${res.report.accepted_count}, пропущено конфликтов ${res.report.skipped_conflicts}, конкурирующих ${res.report.skipped_competing}, QA ${res.report.skipped_qa}.`,
             ["accept_scope"],
           ),
         ],
@@ -1587,13 +1606,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       await Promise.all([get().reloadEntries(), get().loadStagedPreview(), get().loadRecentProjects()]);
       const skippedTotal =
         res.report.skipped_conflicts + res.report.skipped_competing + res.report.skipped_qa;
+      const done = `${approve ? "Утверждено" : "Принято в черновики"}: ${res.report.accepted_count}`;
+      const checkpointId = res.report.checkpoint_id;
       useUiStore
         .getState()
         .pushToast(
           res.report.accepted_count > 0 ? "info" : "warning",
-          skippedTotal > 0
-            ? `Принято в Draft: ${res.report.accepted_count} (пропущено: ${skippedTotal})`
-            : `Принято в Draft: ${res.report.accepted_count}`,
+          skippedTotal > 0 ? `${done}, пропущено: ${skippedTotal}` : done,
+          checkpointId !== null
+            ? { label: "Отменить", brief: true, run: () => void get().rollbackCheckpoint(checkpointId) }
+            : undefined,
         );
       return true;
     } catch (e) {
@@ -1856,7 +1878,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   exportTlDetailed: async (forceOverwriteExternal = false): Promise<ExportTlOutcome> => {
     const projKey = makeProjectKey(get().project);
     if (!projKey) {
-      return { status: "error", message: "Нет активного проекта для синхронизации." };
+      return { status: "error", message: "Сначала откройте проект." };
     }
     const flushed = await get().flushAllDrafts();
     if (!flushed) {
@@ -1866,12 +1888,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       };
     }
     if (makeProjectKey(get().project) !== projKey) {
-      return { status: "error", message: "Активный проект изменился во время синхронизации." };
+      return { status: "error", message: "Во время записи открыли другой проект." };
     }
     try {
       const res = await api.retrExportTl(forceOverwriteExternal);
       if (makeProjectKey(get().project) !== projKey) {
-        return { status: "error", message: "Активный проект изменился во время синхронизации." };
+        return { status: "error", message: "Во время записи открыли другой проект." };
       }
       const skipped = res.report.skipped_entries ?? [];
       const failed = res.report.failed_files ?? [];
@@ -1924,7 +1946,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         return { status: "skipped", message: problems, skippedEntries: skipped };
       }
       if (countDirtyManualDrafts(get()) > 0 || get().pendingDraftSavesCount > 0) {
-        const msg = "Во время синхронизации появились новые несохранённые правки — повторите Sync.";
+        const msg = "Во время записи появились новые правки. Запишите в игру ещё раз.";
         useUiStore.getState().pushToast("warning", msg);
         return { status: "draft_error", message: msg };
       }
@@ -2012,7 +2034,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       return get().compactSession();
     }
     if (lower === "/batch") {
-      set({ batchModalOpen: true });
+      get().setBatchOpen(true);
       return true;
     }
     if (lower === "/workbench") {
@@ -2046,7 +2068,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const cur = get().preparing;
     if (!cur || cur.jobId !== payload.job_id) return;
     set({ preparing: null });
-    if (cur.returnToWorkbench) set({ uiMode: "workbench" });
+    const projectName = cur.gameRoot.split(/[\\/]/).filter(Boolean).pop() ?? cur.gameRoot;
+    const wasOnHome = isStartScreenVisible(get());
+    // Если пользователь сам перешёл в другой раздел «Главной», не уводим его оттуда.
+    if (cur.returnToWork && !get().settingsOpen) get().returnToWork();
 
     const targetKey = makeProjectKey({
       game_root: cur.gameRoot,
@@ -2068,7 +2093,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const rep = payload.report;
     if (rep && "error" in rep) {
       if (targetIsOpen) void refreshOpenProject();
-      useUiStore.getState().pushToast("error", rep.error);
+      if (wasOnHome && !cur.returnToWork) {
+        set({
+          homeError: {
+            title: `Не удалось подготовить ${projectName}`,
+            detail: rep.error,
+            retry: { gameRoot: cur.gameRoot, targetLang: cur.targetLang },
+          },
+        });
+      } else {
+        useUiStore.getState().pushToast("error", rep.error);
+      }
       return;
     }
     const tlRep = rep as TlPrepReport | null;
@@ -2093,7 +2128,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           `Строк больше нет в файлах игры: ${missingCount}. Их переводы сохранены в базе и отмечены «нет на диске».`,
         );
     }
-    const projectName = cur.gameRoot.split(/[\\/]/).filter(Boolean).pop() ?? cur.gameRoot;
     const pushActivity = (text: string, tools: string[]) => {
       set((s) => ({
         activityFeed: [...s.activityFeed, mkActivity("system", text, tools)],
@@ -2119,13 +2153,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const currentKey = makeProjectKey(get().project);
     const userSwitched =
       openProjectReqSeq !== cur.baselineOpenSeq || currentKey !== cur.baselineProjectKey;
-    if (userSwitched && currentKey !== targetKey) {
+    const busyElsewhere = !wasOnHome && get().project !== null;
+    if ((userSwitched || busyElsewhere) && currentKey !== targetKey) {
       useUiStore
         .getState()
-        .pushToast(
-          "info",
-          `Проект «${projectName}» (tl/${cur.targetLang}) подготовлен и доступен в списке недавних.`,
-        );
+        .pushToast("info", `Проект «${projectName}» (tl/${cur.targetLang}) подготовлен.`, {
+          label: "Открыть",
+          run: () => void get().openProject(cur.gameRoot, cur.targetLang),
+        });
       if (errorSummary) {
         pushActivity(errorSummary, ["retr-unrpyc --generate-tl", "import_tl_dir"]);
       }
@@ -2789,6 +2824,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       }));
       if (auth?.status === "authenticated") {
         useUiStore.getState().pushToast("info", "Вход в аккаунт выполнен");
+        // Других подключений нет: сразу выбираем это.
+        if (!get().activeHarnessId && get().endpoints.length === 0) {
+          void get().setActiveHarness(id);
+        }
         void get().fetchHarnessModels(id, { silent: true });
         void get().loadHarnessQuotas();
       }
@@ -2957,7 +2996,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       if (makeProjectKey(get().project) !== projKey) return;
       if (sessions.length === 0) {
         const activeH = get().harnesses.find((h) => h.id === get().activeHarnessId) ?? null;
-        const created = await api.retrCreateSession("Основная сессия", {
+        const created = await api.retrCreateSession(NEW_CHAT, {
           driverKind: activeH ? activeH.driver_kind : "builtin_api",
           profileId: activeH ? activeH.id : get().activeEndpointId,
           model: get().selectedModel || null,
@@ -3000,9 +3039,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const projKey = makeProjectKey(get().project);
     if (!projKey) return null;
     try {
-      const count = get().sessions.filter((s) => s.kind === "main").length + 1;
       const activeH = get().harnesses.find((h) => h.id === get().activeHarnessId) ?? null;
-      const row = await api.retrCreateSession(title?.trim() || `Сессия #${count}`, {
+      const row = await api.retrCreateSession(title?.trim() || NEW_CHAT, {
         driverKind: activeH ? activeH.driver_kind : "builtin_api",
         profileId: activeH ? activeH.id : get().activeEndpointId,
         model: get().selectedModel || null,
@@ -3024,11 +3062,13 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   },
 
   selectSession: async (sessionId) => {
+    if (get().bibleDrawerOpen && !(await get().leaveBible())) return;
     const projKey = makeProjectKey(get().project);
     const reqId = ++messagesReqSeq;
     const sessionChanged = get().messagesSessionId !== sessionId;
     set({
       activeSessionId: sessionId,
+      batchOpen: false,
       messagesLoading: true,
       ...(sessionChanged ? { messages: [], messagesSessionId: null } : {}),
     });
@@ -3121,7 +3161,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           "Выберите источник в разделе «Подключения».",
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return false;
     }
     if (activeHarness && !activeHarness.installed) {
@@ -3131,12 +3171,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           `CLI «${activeHarness.name}» не найден в PATH. Установите его или укажите путь в Настройках.`,
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return false;
     }
     let sessionId = get().activeSessionId;
     if (sessionId === null) {
-      const created = await get().createSession("Основная сессия");
+      const created = await get().createSession();
       sessionId = created?.id ?? null;
     }
     if (sessionId === null) return false;
@@ -3158,7 +3198,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       lastErrorBySession: { ...s.lastErrorBySession, [sessionId]: null },
       streamingBySession: {
         ...s.streamingBySession,
-        [sessionId]: { text: "", tools: [], blocks: [] },
+        [sessionId]: newStream(),
       },
     }));
 
@@ -3222,14 +3262,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           "Выберите источник в разделе «Подключения».",
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return;
     }
     set((s) => ({
       lastErrorBySession: { ...s.lastErrorBySession, [sid]: null },
       streamingBySession: {
         ...s.streamingBySession,
-        [sid]: { text: "", tools: [], blocks: [] },
+        [sid]: newStream(),
       },
     }));
     const activeId = activeHarnessId
@@ -3356,7 +3396,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         messagesSessionId: s.activeSessionId === sessionId ? sessionId : s.messagesSessionId,
         lastErrorBySession: { ...s.lastErrorBySession, [sessionId]: null },
         streamingBySession: canResend
-          ? { ...s.streamingBySession, [sessionId]: { text: "", tools: [], blocks: [] } }
+          ? { ...s.streamingBySession, [sessionId]: newStream() }
           : s.streamingBySession,
         project: s.project ? { ...s.project, overview: res.overview } : null,
       }));
@@ -3422,15 +3462,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           "warning",
           "Сначала выберите источник в разделе «Подключения».",
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return;
     }
     const created = await get().createSession("Сборка Библии");
     if (!created) return;
     set((s) => ({
+      bibleBuildSessionId: created.id,
       streamingBySession: {
         ...s.streamingBySession,
-        [created.id]: { text: "", tools: [], blocks: [] },
+        [created.id]: newStream(),
       },
     }));
     try {
@@ -3441,6 +3482,11 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         reasoning: get().selectedReasoning,
       });
     } catch (e) {
+      set((s) => {
+        const next = { ...s.streamingBySession };
+        delete next[created.id];
+        return { streamingBySession: next, bibleBuildSessionId: null };
+      });
       useUiStore.getState().pushToast("error", errMsg(e));
     }
   },
@@ -3450,11 +3496,23 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   runInlineEdit: async (entryIds, instruction) => {
     const projKey = makeProjectKey(get().project);
     if (!projKey || entryIds.length === 0 || !instruction.trim()) return false;
+    if (get().activeHarnessId) {
+      // У программ нет отдельного запроса на одну реплику: просим в чате, перевод придёт предложением.
+      const sessionId = get().activeSessionId;
+      if (sessionId !== null && get().streamingBySession[sessionId]) {
+        useUiStore
+          .getState()
+          .pushToast("warning", "Агент сейчас занят в этом чате. Дождитесь ответа или начните новый.");
+        return false;
+      }
+      const rows = get().entries.filter((e) => entryIds.includes(e.id));
+      set({ inlineEditEntryId: null });
+      get().setEditorTool("chat");
+      return get().sendAgentPrompt(instruction.trim(), rows.map(entryToAttachment));
+    }
     if (get().endpoints.length === 0) {
-      useUiStore
-        .getState()
-        .pushToast("warning", "Добавьте API Endpoint в Настройках (⚙) для Ctrl+K.");
-      set({ settingsOpen: true });
+      useUiStore.getState().pushToast("warning", "Сначала подключите ИИ.");
+      get().setSettingsOpen(true, "connections");
       return false;
     }
     set({ inlineEditBusy: true });
@@ -3474,9 +3532,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         project: s.project ? { ...s.project, overview: res.overview } : null,
       }));
       await Promise.all([get().reloadEntries(), get().refreshProjectState()]);
-      useUiStore
-        .getState()
-        .pushToast("info", `Ctrl+K: предложено правок ${res.report.outcomes.length}`);
+      if (res.report.outcomes.length === 0) {
+        useUiStore.getState().pushToast("info", "Агент оставил реплику без изменений");
+      }
       return true;
     } catch (e) {
       set({ inlineEditBusy: false });
@@ -3508,9 +3566,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         .getState()
         .pushToast(
           "warning",
-          "Для запуска батча выберите источник в разделе «Подключения».",
+          "Сначала выберите, чем переводить, в разделе «Подключения».",
         );
-      set({ settingsOpen: true });
+      get().setSettingsOpen(true, "connections");
       return false;
     }
     const fullCfg: BatchConfig = {
@@ -3532,9 +3590,6 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         reasoning: get().selectedReasoning,
       });
       set((s) => ({ batchJobs: [job, ...s.batchJobs] }));
-      useUiStore
-        .getState()
-        .pushToast("info", `Запущен батч #${job.id} (${job.total_chunks} этапов)`);
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -3662,7 +3717,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     switch (ev.type) {
       case "text_delta":
         set((s) => {
-          const cur = s.streamingBySession[ev.session_id] ?? { text: "", tools: [], blocks: [] };
+          const cur = s.streamingBySession[ev.session_id] ?? newStream();
           const blocks = [...cur.blocks];
           const last = blocks[blocks.length - 1];
           if (last && last.type === "text") {
@@ -3680,7 +3735,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         break;
       case "reasoning_delta":
         set((s) => {
-          const cur = s.streamingBySession[ev.session_id] ?? { text: "", tools: [], blocks: [] };
+          const cur = s.streamingBySession[ev.session_id] ?? newStream();
           const blocks = [...cur.blocks];
           const last = blocks[blocks.length - 1];
           if (last && last.type === "reasoning") {
@@ -3698,14 +3753,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         break;
       case "tool_call_start":
         set((s) => {
-          const cur = s.streamingBySession[ev.session_id] ?? { text: "", tools: [], blocks: [] };
+          const cur = s.streamingBySession[ev.session_id] ?? newStream();
           return {
             streamingBySession: {
               ...s.streamingBySession,
               [ev.session_id]: {
                 ...cur,
                 tools: [...cur.tools, { id: ev.call_id, name: ev.name }],
-                blocks: [...cur.blocks, { type: "tool", id: ev.call_id, name: ev.name }],
+                blocks: [
+                  ...cur.blocks,
+                  { type: "tool", id: ev.call_id, name: ev.name, args: ev.arguments },
+                ],
               },
             },
           };
@@ -3713,24 +3771,32 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         break;
       case "tool_call_result":
         set((s) => {
-          const cur = s.streamingBySession[ev.session_id] ?? { text: "", tools: [], blocks: [] };
+          const cur = s.streamingBySession[ev.session_id] ?? newStream();
+          const { call_id: id, name, ok, summary, info, ms } = ev;
+          // Программа могла вызвать инструмент внутри своей обёртки: тогда меняется и имя шага,
+          // а остальные шаги из неё приходят сразу готовыми.
+          const known = cur.blocks.some((b) => b.type === "tool" && b.id === id);
+          const step = { id, name, ok, summary, info, ms };
           return {
             streamingBySession: {
               ...s.streamingBySession,
               [ev.session_id]: {
                 ...cur,
-                tools: cur.tools.map((t) =>
-                  t.id === ev.call_id ? { ...t, ok: ev.ok, summary: ev.summary } : t,
-                ),
-                blocks: cur.blocks.map((b) =>
-                  b.type === "tool" && b.id === ev.call_id
-                    ? { ...b, ok: ev.ok, summary: ev.summary }
-                    : b,
-                ),
+                tools: cur.tools.map((t) => (t.id === id ? { ...t, ok, summary } : t)),
+                blocks: known
+                  ? cur.blocks.map((b) => (b.type === "tool" && b.id === id ? { ...b, ...step } : b))
+                  : [...cur.blocks, { type: "tool", ...step }],
               },
             },
           };
         });
+        break;
+      case "title_suggested":
+        set((s) => ({
+          sessions: s.sessions.map((sess) =>
+            sess.id === ev.session_id ? { ...sess, title: ev.title } : sess,
+          ),
+        }));
         break;
       case "usage_update":
         set((s) => ({
@@ -3792,8 +3858,13 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           void get().reloadEntries();
           void get().loadSessions();
           if (ev.status === "failed") {
-            useUiStore.getState().pushToast("warning",
-              "Батч #" + ev.job_id + " не завершён. В разделе «Задачи» можно повторить пропущенные части.");
+            useUiStore.getState().pushToast("warning", "Пакетный перевод закончен не полностью", {
+              label: "Открыть",
+              run: () => {
+                get().setBatchOpen(true);
+                get().returnToWork();
+              },
+            });
           }
         } else if (batchRefreshTimer === undefined) {
           const key = makeProjectKey(get().project);
@@ -3862,7 +3933,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             ),
           };
         });
-        useUiStore.getState().pushToast("error", ev.message);
+        // В открытом чате ошибка и так стоит под последним сообщением.
+        if (
+          get().uiMode !== "agent" ||
+          get().batchOpen ||
+          get().bibleDrawerOpen ||
+          isStartScreenVisible(get()) ||
+          get().activeSessionId !== ev.session_id
+        ) {
+          useUiStore.getState().pushToast("error", ev.message);
+        }
         // Упавший или отменённый агент мог успеть изменить файлы: обновляем баннер внешних правок.
         if (get().sessions.find((sess) => sess.id === ev.session_id)?.kind === "batch_worker") {
           void get().loadSessions();

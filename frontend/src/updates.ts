@@ -1,4 +1,4 @@
-/** Tauri updater: двухканальная проверка (`release` | `nightly`), бейдж `↑ vX.Y.Z`, модалка и прогресс скачивания. */
+/** Tauri updater: двухканальная проверка (`release` | `nightly`), значок в шапке и ход скачивания. */
 
 import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -50,13 +50,11 @@ export function updateChannelLabel(channel: UpdateChannel): string {
 interface UpdateStoreState {
   checking: boolean;
   available: AvailableUpdateInfo | null;
-  modalOpen: boolean;
   phase: UpdateDownloadPhase;
   downloadedBytes: number;
   totalBytes: number | null;
   error: string | null;
 
-  setModalOpen: (open: boolean) => void;
   reset: () => void;
 }
 
@@ -65,20 +63,17 @@ let pendingUpdateHandle: UpdateHandle | null = null;
 export const useUpdateStore = create<UpdateStoreState>()((set) => ({
   checking: false,
   available: null,
-  modalOpen: false,
   phase: "idle",
   downloadedBytes: 0,
   totalBytes: null,
   error: null,
 
-  setModalOpen: (open) => set({ modalOpen: open }),
   reset: () => {
     pendingUpdateHandle = null;
     set({
       checking: false,
       available: null,
-      modalOpen: false,
-      phase: "idle",
+          phase: "idle",
       downloadedBytes: 0,
       totalBytes: null,
       error: null,
@@ -87,7 +82,7 @@ export const useUpdateStore = create<UpdateStoreState>()((set) => ({
 }));
 
 /** Вспомогательный setter для тестов (установка найденного обновления с mock-хендлом). */
-export function setPendingUpdateForTest(handle: UpdateHandle | null, openModal = false): void {
+export function setPendingUpdateForTest(handle: UpdateHandle | null): void {
   pendingUpdateHandle = handle;
   if (!handle) {
     useUpdateStore.getState().reset();
@@ -102,7 +97,6 @@ export function setPendingUpdateForTest(handle: UpdateHandle | null, openModal =
       body: handle.body ?? null,
       date: handle.date ?? null,
     },
-    modalOpen: openModal,
     phase: "idle",
     downloadedBytes: 0,
     totalBytes: null,
@@ -154,7 +148,7 @@ function createBackendUpdateHandle(update: AvailableUpdatePayload): UpdateHandle
 
 /**
  * Тихая проверка при старте (по настройке `check_updates_on_start`).
- * Не открывает модалку сразу — только зажигает ненавязчивый бейдж `↑ vX.Y.Z` в TitleBar,
+ * Только показывает значок обновления в шапке,
  * если пользователь не пропустил эту версию (`skipped_update_version`).
  */
 export async function checkForUpdatesOnStart(): Promise<void> {
@@ -171,8 +165,7 @@ export async function checkForUpdatesOnStart(): Promise<void> {
     pendingUpdateHandle = createBackendUpdateHandle(update);
     useUpdateStore.setState({
       available: toAvailableInfo(update),
-      modalOpen: false,
-      phase: "idle",
+          phase: "idle",
       downloadedBytes: 0,
       totalBytes: null,
       error: null,
@@ -183,7 +176,7 @@ export async function checkForUpdatesOnStart(): Promise<void> {
   }
 }
 
-/** Интерактивная проверка (Настройки → Проверить обновления). Открывает модалку сразу при наличии релиза. */
+/** Проверка по кнопке: найденная версия появляется в разделе «О приложении». */
 export async function checkForUpdatesInteractive(channelOverride?: UpdateChannel): Promise<void> {
   const ui = useUiStore.getState();
   if (!isTauri()) {
@@ -208,7 +201,6 @@ export async function checkForUpdatesInteractive(channelOverride?: UpdateChannel
     useUpdateStore.setState({
       checking: false,
       available: toAvailableInfo(update),
-      modalOpen: true,
       phase: "idle",
       downloadedBytes: 0,
       totalBytes: null,
@@ -230,7 +222,7 @@ export async function setUpdateChannel(channel: UpdateChannel): Promise<void> {
   useUpdateStore.getState().reset();
 }
 
-/** Пропускает текущую доступную версию (`skipped_update_version`) и скрывает бейдж/модалку. */
+/** Пропускает текущую доступную версию (`skipped_update_version`) и скрывает её. */
 export async function skipAvailableUpdate(): Promise<void> {
   const avail = useUpdateStore.getState().available;
   if (!avail) return;
@@ -239,8 +231,7 @@ export async function skipAvailableUpdate(): Promise<void> {
   pendingUpdateHandle = null;
   useUpdateStore.setState({
     available: null,
-    modalOpen: false,
-    phase: "idle",
+      phase: "idle",
     downloadedBytes: 0,
     totalBytes: null,
     error: null,

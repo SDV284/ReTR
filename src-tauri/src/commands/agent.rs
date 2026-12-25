@@ -1,12 +1,13 @@
 //! IPC-команды Этапа 3: API Endpoints, QA-резолвы и правила, мульти-сессии и субагенты,
 //! стриминговый BuiltinApiDriver, авто-сборка Библии, inline `Ctrl+K` и возобновляемый `BatchEngine`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use retr_agent::harness::{resolve_harness_binary, resolve_harness_model_context_limit};
 use retr_agent::prompts::build_bible_prompt;
+use retr_agent::titles::{is_default_title, title_by_api, title_by_harness};
 use retr_agent::{
     check_harness_auth, delete_harness_profile_dir, detect_harnesses, detect_single_harness,
     fetch_harness_quotas, harness_profile_dir, list_harness_models, run_harness_login,
@@ -30,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::AppError;
 use crate::keystore::mask_key_tail;
+use crate::settings::{ModelSlot, Settings};
 use crate::turns::PREVIOUS_TURN_TIMEOUT;
 use crate::{db_scope_key, lock, AppState};
 
@@ -346,81 +348,18 @@ fn resolve_routed_target(
     };
 
     if let Some(slot) = slot {
-        let slot_hid = slot
-            .harness_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let slot_ep_id = slot
-            .endpoint_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let slot_model = slot
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        if let Some(hid) = slot_hid {
-            match resolve_harness_by_id(&settings, hid) {
-                Ok(hp) => {
-                    let reasoning = slot.reasoning.unwrap_or(hp.reasoning);
-                    let model_override = slot_model.map(ToString::to_string).or_else(|| {
-                        if hp.default_model.trim().is_empty() {
-                            None
-                        } else {
-                            Some(hp.default_model.clone())
-                        }
-                    });
+        match resolve_slot(state, &settings, slot) {
+            Ok(Some(target)) => return Ok(RoutedTarget { target, note }),
+            Ok(None) => {
+                let model = slot_model(slot);
+                if model.is_some() || slot.reasoning.is_some() {
                     return Ok(RoutedTarget {
-                        target: ExecutionTarget::Harness {
-                            profile: hp,
-                            model_override,
-                            reasoning,
-                        },
+                        target: apply_model_and_reasoning(parent, model, slot.reasoning),
                         note,
                     });
                 }
-                Err(err) => {
-                    note = Some(format!(
-                        "Слот модели указывает на недоступный harness `{hid}` ({err}) — использован текущий драйвер."
-                    ));
-                }
             }
-        } else if let Some(eid) = slot_ep_id {
-            match resolve_endpoint_and_key(state, Some(eid)) {
-                Ok((mut endpoint, api_key)) => {
-                    if let Some(r) = slot.reasoning {
-                        endpoint.reasoning = r;
-                    }
-                    let model_override = slot_model
-                        .map(ToString::to_string)
-                        .or_else(|| Some(endpoint.default_model.clone()));
-                    return Ok(RoutedTarget {
-                        target: ExecutionTarget::Api {
-                            endpoint,
-                            api_key,
-                            model_override,
-                        },
-                        note,
-                    });
-                }
-                Err(err) => {
-                    note = Some(format!(
-                        "Слот модели указывает на недоступный эндпоинт `{eid}` ({err}) — использован текущий драйвер."
-                    ));
-                }
-            }
-        } else if slot_model.is_some() || slot.reasoning.is_some() {
-            return Ok(RoutedTarget {
-                target: apply_model_and_reasoning(
-                    parent,
-                    slot_model.map(ToString::to_string),
-                    slot.reasoning,
-                ),
-                note,
-            });
+            Err(err) => note = Some(format!("{err} — использован текущий драйвер.")),
         }
     }
 
@@ -428,6 +367,48 @@ fn resolve_routed_target(
         target: parent.clone(),
         note,
     })
+}
+
+fn slot_model(slot: &ModelSlot) -> Option<String> {
+    slot.model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+/// Подключение и модель из слота настроек. `None`: слот не называет подключение.
+fn resolve_slot(
+    state: &AppState,
+    settings: &Settings,
+    slot: &ModelSlot,
+) -> Result<Option<ExecutionTarget>, String> {
+    let clean = |v: &Option<String>| v.as_deref().map(str::trim).unwrap_or("").to_string();
+    let (hid, eid) = (clean(&slot.harness_id), clean(&slot.endpoint_id));
+    if !hid.is_empty() {
+        let profile = resolve_harness_by_id(settings, &hid)
+            .map_err(|e| format!("Слот модели указывает на недоступный harness `{hid}` ({e})"))?;
+        return Ok(Some(ExecutionTarget::Harness {
+            model_override: slot_model(slot)
+                .or_else(|| Some(profile.default_model.clone()))
+                .filter(|m| !m.trim().is_empty()),
+            reasoning: slot.reasoning.unwrap_or(profile.reasoning),
+            profile,
+        }));
+    }
+    if !eid.is_empty() {
+        let (mut endpoint, api_key) = resolve_endpoint_and_key(state, Some(&eid))
+            .map_err(|e| format!("Слот модели указывает на недоступный эндпоинт `{eid}` ({e})"))?;
+        if let Some(r) = slot.reasoning {
+            endpoint.reasoning = r;
+        }
+        return Ok(Some(ExecutionTarget::Api {
+            model_override: slot_model(slot).or_else(|| Some(endpoint.default_model.clone())),
+            endpoint,
+            api_key,
+        }));
+    }
+    Ok(None)
 }
 
 fn build_endpoints_list(state: &AppState) -> Result<EndpointsListOk, AppError> {
@@ -1935,6 +1916,111 @@ fn spawn_chat_turn<R: Runtime>(
     Ok(())
 }
 
+/// Записывает придуманное название, если чат ещё никто не назвал.
+fn save_title(db_path: &Path, session_id: i64, title: &str) -> Option<String> {
+    let db = ProjectDb::open(db_path).ok()?;
+    let session = db.get_chat_session(session_id).ok()?;
+    if session.kind != "main" || !is_default_title(&session.title) {
+        return None;
+    }
+    let renamed = db.rename_chat_session(session_id, title).ok()?;
+    Some(renamed.title)
+}
+
+fn is_untitled(db_path: &Path, session_id: i64) -> bool {
+    ProjectDb::open(db_path)
+        .and_then(|db| db.get_chat_session(session_id))
+        .is_ok_and(|s| s.kind == "main" && is_default_title(&s.title))
+}
+
+/// Придумывает название нового чата рядом с ходом агента и не мешает ему.
+fn spawn_title<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    ctx: &ActiveProjectContext,
+    session_id: i64,
+    prompt: &str,
+    chat: ExecutionTarget,
+) {
+    let settings = lock(&state.settings).get().clone();
+    if !settings.session_titles || !is_untitled(&ctx.db_path, session_id) {
+        return;
+    }
+    // Подключение из настроек могли удалить: тогда называем так же, как по умолчанию.
+    let chosen = resolve_slot(state, &settings, &settings.session_title_slot)
+        .ok()
+        .flatten();
+    let auto = chosen.is_none();
+    let own_model = |over: &Option<String>, default: &str| {
+        over.clone()
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| default.to_string())
+    };
+    let chat_model = match &chat {
+        ExecutionTarget::Api {
+            endpoint,
+            model_override,
+            ..
+        } => own_model(model_override, &endpoint.default_model),
+        ExecutionTarget::Harness {
+            profile,
+            model_override,
+            ..
+        } => own_model(model_override, &profile.default_model),
+    };
+    let target = chosen.unwrap_or(chat);
+    let (app, ctx, prompt) = (app.clone(), ctx.clone(), prompt.to_string());
+    tauri::async_runtime::spawn(async move {
+        let res = match target {
+            ExecutionTarget::Api {
+                endpoint,
+                api_key,
+                model_override,
+            } => {
+                let reasoning = if auto {
+                    Reasoning::Auto
+                } else {
+                    endpoint.reasoning
+                };
+                let model = model_override.filter(|_| !auto);
+                title_by_api(endpoint, api_key, model, reasoning, &chat_model, &prompt).await
+            }
+            ExecutionTarget::Harness {
+                profile,
+                model_override,
+                reasoning,
+            } => {
+                let reasoning = if auto { Reasoning::Auto } else { reasoning };
+                title_by_harness(
+                    &ctx.db_path,
+                    &profile,
+                    model_override.filter(|_| !auto),
+                    reasoning,
+                    &chat_model,
+                    session_id,
+                    &prompt,
+                )
+                .await
+            }
+        };
+        match res {
+            Ok(title) => {
+                let title = title.and_then(|t| save_title(&ctx.db_path, session_id, &t));
+                if let Some(title) = title {
+                    emit_scoped_agent_event(
+                        &app,
+                        &ctx.game_root,
+                        &ctx.target_lang,
+                        &AgentEvent::TitleSuggested { session_id, title },
+                    );
+                }
+            }
+            // Чат просто останется «Новым чатом»: ради названия тревожить не стоит.
+            Err(e) => tracing::warn!("chat title: {e}"),
+        }
+    });
+}
+
 struct HarnessTurnArgs {
     session_id: i64,
     prompt: String,
@@ -2057,6 +2143,12 @@ pub async fn retr_agent_send<R: Runtime>(
     if let Some(profile) =
         resolve_harness_profile(&state, harness_id.as_deref(), endpoint_id.as_deref())
     {
+        let chat = ExecutionTarget::Harness {
+            profile: profile.clone(),
+            model_override: model.clone(),
+            reasoning: reasoning.unwrap_or(profile.reasoning),
+        };
+        spawn_title(&app, &state, &ctx, session_id, &prompt, chat);
         return spawn_harness_chat_turn(
             &app,
             &state,
@@ -2077,6 +2169,12 @@ pub async fn retr_agent_send<R: Runtime>(
     if let Some(r) = reasoning {
         ep.reasoning = r;
     }
+    let chat = ExecutionTarget::Api {
+        endpoint: ep.clone(),
+        api_key: key.clone(),
+        model_override: model.clone(),
+    };
+    spawn_title(&app, &state, &ctx, session_id, &prompt, chat);
     spawn_chat_turn(
         &app,
         &state,

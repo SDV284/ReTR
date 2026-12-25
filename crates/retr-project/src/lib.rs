@@ -265,6 +265,17 @@ impl ProjectDb {
         Ok(rows)
     }
 
+    /// Сколько реплик у каждого говорящего (по тегу Ren'Py).
+    pub fn speaker_counts(&self) -> Result<HashMap<String, usize>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT speaker_tag, COUNT(*) FROM entries
+             WHERE speaker_tag IS NOT NULL AND missing_on_disk = 0
+             GROUP BY speaker_tag",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Список сцен (`label`) с опциональным фильтром по файлу.
     pub fn list_scenes(&self, file_id: Option<i64>) -> Result<Vec<SceneSummary>> {
         let progress = self.line_progress(file_id)?;
@@ -791,7 +802,7 @@ translate russian strings:
         // - entries[0]: чистая и без конфликтов -> ПРИНИМАЕТСЯ в draft (НЕ approved!)
         // - entries[1]: stale (base_rev < rev) -> ПРОПУСКАЕТСЯ как конфликт
         // - entries[2]: 2 конкурирующих кандидата -> ПРОПУСКАЕТСЯ как competing
-        let merge = db.accept_scope(&MergeScope::All, true).unwrap();
+        let merge = db.accept_scope(&MergeScope::All, true, false).unwrap();
         assert_eq!(merge.accepted_count, 1);
         assert_eq!(merge.skipped_conflicts, 1);
         assert_eq!(merge.skipped_competing, 1);

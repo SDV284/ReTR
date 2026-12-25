@@ -38,6 +38,7 @@ describe("api ipc wrappers", () => {
     expect(invokeMock).toHaveBeenCalledWith("retr_accept_scope", {
       scope: { kind: "file", file_id: 7 },
       clean_only: true,
+      mark_approved: false,
     });
   });
 

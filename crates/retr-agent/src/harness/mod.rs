@@ -2,6 +2,7 @@
 //! автодетект в `PATH`, профили настроек, изолированный `sandbox` + integrity tripwire
 //! и драйверы для Antigravity (`agy acp`), OpenCode (`opencode acp`), Claude Code, Codex и pi.
 
+mod claude_usage;
 pub mod runner;
 
 use std::collections::HashMap;
@@ -2340,6 +2341,7 @@ pub fn clear_live_harness_quota(harness_id: &str) {
     if let Ok(mut map) = live_quota_cache().lock() {
         map.remove(harness_id);
     }
+    claude_usage::forget(harness_id);
 }
 
 fn now_unix_secs() -> i64 {
@@ -2986,72 +2988,57 @@ async fn fetch_claude_quotas_for_profile(
     bin: &Path,
     profile: &HarnessProfile,
 ) -> Option<HarnessQuotaInfo> {
-    // 1. Сначала проверяем живой кэш rate_limit_event (обновляется в реальном времени при ходах).
-    let cached_live = live_quota_cache()
-        .lock()
-        .ok()
-        .and_then(|c| c.get(&profile.id).cloned());
-
-    // 2. Официальный `claude auth status --json` (без чтения OAuth-токенов и без хода в модели):
-    //    узнаём, авторизован ли профиль и какой тариф (Pro / Max / Team).
+    // Официальный `claude auth status --json` (без чтения OAuth-токенов и без хода в модели):
+    // узнаём, авторизован ли профиль и какой тариф (Pro / Max / Team).
     let mut cmd = build_profile_cli_command(
         bin,
         profile,
         &["auth".into(), "status".into(), "--json".into()],
     );
     cmd.stdin(Stdio::null());
-    let auth_info = match tokio::time::timeout(Duration::from_secs(6), cmd.output()).await {
-        Ok(Ok(res)) => {
-            let stdout = String::from_utf8_lossy(&res.stdout);
-            parse_claude_auth_plan_status(&stdout)
+    let status = async {
+        match tokio::time::timeout(Duration::from_secs(6), cmd.output()).await {
+            Ok(Ok(res)) => parse_claude_auth_plan_status(&String::from_utf8_lossy(&res.stdout)),
+            _ => None,
         }
-        _ => None,
     };
+    let (auth, usage) = tokio::join!(status, claude_usage::fetch(bin, profile));
 
-    if let Some(mut live) = cached_live {
-        live.harness_name = profile.name.clone();
-        if live.plan.is_none() {
-            if let Some((true, plan)) = auth_info {
-                live.plan = plan;
-            }
-        }
-        return Some(live);
-    }
-
-    let stats_win = read_claude_stats_window(&profile.id);
-
-    match auth_info {
-        Some((false, _)) => Some(HarnessQuotaInfo {
-            harness_id: profile.id.clone(),
-            harness_name: profile.name.clone(),
-            plan: None,
-            windows: Vec::new(),
-            note: Some("Требуется вход в аккаунт (Настройки → Внешние Harness'ы)".into()),
-            updated_at: Some(now_unix_secs()),
-        }),
-        Some((true, plan)) => Some(HarnessQuotaInfo {
+    let info = |plan, windows, note: Option<&str>| {
+        Some(HarnessQuotaInfo {
             harness_id: profile.id.clone(),
             harness_name: profile.name.clone(),
             plan,
-            windows: stats_win.into_iter().collect(),
-            note: Some(
-                "Claude CLI отдаёт живые % лимитов только вместе с ответом модели — они появятся после первого хода в чате."
-                    .into(),
-            ),
+            windows,
+            note: note.map(ToString::to_string),
             updated_at: Some(now_unix_secs()),
-        }),
-        None => stats_win.map(|w| HarnessQuotaInfo {
-            harness_id: profile.id.clone(),
-            harness_name: profile.name.clone(),
-            plan: None,
-            windows: vec![w],
-            note: Some(
-                "Claude CLI отдаёт живые % лимитов только вместе с ответом модели — они появятся после первого хода в чате."
-                    .into(),
-            ),
-            updated_at: Some(now_unix_secs()),
-        }),
+        })
+    };
+    if let Some((false, _)) = auth {
+        return info(None, Vec::new(), Some("Нужен вход: Главная, Подключения"));
     }
+    let known = auth.is_some();
+    let plan = auth.and_then(|(_, plan)| plan);
+    if let Some(windows) = usage {
+        return info(plan, windows, None);
+    }
+    // Старые версии CLI называют проценты только вместе с ответом модели.
+    let live = live_quota_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&profile.id).cloned());
+    if let Some(live) = live {
+        return info(live.plan.or(plan), live.windows, None);
+    }
+    let stats: Vec<QuotaWindow> = read_claude_stats_window(&profile.id).into_iter().collect();
+    if !known && stats.is_empty() {
+        return None;
+    }
+    info(
+        plan,
+        stats,
+        Some("Обновите Claude Code, чтобы видеть проценты лимитов сразу"),
+    )
 }
 
 /// Собирает актуальные лимиты аккаунтов / квоты по КАЖДОМУ настроенному пользователем экземпляру CLI

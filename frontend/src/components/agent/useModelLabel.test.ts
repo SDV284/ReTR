@@ -18,10 +18,10 @@ const agy: HarnessModelInfo[] = [
 describe("modelLabel", () => {
   it("shows the name and level instead of the raw agy id", () => {
     const models = { "agy-1": agy };
-    expect(modelLabel("gemini-4-neon-high", models, "agy-1")).toBe("Gemini Neon · Высокий");
+    expect(modelLabel("gemini-4-neon-high", models, "agy-1")).toBe("Gemini Neon · Много");
     expect(modelLabel("gemini-pro-orchestrator", models, "agy-1")).toBe("Orchestrator (Carbon)");
     // Список второго профиля ещё не загружен — берём название из первого.
-    expect(modelLabel("gemini-4-neon-low", models, "agy-2")).toBe("Gemini Neon · Низкий");
+    expect(modelLabel("gemini-4-neon-low", models, "agy-2")).toBe("Gemini Neon · Мало");
     expect(modelLabel("my-model", models, "agy-1")).toBe("my-model");
   });
 });

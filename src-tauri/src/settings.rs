@@ -180,8 +180,6 @@ pub struct Settings {
     pub api_endpoints: Vec<ApiEndpoint>,
     /// ID активного API Endpoint для чата и батч-перевода.
     pub active_endpoint_id: Option<String>,
-    /// Пройден ли мастер первоначальной настройки (выбор и вход в харнессы / API Endpoints).
-    pub onboarding_completed: bool,
     /// Профили внешних CLI/ACP harness'ов (экземпляры/аккаунты с полной изоляцией).
     pub external_harnesses: Vec<HarnessProfile>,
     /// ID активного внешнего harness'а (если `Some`, чат и батч идут через него вместо API Endpoint).
@@ -192,6 +190,10 @@ pub struct Settings {
     pub subagent_strong_slot: ModelSlot,
     /// Разрешать ли агенту явно указывать произвольный настроенный `endpoint_id`/`model` при вызове субагента/батча.
     pub subagent_allow_model_override: bool,
+    /// Придумывать ли названия новым чатам по первому сообщению.
+    pub session_titles: bool,
+    /// Модель для названий. Пустой слот: слабая модель того же подключения, что и чат.
+    pub session_title_slot: ModelSlot,
     pub window: WindowSettings,
 }
 
@@ -229,12 +231,13 @@ impl Default for Settings {
             recent_projects: Vec::new(),
             api_endpoints: Vec::new(),
             active_endpoint_id: None,
-            onboarding_completed: false,
             external_harnesses: Vec::new(),
             active_harness_id: None,
             subagent_fast_slot: ModelSlot::default(),
             subagent_strong_slot: ModelSlot::default(),
             subagent_allow_model_override: false,
+            session_titles: true,
+            session_title_slot: ModelSlot::default(),
             window: WindowSettings::default(),
         }
     }
@@ -253,10 +256,6 @@ impl SettingsStore {
         let settings = match path.as_ref() {
             Some(p) => match std::fs::read_to_string(p).ok() {
                 Some(text) => {
-                    let raw_has_onboarding = serde_json::from_str::<serde_json::Value>(&text)
-                        .ok()
-                        .and_then(|v| v.get("onboarding_completed").cloned())
-                        .is_some();
                     let mut parsed: Settings = match serde_json::from_str(&text) {
                         Ok(s) => s,
                         Err(e) => {
@@ -272,12 +271,6 @@ impl SettingsStore {
                             Settings::default()
                         }
                     };
-                    if !raw_has_onboarding
-                        && (!parsed.api_endpoints.is_empty()
-                            || !parsed.external_harnesses.is_empty())
-                    {
-                        parsed.onboarding_completed = true;
-                    }
                     // Инвариант: активен ровно один источник. CLI-харнесс имеет приоритет
                     // над устаревшим active_endpoint_id из старых версий настроек.
                     if parsed.active_harness_id.is_some() {

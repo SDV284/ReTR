@@ -39,6 +39,7 @@ fn build_app_with_state(state: AppState) -> (MockApp, MockWebview) {
             commands::retr::retr_prepare_project,
             commands::retr::retr_project_state,
             commands::retr::retr_list_scenes,
+            commands::retr::retr_speaker_counts,
             commands::retr::retr_query_entries,
             commands::retr::retr_search_entries,
             commands::retr::retr_update_entry,

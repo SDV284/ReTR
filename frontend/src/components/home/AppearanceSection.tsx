@@ -1,0 +1,86 @@
+import type { Settings } from "../../api/types";
+import { useSettingsStore } from "../../store/settings";
+import { normalizeTheme, type Theme, THEMES } from "../../theme";
+import { isExplicitLogoVariant, LOGO_VARIANTS } from "../brand/RetrLogo";
+import { Wordmark } from "../brand/Wordmark";
+import { Row, Segmented, SwitchRow } from "../common/parts";
+
+export const THEME_NAMES: Record<Theme, string> = {
+  carbon: "Carbon",
+  index: "Index",
+  obsidian: "Obsidian",
+  system: "Системная",
+};
+
+export function AppearanceSection({ settings }: { settings: Settings }) {
+  const setPatch = useSettingsStore((s) => s.setPatch);
+  const selected = normalizeTheme(settings.theme);
+  return (
+    <>
+      <h1>Интерфейс</h1>
+      <p className="home-intro">Изменения применяются сразу.</p>
+      <div className="theme-cards" role="group" aria-label="Цветовая схема">
+        {THEMES.map((id) => (
+          <button
+            type="button"
+            key={id}
+            aria-pressed={selected === id}
+            onClick={() => void setPatch({ theme: id })}
+            data-testid={`theme-opt-${id}`}
+          >
+            <span className={`theme-sample is-${id}`} aria-hidden="true">
+              <Wordmark />
+            </span>
+            {THEME_NAMES[id]}
+          </button>
+        ))}
+      </div>
+      <Row title="Плотность">
+        <Segmented
+          label="Плотность"
+          options={[
+            { id: "comfortable", label: "Обычная" },
+            { id: "compact", label: "Компактная" },
+          ]}
+          value={settings.ui_density === "compact" ? "compact" : "comfortable"}
+          onChange={(id) => void setPatch({ ui_density: id })}
+          testId={(id) => `density-opt-${id}`}
+        />
+      </Row>
+      <SwitchRow
+        title="Анимации"
+        checked={settings.ui_animations !== false}
+        onChange={(v) => void setPatch({ ui_animations: v })}
+        testId="settings-motion"
+      />
+      <Row title="Язык интерфейса">
+        <select
+          className="input"
+          aria-label="Язык интерфейса"
+          value={settings.ui_language}
+          onChange={(e) => void setPatch({ ui_language: e.target.value })}
+        >
+          <option value="system">Системный</option>
+          <option value="ru">Русский</option>
+          <option value="en">English</option>
+        </select>
+      </Row>
+      <Row title="Значок приложения">
+        <select
+          className="input"
+          aria-label="Значок приложения"
+          value={isExplicitLogoVariant(settings.logo_variant) ? settings.logo_variant : "auto"}
+          onChange={(e) => void setPatch({ logo_variant: e.target.value })}
+          data-testid="logo-select"
+        >
+          <option value="auto">По цветовой схеме</option>
+          {LOGO_VARIANTS.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+      </Row>
+    </>
+  );
+}

@@ -64,7 +64,8 @@ export interface Settings {
   subagent_fast_slot?: ModelSlot;
   subagent_strong_slot?: ModelSlot;
   subagent_allow_model_override?: boolean;
-  onboarding_completed?: boolean;
+  session_titles?: boolean;
+  session_title_slot?: ModelSlot;
   check_updates_on_start: boolean;
   update_channel?: UpdateChannel | null;
   skipped_update_version?: string | null;
@@ -239,6 +240,51 @@ export interface EntryRow {
   missing_on_disk?: boolean;
   updated_at: number;
   pending_staged: StagedEditRow[];
+}
+
+/** Реплика внутри шага агента. */
+export interface StepRow {
+  entry_id: number;
+  file_id?: number;
+  n?: number;
+  speaker?: string;
+  original?: string;
+  text?: string;
+  note?: string;
+  stale?: boolean;
+}
+
+/** Факты о шаге агента, см. `McpService::describe`. Нули и пустые значения не приходят. */
+export interface StepInfo {
+  file?: string;
+  file_id?: number;
+  label?: string;
+  from?: number;
+  to?: number;
+  count?: number;
+  total?: number;
+  files?: number;
+  lines?: number;
+  labels?: number;
+  parts?: number;
+  errors?: number;
+  stale?: number;
+  query?: string;
+  speaker?: string;
+  section?: string;
+  characters?: string[];
+  terms?: string[];
+  rules?: number;
+  code?: string;
+  name?: string;
+  tag?: string;
+  text?: string;
+  model?: string;
+  status?: string;
+  session_id?: number;
+  rows?: StepRow[];
+  reason?: string;
+  denied?: boolean;
 }
 
 export interface EntryFilter {
@@ -805,7 +851,10 @@ export type AgentEvent = {
       name: string;
       ok: boolean;
       summary: string;
+      info?: StepInfo;
+      ms?: number;
     }
+  | { type: "title_suggested"; session_id: number; title: string }
   | {
       type: "usage_update";
       session_id: number;

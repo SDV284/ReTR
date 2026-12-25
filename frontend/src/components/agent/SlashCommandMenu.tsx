@@ -10,37 +10,37 @@ export const SLASH_COMMANDS: ReadonlyArray<SlashCommandDef> = [
   {
     command: "/qa",
     label: "/qa",
-    description: "Пересчитать QA-проверку по проекту",
+    description: "Проверить весь проект",
   },
   {
     command: "/sync",
     label: "/sync",
-    description: "Экспортировать изменённые файлы в game/tl/",
+    description: "Записать перевод в игру",
   },
   {
     command: "/bible",
     label: "/bible",
-    description: "Открыть Библию перевода (правила, персонажи, глоссарий)",
+    description: "Открыть Библию",
   },
   {
     command: "/compact",
     label: "/compact",
-    description: "Сжать контекст текущей сессии в структурированную сводку",
+    description: "Сжать контекст чата",
   },
   {
     command: "/batch",
     label: "/batch",
-    description: "Запустить фоновый батч-перевод (BatchEngine)",
+    description: "Пакетный перевод",
   },
   {
     command: "/workbench",
     label: "/workbench",
-    description: "Переключиться в табличный редактор ITE Workbench",
+    description: "Открыть «Редактор»",
   },
   {
     command: "/search ",
-    label: "/search <текст>",
-    description: "Найти реплики по проекту в Workbench",
+    label: "/search",
+    description: "Найти реплики по проекту",
     needsArg: true,
   },
 ];
@@ -76,12 +76,11 @@ export function SlashCommandMenu({
 
   return (
     <div
-      className="slash-menu"
+      className="slash-menu bracket"
       role="listbox"
-      aria-label="Доступные слэш-команды"
+      aria-label="Команды"
       data-testid="slash-command-menu"
     >
-      <div className="slash-menu-head">Команды ReTR · ↑↓ выбор · Enter / Tab</div>
       {items.map((item, idx) => (
         <button
           key={item.command}

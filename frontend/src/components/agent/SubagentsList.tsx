@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { ChatSessionRow } from "../../api/types";
 import { type SessionStreamState, useRetrStore } from "../../store/retr";
 import { useModelLabel } from "./useModelLabel";
-import { IconBranch, IconChevronDown, IconChevronRight } from "../common/Icons";
+import { WorkBar } from "../common/parts";
 
 export function isSubagentRunning(
   session: Pick<ChatSessionRow, "id" | "status">,
@@ -25,7 +25,7 @@ export function getSubagentStatusMeta(
   if (st === "failed" || st === "error") {
     return { label: "Ошибка", tone: "error" };
   }
-  return { label: "Завершён", tone: "done" };
+  return { label: "Готово", tone: "done" };
 }
 
 export function partitionSubagents(
@@ -58,11 +58,11 @@ function resolveParentLabel(
   sessionById: Map<number, ChatSessionRow>,
 ): string {
   if (session.parent_session_id === null) {
-    return "Без родительского чата";
+    return "Без чата";
   }
   const parent = sessionById.get(session.parent_session_id);
   if (!parent) {
-    return "Родительский чат недоступен";
+    return "Чат удалён";
   }
   return parent.title;
 }
@@ -83,8 +83,6 @@ export function SubagentsList({
 
   const modelLabel = useModelLabel();
 
-  const [historyCollapsed, setHistoryCollapsed] = useState(false);
-
   const sessionById = useMemo(() => {
     const map = new Map<number, ChatSessionRow>();
     for (const s of sessions) map.set(s.id, s);
@@ -98,76 +96,51 @@ export function SubagentsList({
 
   if (all.length === 0) {
     return (
-      <div className="subagents-empty" data-testid={`${testIdPrefix}-empty`}>
-        <div className="subagents-empty-title">Субагентов пока нет</div>
-        <p className="subagents-empty-desc">
-          Здесь появятся фоновые и параллельные подзадачи, когда агент запустит субагента в текущем
-          проекте и языке. Воркеры батч-перевода отображаются отдельно в группе батча.
-        </p>
-      </div>
+      <p className="tool-note" data-testid={`${testIdPrefix}-empty`}>
+        Агент ещё не запускал помощников в этом проекте.
+      </p>
     );
   }
 
   const renderRow = (s: ChatSessionRow) => {
     const isRunning = isSubagentRunning(s, streamingBySession);
     const status = getSubagentStatusMeta(s, isRunning);
-    const parentLabel = resolveParentLabel(s, sessionById);
-    const actualModel = s.model?.trim() ? s.model.trim() : null;
+    const model = s.model?.trim();
     const isSelected = activeSessionId === s.id;
-
     return (
       <div
         key={s.id}
-        className={`subagent-row ${isSelected ? "selected" : ""} tone-${status.tone}`}
+        className={`subagent ${isSelected ? "is-current" : ""} ${isRunning ? "is-running-now" : ""}`}
         data-testid={`${testIdPrefix}-row-${s.id}`}
       >
         <button
           type="button"
-          className="subagent-row-open"
           onClick={() => onSelectSubagent(s.id)}
           aria-current={isSelected ? "true" : undefined}
           data-testid={`${testIdPrefix}-open-${s.id}`}
         >
-          <span className="subagent-row-top">
-            <span className="subagent-row-title" title={s.title}>
-              <IconBranch size={12} className="subagent-row-ic" />
-              <span>{s.title}</span>
-            </span>
-            <span
-              className={`subagent-status tone-${status.tone}`}
-              data-testid={`${testIdPrefix}-status-${s.id}`}
-            >
-              {isRunning && <i className="sb-pulse" aria-hidden="true" />}
-              <span>{status.label}</span>
-            </span>
-          </span>
-          <span className="subagent-row-meta">
-            <span className="subagent-meta-parent" title={`Родительский чат: ${parentLabel}`}>
-              {parentLabel}
-            </span>
-            {actualModel && (
-              <>
-                <span className="subagent-meta-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span className="subagent-meta-model" title={`Модель: ${actualModel}`}>
-                  {modelLabel(actualModel, s.profile_id)}
-                </span>
-              </>
-            )}
-          </span>
+          <strong title={s.title}>{s.title}</strong>
+          <small title={model}>
+            {resolveParentLabel(s, sessionById)}
+            {model ? `, ${modelLabel(model, s.profile_id)}` : ""}
+          </small>
+          <small
+            className={status.tone === "error" ? "is-warning" : ""}
+            data-testid={`${testIdPrefix}-status-${s.id}`}
+          >
+            {status.label}
+          </small>
+          {isRunning && <WorkBar percent={null} label={`Работает: ${s.title}`} />}
         </button>
-
         {isRunning && (
           <button
             type="button"
-            className="subagent-stop-btn"
+            className="btn"
             onClick={() => void cancelAgentTurn(s.id)}
-            title={`Остановить субагента «${s.title}»`}
             aria-label={`Остановить субагента ${s.title}`}
             data-testid={`${testIdPrefix}-stop-${s.id}`}
           >
-            Стоп
+            Остановить
           </button>
         )}
       </div>
@@ -175,37 +148,9 @@ export function SubagentsList({
   };
 
   return (
-    <div className="subagents-list" data-testid={`${testIdPrefix}-list`}>
-      {running.length > 0 && (
-        <section className="subagents-group" aria-label="Работающие субагенты">
-          <div className="subagents-group-head">
-            <span>Работают</span>
-            <span className="subagents-group-count">{running.length}</span>
-          </div>
-          <div className="subagents-group-rows">{running.map(renderRow)}</div>
-        </section>
-      )}
-
-      {finished.length > 0 && (
-        <section className="subagents-group" aria-label="История субагентов">
-          <button
-            type="button"
-            className="subagents-group-toggle"
-            aria-expanded={!historyCollapsed}
-            onClick={() => setHistoryCollapsed((v) => !v)}
-            data-testid={`${testIdPrefix}-history-toggle`}
-          >
-            {historyCollapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
-            <span>История</span>
-            <span className="subagents-group-count">{finished.length}</span>
-          </button>
-          {!historyCollapsed && (
-            <div className="subagents-group-rows" data-testid={`${testIdPrefix}-history-rows`}>
-              {finished.map(renderRow)}
-            </div>
-          )}
-        </section>
-      )}
+    <div data-testid={`${testIdPrefix}-list`}>
+      {running.map(renderRow)}
+      {finished.map(renderRow)}
     </div>
   );
 }

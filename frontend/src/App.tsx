@@ -7,36 +7,50 @@ import {
   onJobProgress,
 } from "./api/events";
 import { api } from "./api/ipc";
-import { AgentSubagentsPanel } from "./components/agent/AgentSubagentsPanel";
 import { AgentView } from "./components/agent/AgentView";
-import { BatchModal } from "./components/agent/BatchModal";
+import { BatchPage } from "./components/agent/BatchPage";
 import { ProjectsSidebar } from "./components/agent/ProjectsSidebar";
-import { BibleDrawer } from "./components/bible/BibleEditor";
+import { BiblePage } from "./components/bible/BiblePage";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
 import { Toasts } from "./components/common/Toasts";
-import { UpdateModal } from "./components/common/UpdateModal";
-import { QuotasModal } from "./components/hud/QuotasModal";
-import { OnboardingWizard } from "./components/onboarding/OnboardingWizard";
-import { SettingsDrawer } from "./components/settings/SettingsDrawer";
-import { StartPage } from "./components/shell/StartPage";
+import { EditorView } from "./components/editor/EditorView";
+import { HomePage } from "./components/home/HomePage";
 import { TitleBar } from "./components/shell/TitleBar";
-import { WorkbenchView } from "./components/workbench/WorkbenchView";
+import { AgentTools, EditorTools } from "./components/tools/ToolPanel";
 import { useHotkeys } from "./hooks/useHotkeys";
-import { countDirtyManualDrafts, isStartScreenVisible, useRetrStore } from "./store/retr";
+import { useScreenMotion } from "./motion/useScreenMotion";
+import {
+  countDirtyManualDrafts,
+  isStartScreenVisible,
+  makeProjectKey,
+  useRetrStore,
+} from "./store/retr";
 import { settingsRef, useSettingsStore } from "./store/settings";
 import { useUiStore } from "./store/ui";
 import { checkForUpdatesOnStart } from "./updates";
+import { formatPlural } from "./utils/format";
 
 export default function App() {
   useHotkeys();
 
   const uiMode = useRetrStore((s) => s.uiMode);
   const project = useRetrStore((s) => s.project);
-  const preparing = useRetrStore((s) => Boolean(s.preparePrompt || s.preparing));
-  const subagentsPanelOpen = useRetrStore((s) => s.subagentsPanelOpen);
+  const bibleOpen = useRetrStore((s) => s.bibleDrawerOpen);
+  const batchOpen = useRetrStore((s) => s.batchOpen);
+  const toolsHidden = useRetrStore((s) => s.toolsHidden);
   const atStart = useRetrStore(isStartScreenVisible);
-  const hasWorkspace = useRetrStore((s) =>
-    Boolean(s.project || s.preparing || s.preparePrompt || s.startScreenMode === "closed"),
+  const hasWorkspace = useRetrStore((s) => Boolean(s.project) || s.startScreenMode === "closed");
+  const tools = useRetrStore((s) =>
+    s.toolsHidden || s.bibleDrawerOpen
+      ? `none-${s.toolsHidden}`
+      : `${s.uiMode === "agent" ? s.agentTool : s.editorTool}`,
+  );
+  const shellRef = useRef<HTMLDivElement>(null);
+  useScreenMotion(
+    shellRef,
+    atStart ? "home" : uiMode,
+    bibleOpen ? "bible" : batchOpen && uiMode === "agent" ? "batch" : "main",
+    tools,
   );
   const workspaceRef = useRef<HTMLDivElement>(null);
   const exitDialogOpenRef = useRef(false);
@@ -91,6 +105,8 @@ export default function App() {
           exitDialogOpenRef.current = true;
           void (async () => {
             try {
+              const bibleDirty = useRetrStore.getState().bibleDirty;
+              if (bibleDirty && !(await useRetrStore.getState().leaveBible())) return;
               const storeState = useRetrStore.getState();
               const dirty = Math.max(
                 payload?.dirty_files ?? 0,
@@ -98,7 +114,7 @@ export default function App() {
               );
               const active = payload?.active_jobs ?? 0;
               const unsaved = Math.max(
-                payload?.unsaved_drafts ?? 0,
+                (payload?.unsaved_drafts ?? 0) - (bibleDirty ? 1 : 0),
                 countDirtyManualDrafts(storeState),
               );
               const pendingSaves = Math.max(
@@ -106,21 +122,31 @@ export default function App() {
                 storeState.pendingDraftSavesCount,
               );
               const needsSyncOrSave = dirty > 0 || unsaved > 0 || pendingSaves > 0;
-              const parts: string[] = [];
-              if (unsaved > 0) parts.push(`несохранённых правок в редакторе: ${unsaved}`);
-              if (pendingSaves > 0) parts.push(`незавершённых записей в БД: ${pendingSaves}`);
-              if (dirty > 0) parts.push(`несинхронизированных файлов в tl/: ${dirty}`);
-              if (active > 0) parts.push(`активных задач агента/батча: ${active}`);
+              if (!needsSyncOrSave && active === 0) {
+                await api.appExit();
+                return;
+              }
+              const count = (n: number, one: string, few: string, many: string) =>
+                formatPlural(n, "ru", one, few, many);
+              const details: Array<[string, string]> = [];
+              if (dirty > 0)
+                details.push(["Не записано в игру", count(dirty, "файл", "файла", "файлов")]);
+              if (unsaved > 0)
+                details.push(["Не сохранено", count(unsaved, "правка", "правки", "правок")]);
+              if (pendingSaves > 0)
+                details.push(["Ещё сохраняется", count(pendingSaves, "правка", "правки", "правок")]);
+              if (active > 0)
+                details.push(["Идёт работа", count(active, "задача", "задачи", "задач")]);
               const buttons = needsSyncOrSave
                 ? [
                     {
                       id: "sync_exit",
-                      label: "Синхронизировать и выйти",
+                      label: "Записать и выйти",
                       variant: "primary" as const,
                     },
                     {
                       id: "exit",
-                      label: "Выйти без синхронизации",
+                      label: "Выйти без записи",
                       variant: "danger" as const,
                     },
                     { id: "cancel", label: "Отмена" },
@@ -130,8 +156,11 @@ export default function App() {
                     { id: "cancel", label: "Отмена" },
                   ];
               const choice = await useUiStore.getState().confirm({
-                title: "Подтверждение выхода",
-                message: `В ReTR остались ${parts.join(", ")}. Выйти сейчас?`,
+                title: "Выйти из ReTR?",
+                message: needsSyncOrSave
+                  ? `Переводы появятся в игре только после записи.${active > 0 ? " Текущая работа остановится." : ""}`
+                  : "Текущая работа остановится, готовое сохранится.",
+                details,
                 buttons,
               });
               if (choice === "exit") {
@@ -151,7 +180,7 @@ export default function App() {
                 }
                 if (outcome.status === "conflict") {
                   const next = await useUiStore.getState().confirm({
-                    title: "Конфликт синхронизации перед выходом",
+                    title: "Файлы игры изменились не в ReTR",
                     message: `${outcome.message} Выход отменён, ваши правки сохранены в базе данных.`,
                     buttons: [
                       {
@@ -161,7 +190,7 @@ export default function App() {
                       },
                       {
                         id: "exit_without_sync",
-                        label: "Выйти без синхронизации",
+                        label: "Выйти без записи",
                         variant: "danger" as const,
                       },
                       { id: "stay", label: "Остаться" },
@@ -184,7 +213,7 @@ export default function App() {
                       { id: "stay", label: "Остаться и проверить", variant: "primary" as const },
                       {
                         id: "exit_without_sync",
-                        label: "Выйти без синхронизации",
+                        label: "Выйти без записи",
                         variant: "danger" as const,
                       },
                     ],
@@ -195,13 +224,13 @@ export default function App() {
                   return;
                 }
                 const next = await useUiStore.getState().confirm({
-                  title: "Не удалось сохранить и синхронизировать",
+                  title: "Не удалось записать в игру",
                   message: `${outcome.message} Выход отменён, ввод сохранён.`,
                   buttons: [
                     { id: "retry", label: "Повторить", variant: "primary" as const },
                     {
                       id: "exit_without_sync",
-                      label: "Выйти без синхронизации",
+                      label: "Выйти без записи",
                       variant: "danger" as const,
                     },
                     { id: "stay", label: "Остаться" },
@@ -230,7 +259,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="retr-shell">
+    <div className="retr-shell" ref={shellRef}>
       <TitleBar />
       <div className="retr-body">
         {hasWorkspace && (
@@ -240,25 +269,28 @@ export default function App() {
             aria-hidden={atStart || undefined}
             data-testid="retr-workspace"
           >
-            {uiMode === "agent" || preparing || !project ? (
+            <ProjectsSidebar />
+            {project && uiMode === "workbench" ? (
               <>
-                <ProjectsSidebar />
-                <AgentView />
-                {project && subagentsPanelOpen && <AgentSubagentsPanel />}
+                {bibleOpen ? <BiblePage key={makeProjectKey(project)} /> : <EditorView />}
+                {!toolsHidden && <EditorTools />}
               </>
             ) : (
-              <WorkbenchView />
+              <>
+                {bibleOpen && project ? (
+                  <BiblePage key={makeProjectKey(project)} />
+                ) : batchOpen && project ? (
+                  <BatchPage />
+                ) : (
+                  <AgentView />
+                )}
+                {project && !toolsHidden && <AgentTools />}
+              </>
             )}
           </div>
         )}
-        {atStart && <StartPage overlay={hasWorkspace} />}
+        {atStart && <HomePage />}
       </div>
-      <BibleDrawer />
-      <BatchModal />
-      <SettingsDrawer />
-      <OnboardingWizard />
-      <QuotasModal />
-      <UpdateModal />
       <ConfirmDialog />
       <Toasts />
     </div>

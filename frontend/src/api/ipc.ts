@@ -135,6 +135,7 @@ export const api = {
   retrProjectState: () => call<RetrProjectState | null>("retr_project_state"),
   retrListScenes: (fileId?: number | null) =>
     call<SceneSummary[]>("retr_list_scenes", { file_id: fileId ?? null }),
+  retrSpeakerCounts: () => call<Record<string, number>>("retr_speaker_counts"),
   retrQueryEntries: (filter: EntryFilter) => call<EntryRow[]>("retr_query_entries", { filter }),
   retrSearchEntries: (query: string, limit = 200) =>
     call<EntryRow[]>("retr_search_entries", { query, limit }),
@@ -169,8 +170,12 @@ export const api = {
       override_text: overrideText ?? null,
       mark_approved: markApproved,
     }),
-  retrAcceptScope: (scope: MergeScope, cleanOnly: boolean) =>
-    callScoped<MergeActionResult>("retr_accept_scope", { scope, clean_only: cleanOnly }),
+  retrAcceptScope: (scope: MergeScope, cleanOnly: boolean, approve = false) =>
+    callScoped<MergeActionResult>("retr_accept_scope", {
+      scope,
+      clean_only: cleanOnly,
+      mark_approved: approve,
+    }),
   retrRejectScope: (target: RejectTarget) => callScoped<number>("retr_reject_scope", { target }),
   retrListCheckpoints: (limit = 40) => call<CheckpointRow[]>("retr_list_checkpoints", { limit }),
   retrRollbackCheckpoint: (checkpointId: number) =>

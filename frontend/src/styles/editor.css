@@ -1,0 +1,1009 @@
+/* «Редактор»: метки файла в масштабе и реплики вдоль оси. */
+
+.editor {
+  --px: 20px;
+  container-type: inline-size;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--s-base);
+  font-size: 14.5px;
+  line-height: 20px;
+}
+
+.editor-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+  padding: 9px var(--px) 7px;
+}
+
+.editor-head h1 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 19px/24px var(--font-head);
+}
+
+.editor-head > small {
+  flex: none;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 200px;
+  flex: none;
+  margin-left: auto;
+  border-bottom: 1px solid var(--outline-strong);
+  color: var(--text-dim);
+}
+
+.search-field:focus-within {
+  border-color: var(--text);
+}
+
+.search-field input,
+.label-list input,
+.ask-ai input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  outline: 0;
+}
+
+.search-field ::placeholder,
+.label-list ::placeholder,
+.ask-ai ::placeholder,
+.line ::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+.search-field button {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: 0;
+  background: none;
+}
+
+.search-field button:hover {
+  color: var(--text);
+}
+
+/* ── Метки файла ── */
+
+.ruler {
+  display: flex;
+  flex: none;
+  height: 56px;
+  padding: 0 var(--px);
+}
+
+.ruler:not(.is-dense) > button {
+  position: relative;
+  min-width: 0;
+  padding: 24px 4px 0;
+  border: 0;
+  border-left: 1px solid var(--outline-strong);
+  background: none;
+  color: var(--text-dim);
+}
+
+.ruler:not(.is-dense) > button:last-child {
+  border-right: 1px solid var(--outline-strong);
+}
+
+.ruler:not(.is-dense) > button > span:first-child {
+  position: absolute;
+  top: 1px;
+  right: 4px;
+  left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: left;
+}
+
+.ruler small {
+  margin-left: 6px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.ruler .pbar {
+  gap: 0;
+  height: 9px;
+}
+
+.ruler:not(.is-dense) > button:hover,
+.ruler:not(.is-dense) > [aria-current] {
+  color: var(--text);
+}
+
+.ruler:not(.is-dense) > [aria-current]::after {
+  content: "";
+  position: absolute;
+  top: 40px;
+  right: 0;
+  left: 0;
+  height: 7px;
+  border: 1px solid var(--text);
+  border-top: 0;
+}
+
+.ruler.is-dense {
+  position: relative;
+  display: block;
+  height: 62px;
+  padding-top: 2px;
+}
+
+.ruler-head {
+  display: flex;
+  align-items: center;
+  height: 28px;
+}
+
+.ruler-head > small {
+  margin-right: auto;
+}
+
+.ruler-head strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ruler-bars {
+  display: flex;
+  gap: 2px;
+}
+
+.ruler-bars > * {
+  position: relative;
+  flex: 1;
+  min-width: 3px;
+  height: 22px;
+  padding: 3px 0 0;
+  border: 0;
+  background: none;
+}
+
+.ruler-bars .pbar i {
+  min-width: 0;
+}
+
+.ruler-bars > button:hover .pbar {
+  outline: 1px solid var(--text-var);
+  outline-offset: 1px;
+}
+
+.ruler-bars > [aria-current]::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  right: -2px;
+  left: -2px;
+  height: 6px;
+  border: 1px solid var(--text);
+  border-top: 0;
+}
+
+.label-picker > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 320px;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: none;
+}
+
+.label-picker > button strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.label-list {
+  position: absolute;
+  top: 32px;
+  left: var(--px);
+  z-index: 30;
+  width: min(340px, calc(100% - 2 * var(--px)));
+  border: 1px solid var(--mark);
+  background: var(--s-cont);
+}
+
+.label-list input {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.label-list > div {
+  max-height: 320px;
+  padding: 5px 0;
+  overflow-y: auto;
+}
+
+.label-list > div > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  width: 100%;
+  padding: 7px 14px;
+  border: 0;
+  background: none;
+  color: var(--text-var);
+  text-align: left;
+}
+
+.label-list > div > button:hover,
+.label-list [aria-current] {
+  background: var(--s-high);
+  color: var(--text);
+}
+
+.label-list > div > button > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.label-list .pbar {
+  grid-column: 1 / -1;
+  height: 4px;
+}
+
+.label-list .tool-note {
+  margin: 0;
+  padding: 8px 14px;
+}
+
+/* ── Сообщения над списком ── */
+
+.editor-strip {
+  flex: none;
+  margin: 0 var(--px) 8px;
+}
+
+.editor-strip .error-strip {
+  margin: 0;
+}
+
+.skipped-list {
+  max-height: 160px;
+  padding: 0 14px 4px 44px;
+  border: 1px solid var(--outline);
+  border-top: 0;
+  overflow-y: auto;
+}
+
+.skipped-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--outline);
+  background: none;
+  color: var(--text-var);
+  text-align: left;
+}
+
+.skipped-list button:first-child {
+  border: 0;
+}
+
+.skipped-list button:hover {
+  color: var(--text);
+}
+
+.skipped-list small {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+/* ── Фильтры ── */
+
+.filters {
+  display: flex;
+  gap: 18px;
+  flex: none;
+  padding: 2px var(--px) 0;
+  border-bottom: 1px solid var(--outline);
+}
+
+.filters > button,
+.filters .menu-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: auto;
+  padding: 8px 0 10px;
+  border: 0;
+  background: none;
+  color: var(--text-var);
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.filters > button:hover,
+.filters .menu-trigger:hover,
+.filters .menu-trigger[aria-expanded="true"] {
+  background: none;
+  color: var(--text);
+}
+
+.filters > button small {
+  color: var(--text-dim);
+  font-size: inherit;
+}
+
+.filters > [aria-pressed="true"] {
+  position: relative;
+  color: var(--text);
+}
+
+.filters > [aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--text);
+}
+
+.filters .menu-trigger:has([data-active]) {
+  background: linear-gradient(var(--text), var(--text)) 0 100% / 100% 2px no-repeat;
+  color: var(--text);
+}
+
+.filter-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.filters .menu {
+  right: auto;
+  left: 0;
+  min-width: 180px;
+}
+
+/* ── Реплики вдоль оси ── */
+
+.editor-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  outline-offset: -2px;
+}
+
+.editor-list:focus-visible {
+  outline: 0;
+}
+
+.editor-list.is-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.editor-list.is-empty p {
+  max-width: 440px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.editor-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+/* Меню выбранной реплики ложится поверх следующих. */
+.editor-item:has(.menu) {
+  z-index: 5;
+}
+
+.line {
+  --axis: var(--outline-strong);
+  position: relative;
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) 46px minmax(0, 1.08fr);
+  padding: 0 var(--px);
+  cursor: default;
+}
+
+.line.is-approved {
+  --axis: var(--text);
+}
+
+.line.is-draft {
+  --axis: var(--draft);
+}
+
+.line.is-staged {
+  --axis: var(--primary-solid);
+}
+
+.line > :not(.line-axis, .line-actions, .ask-ai) {
+  padding: 9px 0 10px;
+}
+
+.line:not(.is-selected, .is-direction):hover {
+  background: var(--hover);
+}
+
+.line-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.line-original {
+  color: var(--text-var);
+  text-align: right;
+}
+
+.line-original,
+.line-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  white-space: pre-wrap;
+}
+
+.line-text > small {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 17px;
+}
+
+.line-text > small.is-warning {
+  color: var(--warning);
+}
+
+.line-axis {
+  position: relative;
+}
+
+.line-axis::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--axis);
+}
+
+.line.is-empty .line-axis::before,
+.line.is-missing .line-axis::before {
+  background: repeating-linear-gradient(var(--outline-strong) 0 3px, transparent 3px 7px);
+}
+
+.line-axis::after {
+  content: "";
+  position: absolute;
+  top: 19px;
+  right: 6px;
+  left: calc(50% + 6px);
+  height: 1px;
+  background: var(--axis);
+  opacity: 0.55;
+}
+
+.line.is-empty .line-axis::after,
+.line.is-direction .line-axis::after {
+  display: none;
+}
+
+.line-axis .state-mark {
+  position: absolute;
+  top: 14px;
+  left: calc(50% - 5px);
+  z-index: 1;
+}
+
+.line-axis .state-mark:not(.is-approved) {
+  background-color: var(--s-base);
+}
+
+.state-mark.is-missing {
+  border-style: dashed;
+  border-color: var(--mark);
+}
+
+.line.is-missing .line-original,
+.line.is-missing .line-text {
+  color: var(--text-dim);
+}
+
+.bookmark {
+  display: block;
+  width: 9px;
+  height: 12px;
+  margin-top: 4px;
+  background: var(--text-var);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+}
+
+.line.is-direction {
+  color: var(--text-dim);
+}
+
+.line.is-direction > :not(.line-axis) {
+  padding: 8px 0 6px;
+}
+
+.line.is-direction code {
+  overflow-wrap: anywhere;
+  font: 12px/18px var(--font-mono);
+}
+
+.line.is-direction code:first-of-type {
+  text-align: right;
+}
+
+.axis-cross {
+  position: absolute;
+  top: 12px;
+  left: calc(50% - 5px);
+  width: 11px;
+  height: 11px;
+  background:
+    linear-gradient(var(--mark), var(--mark)) 50% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--mark), var(--mark)) 0 50% / 100% 1px no-repeat;
+}
+
+/* Выбранная реплика крупнее, с действиями под текстом. */
+.line.is-selected {
+  margin: 0 8px;
+  padding: 0 calc(var(--px) - 8px);
+}
+
+.line.is-selected > :not(.line-axis, .line-actions, .ask-ai) {
+  padding: 17px 0 0;
+}
+
+.line.is-selected .line-who {
+  padding-top: 20px;
+  color: var(--text);
+}
+
+.line.is-selected .line-original,
+.line.is-selected .line-text {
+  color: var(--text);
+  font-size: 18px;
+  line-height: 25px;
+}
+
+.line.is-selected.is-missing .line-original,
+.line.is-selected.is-missing .line-text {
+  color: var(--text-dim);
+}
+
+.line.is-selected .line-axis {
+  grid-row: 1 / 3;
+  grid-column: 3;
+}
+
+.line.is-selected .line-text {
+  grid-column: 4;
+  padding-right: 4px;
+}
+
+.line.is-selected .line-axis::after {
+  top: 29px;
+  left: calc(50% + 8px);
+  opacity: 1;
+}
+
+.line.is-selected .state-mark {
+  top: 22px;
+  left: calc(50% - 7px);
+  width: 15px;
+  height: 15px;
+}
+
+.line.is-selected .state-mark:not(.is-approved) {
+  background-color: var(--s-cont);
+}
+
+.line-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  grid-row: 2;
+  grid-column: 4;
+  padding: 13px 0 17px;
+}
+
+.line-actions.is-left {
+  grid-column: 1 / 3;
+  justify-content: flex-end;
+}
+
+.line-actions .menu {
+  right: auto;
+  left: 0;
+}
+
+.line-text textarea {
+  display: block;
+  width: calc(100% + 8px);
+  min-height: 60px;
+  margin: -5px 0 0 -8px;
+  padding: 4px 8px;
+  border: 1px solid var(--outline-strong);
+  background: var(--s-base);
+  resize: none;
+  field-sizing: content;
+  outline: 0;
+}
+
+.line-text textarea:focus {
+  border-color: var(--text);
+}
+
+.line-text p {
+  margin: 7px 0 0;
+  color: var(--text-var);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.line-text p.is-warning {
+  color: var(--warning);
+}
+
+.line-text p button {
+  margin-left: 9px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-var);
+  text-decoration: underline;
+  text-decoration-color: var(--outline-strong);
+  text-underline-offset: 3px;
+}
+
+.line-text p button:hover {
+  color: var(--text);
+}
+
+.variants {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 5px -6px;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.variants .tool {
+  height: 24px;
+  padding: 0 5px;
+}
+
+.from-memory {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 9px;
+  padding: 7px 7px 7px 11px;
+  border: 1px dashed var(--outline-strong);
+  color: var(--text-var);
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.from-memory small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.ask-ai {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  padding: 12px 0 14px;
+  border-top: 1px solid var(--outline);
+}
+
+.ask-ai p {
+  margin: 0;
+  min-height: 34px;
+}
+
+.ask-ai > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ask-ai > div + div {
+  gap: 2px;
+  margin: 7px 0 0 -9px;
+}
+
+.ask-ai > div + div .btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 13px;
+  line-height: 26px;
+}
+
+.ask-ai input {
+  flex: 1;
+  border-bottom: 1px solid var(--outline-strong);
+  font-size: 15px;
+}
+
+.ask-ai input:focus {
+  border-color: var(--text);
+}
+
+/* ── Низ экрана ── */
+
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 7px var(--px);
+  border-top: 1px solid var(--outline);
+  color: var(--text-var);
+}
+
+.bulk-bar > span:first-child {
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.bulk-bar small {
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.bulk-bar .btn {
+  height: 30px;
+  line-height: 30px;
+}
+
+.editor-foot {
+  display: flex;
+  gap: 18px;
+  flex: none;
+  padding: 6px var(--px);
+  border-top: 1px solid var(--outline);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.editor-foot > :first-child {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Файлы слева и чат справа ── */
+
+.file-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  width: 100%;
+  padding: 8px 12px 9px;
+  border: 0;
+  background: none;
+  color: var(--text-var);
+  text-align: left;
+}
+
+.file-item > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-item small {
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.file-item .pbar {
+  grid-column: 1 / -1;
+  height: 4px;
+}
+
+.file-item:hover,
+.file-item[aria-current] {
+  color: var(--text);
+}
+
+.file-item[aria-current] {
+  background: var(--s-high);
+  font-weight: 600;
+}
+
+.chat-item.is-all {
+  display: block;
+}
+
+.tool-panel.is-chat {
+  width: 320px;
+}
+
+.tool-panel.is-chat .tool-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.chat.is-panel {
+  --side: 16px;
+  height: 100%;
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.chat.is-panel .agent-text,
+.chat.is-panel .agent-text .md-content,
+.chat.is-panel .ask textarea {
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.chat.is-panel .rewind {
+  margin-left: 0;
+}
+
+.chat.is-panel .step-result {
+  display: block;
+  margin-left: 0;
+}
+
+.chat.is-panel .step-rows button {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+}
+
+.chat.is-panel .work-head {
+  font-size: 13.5px;
+}
+
+.chat-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 8px 18px;
+}
+
+.chat-choice select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--outline);
+  background: var(--s-base);
+  color: var(--text-var);
+  font-size: 13px;
+  outline: 0;
+}
+
+.chat-choice select:focus-visible {
+  border-color: var(--text);
+}
+
+@media (max-width: 1080px) {
+  .editor {
+    --px: 14px;
+  }
+
+  .search-field {
+    width: 150px;
+  }
+
+  .filters {
+    gap: 11px;
+  }
+
+  .filters > button,
+  .filters .menu-trigger {
+    gap: 6px;
+    font-size: 12.5px;
+  }
+
+  .line {
+    grid-template-columns: 46px minmax(0, 1fr) 38px minmax(0, 1.08fr);
+  }
+
+  .tool-panel.is-chat {
+    width: 280px;
+  }
+}
+
+/* Узкая середина: по бокам открыты обе панели. */
+@container (max-width: 560px) {
+  .filters {
+    gap: 12px;
+  }
+
+  .filters .state-mark,
+  .editor-foot > :last-child {
+    display: none;
+  }
+
+  .line.is-selected .line-original,
+  .line.is-selected .line-text {
+    font-size: 16px;
+    line-height: 23px;
+  }
+
+  /* Кнопки встают под текст на всю ширину, главное действие первым. */
+  .line.is-selected .line-axis {
+    grid-row: 1;
+  }
+
+  .line-actions,
+  .line-actions.is-left {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    padding: 12px 0 0;
+  }
+
+  .line-actions.is-left {
+    grid-row: 3;
+    padding: 5px 0 14px;
+  }
+
+  .ask-ai {
+    grid-row: 4;
+  }
+}
+
+@container (max-width: 400px) {
+  .filters > button small,
+  .bulk-bar small,
+  .editor-foot > :nth-child(2) {
+    display: none;
+  }
+
+  .search-field {
+    width: 120px;
+  }
+}

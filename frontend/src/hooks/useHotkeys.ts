@@ -10,23 +10,21 @@ export function useHotkeys(): void {
       const code = e.code;
       const state = useRetrStore.getState();
       const dialogs = document.querySelectorAll('[aria-modal="true"]');
-      if (state.onboardingOpen || dialogs.length) {
-        if (code === "Comma" && state.settingsOpen && dialogs.length === 1) {
-          e.preventDefault();
-          state.setSettingsOpen(false);
-        }
-        return;
-      }
+      if (dialogs.length) return;
 
-      // Ctrl+, — открыть/закрыть Настройки (доступно и на стартовом экране)
+      // Ctrl+, — последний раздел настроек на «Главной», повторно — назад
       if (!e.shiftKey && code === "Comma") {
         e.preventDefault();
         state.setSettingsOpen(!state.settingsOpen);
         return;
       }
 
-      // На начальном экране скрытые горячие клавиши редактора и рабочего пространства не действуют.
+      // На «Главной» клавиши рабочих экранов не действуют, кроме возврата к работе.
       if (isStartScreenVisible(state)) {
+        if (e.shiftKey && code === "KeyE" && state.project) {
+          e.preventDefault();
+          state.returnToWork();
+        }
         return;
       }
 
@@ -48,39 +46,44 @@ export function useHotkeys(): void {
         return;
       }
 
-      // Ctrl+B — открыть/закрыть Библию
+      // Ctrl+B — Библия справа
       if (!e.shiftKey && code === "KeyB") {
         if (state.project) {
           e.preventDefault();
+          const agent = state.uiMode === "agent";
+          const current = agent ? state.agentTool : state.editorTool;
+          // Развёрнутая Библия сворачивается обратно в панель.
           if (state.bibleDrawerOpen) {
-            state.setBibleDrawerOpen(false);
-          } else {
-            const speaker =
-              state.uiMode === "workbench" && state.selectedEntryId !== null
-                ? (state.entries.find((en) => en.id === state.selectedEntryId)?.speaker_tag ?? null)
-                : null;
-            state.setBibleDrawerOpen(true, speaker);
+            void state.leaveBible().then((left) => {
+              if (!left) return;
+              if (agent) state.setAgentTool("bible");
+              else state.setEditorTool("bible");
+            });
+            return;
           }
+          const next = current === "bible" && !state.toolsHidden ? null : "bible";
+          if (agent) state.setAgentTool(next);
+          else state.setEditorTool(next);
         }
         return;
       }
 
-      // Ctrl+L — показать/скрыть правую панель чата агента в Workbench (как в Cursor)
+      // Ctrl+L — чат справа в «Редакторе»
       if (!e.shiftKey && code === "KeyL") {
         if (state.project && state.uiMode === "workbench") {
           e.preventDefault();
-          if (state.inspectorOpen && state.rightPanelTab === "chat") {
-            state.setInspectorOpen(false);
-          } else {
-            state.setRightPanelTab("chat");
-          }
+          const shown =
+            state.editorTool === "chat" && !state.toolsHidden && !state.bibleDrawerOpen;
+          const toggle = () => state.setEditorTool(shown ? null : "chat");
+          if (state.bibleDrawerOpen) void state.leaveBible().then((left) => left && toggle());
+          else toggle();
         }
         return;
       }
 
-      // Ctrl+K — inline правка выделенной строки в Workbench
+      // Ctrl+K — правка выбранной реплики с ИИ
       if (!e.shiftKey && code === "KeyK") {
-        if (state.project && state.uiMode === "workbench" && state.selectedEntryId !== null) {
+        if (state.project && state.uiMode === "workbench" && !state.bibleDrawerOpen && state.selectedEntryId !== null) {
           e.preventDefault();
           state.setInlineEditEntryId(
             state.inlineEditEntryId === state.selectedEntryId ? null : state.selectedEntryId,

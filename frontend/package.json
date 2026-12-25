@@ -17,6 +17,9 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource-variable/cascadia-mono": "^6.0.0",
+    "@fontsource-variable/golos-text": "^6.0.0",
+    "@fontsource-variable/tektur": "^6.0.0",
     "@tanstack/react-virtual": "^3.14.10",
     "@tauri-apps/api": "^2.1.1",
     "@tauri-apps/plugin-dialog": "^2.7.2",

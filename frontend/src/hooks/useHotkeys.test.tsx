@@ -95,22 +95,30 @@ describe("useHotkeys (layout-independent via e.code)", () => {
     await vi.waitFor(() => expect(api.retrExportTl).toHaveBeenCalledWith(false));
   });
 
-  it("Ctrl+, toggles Settings drawer and Ctrl+B toggles Bible drawer in RU layout", () => {
+  it("Ctrl+, opens the last settings section and goes back, Ctrl+B toggles the Bible in RU layout", () => {
+    useRetrStore.setState({ settingsTab: "agent" });
     render(<Harness />);
     pressKey({ ctrlKey: true, code: "Comma", key: "б" });
-    expect(useRetrStore.getState().settingsOpen).toBe(true);
+    expect(useRetrStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: "agent" });
+    pressKey({ ctrlKey: true, code: "Comma", key: "б" });
+    expect(useRetrStore.getState().settingsOpen).toBe(false);
+    useRetrStore.setState({ uiMode: "agent", agentTool: null, editorTool: null });
     pressKey({ ctrlKey: true, code: "KeyB", key: "и" });
-    expect(useRetrStore.getState().bibleDrawerOpen).toBe(true);
+    expect(useRetrStore.getState().agentTool).toBe("bible");
+    pressKey({ ctrlKey: true, code: "KeyB", key: "и" });
+    expect(useRetrStore.getState().agentTool).toBeNull();
+    useRetrStore.setState({ uiMode: "workbench" });
+    pressKey({ ctrlKey: true, code: "KeyB", key: "и" });
+    expect(useRetrStore.getState().editorTool).toBe("bible");
   });
 
   it("Ctrl+L toggles the Workbench right chat panel in RU layout", () => {
-    useRetrStore.setState({ uiMode: "workbench", inspectorOpen: true, rightPanelTab: "chat" });
+    useRetrStore.setState({ uiMode: "workbench", editorTool: "chat", toolsHidden: false });
     render(<Harness />);
     pressKey({ ctrlKey: true, code: "KeyL", key: "д" });
-    expect(useRetrStore.getState().inspectorOpen).toBe(false);
+    expect(useRetrStore.getState().editorTool).toBeNull();
     pressKey({ ctrlKey: true, code: "KeyL", key: "д" });
-    expect(useRetrStore.getState().inspectorOpen).toBe(true);
-    expect(useRetrStore.getState().rightPanelTab).toBe("chat");
+    expect(useRetrStore.getState().editorTool).toBe("chat");
   });
 
   it("Ctrl+K toggles inline edit bar for selected Workbench entry in RU layout", () => {
@@ -132,11 +140,9 @@ describe("useHotkeys (layout-independent via e.code)", () => {
       startScreenMode: "open",
       selectedEntryId: 42,
       inlineEditEntryId: null,
-      inspectorOpen: true,
-      rightPanelTab: "chat",
+      editorTool: "chat",
     });
     render(<Harness />);
-    pressKey({ ctrlKey: true, shiftKey: true, code: "KeyE", key: "E" });
     pressKey({ ctrlKey: true, code: "KeyS", key: "s" });
     pressKey({ ctrlKey: true, code: "KeyB", key: "b" });
     pressKey({ ctrlKey: true, code: "KeyL", key: "l" });
@@ -145,11 +151,19 @@ describe("useHotkeys (layout-independent via e.code)", () => {
     expect(useRetrStore.getState().uiMode).toBe("workbench");
     expect(api.retrExportTl).not.toHaveBeenCalled();
     expect(useRetrStore.getState().bibleDrawerOpen).toBe(false);
-    expect(useRetrStore.getState().inspectorOpen).toBe(true);
+    expect(useRetrStore.getState().editorTool).toBe("chat");
     expect(useRetrStore.getState().inlineEditEntryId).toBeNull();
 
     pressKey({ ctrlKey: true, code: "Comma", key: "," });
     expect(useRetrStore.getState().settingsOpen).toBe(true);
+
+    // Ctrl+Shift+E с «Главной» возвращает на последний экран
+    pressKey({ ctrlKey: true, shiftKey: true, code: "KeyE", key: "E" });
+    expect(useRetrStore.getState()).toMatchObject({
+      settingsOpen: false,
+      startScreenMode: "closed",
+      uiMode: "workbench",
+    });
   });
 
   it("does not enter Workbench via Ctrl+Shift+E when working without a project", () => {

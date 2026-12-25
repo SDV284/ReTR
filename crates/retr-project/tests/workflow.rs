@@ -113,7 +113,7 @@ fn staging_same_run_supersedes_while_different_runs_create_candidates() {
     assert_eq!(with_two[0].pending_staged.len(), 2);
 
     // Массовый accept_scope пропускает строку с >1 кандидатом (competing).
-    let mass = db.accept_scope(&MergeScope::All, true).unwrap();
+    let mass = db.accept_scope(&MergeScope::All, true, false).unwrap();
     assert_eq!(mass.accepted_count, 0);
     assert_eq!(mass.skipped_competing, 1);
 
@@ -162,7 +162,7 @@ fn stale_conflict_blocks_bulk_merge_and_can_be_rejected() {
         .unwrap();
     assert_eq!(staged.stale_count, 1);
 
-    let report = db.accept_scope(&MergeScope::All, true).unwrap();
+    let report = db.accept_scope(&MergeScope::All, true, false).unwrap();
     assert_eq!(report.accepted_count, 1);
     assert_eq!(report.skipped_conflicts, 1);
 
@@ -507,6 +507,7 @@ translate russian strings:
                 staged_ids: vec![s_stale, s_comp1, s_clean, s_warn],
             },
             true,
+            false,
         )
         .unwrap();
     assert_eq!(clean_report.accepted_count, 1);
@@ -521,6 +522,7 @@ translate russian strings:
                 staged_ids: vec![s_stale, s_comp1, s_clean, s_warn],
             },
             true,
+            false,
         )
         .unwrap();
     assert_eq!(repeat_report.accepted_count, 0);
@@ -532,6 +534,7 @@ translate russian strings:
             &MergeScope::StagedIds {
                 staged_ids: vec![s_stale, s_comp1, s_comp2, s_warn],
             },
+            false,
             false,
         )
         .unwrap();
@@ -548,6 +551,35 @@ translate russian strings:
     assert_eq!(after[3].pending_staged.len(), 1);
     assert_eq!(after[4].current_text, "Сохранить текущую игру прямо сейчас");
     assert_eq!(after[4].review_status, ReviewStatus::Draft);
+
+    // «Утвердить все»: одна точка отката на всю выборку, конкурирующие кандидаты защищены по-прежнему.
+    let approved = db
+        .accept_scope(
+            &MergeScope::StagedIds {
+                staged_ids: vec![s_comp1, s_hidden],
+            },
+            false,
+            true,
+        )
+        .unwrap();
+    assert_eq!(approved.accepted_count, 1);
+    assert_eq!(approved.skipped_competing, 1);
+    let row = db.get_entry(e_hidden).unwrap();
+    assert_eq!(row.current_text, "Скрытая строка.");
+    assert_eq!(row.review_status, ReviewStatus::Approved);
+    // Откат возвращает прежний текст и статус, хотя строка была утверждена.
+    assert_eq!(
+        db.rollback_checkpoint(approved.checkpoint_id.unwrap())
+            .unwrap(),
+        1
+    );
+    let row = db.get_entry(e_hidden).unwrap();
+    assert_eq!(row.current_text, "");
+    assert_eq!(row.review_status, ReviewStatus::Untranslated);
+    // Предложение агента при этом не теряется и не считается устаревшим.
+    assert_eq!(row.pending_staged.len(), 1);
+    assert_eq!(row.pending_staged[0].id, s_hidden);
+    assert!(!row.pending_staged[0].is_stale);
 
     // RejectTarget::StagedIds удаляет только подтверждённые предложения, оставляя новые и невыбранные.
     let rejected = db
@@ -1740,6 +1772,16 @@ translate russian a_5:\n\n    # m \"Five\"\n    m \"Пять\"\n";
             assert_eq!(sum(scene.progress), scene.total_entries);
         }
     }
+    // Исчезнувшая из игры реплика говорящему не засчитывается.
+    let spoken: usize = db.speaker_counts().unwrap().values().sum();
+    let tagged = db
+        .query_entries(&EntryFilter::default())
+        .unwrap()
+        .iter()
+        .filter(|e| e.speaker_tag.is_some() && !e.missing_on_disk)
+        .count();
+    assert_eq!(spoken, tagged);
+    assert!(db.speaker_counts().unwrap()["m"] >= 4);
     drop(db);
     std::fs::remove_dir_all(&dir).ok();
 }

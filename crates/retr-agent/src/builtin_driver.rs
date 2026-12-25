@@ -74,6 +74,19 @@ pub struct InlineEditRequest {
     pub model_override: Option<String>,
 }
 
+/// Итог одного вызова инструмента: что показать в чате и что вернуть модели.
+struct ToolDone {
+    idx: usize,
+    id: String,
+    name: String,
+    ok: bool,
+    summary: String,
+    content: String,
+    info: Value,
+    at: u64,
+    ms: u64,
+}
+
 pub struct BuiltinApiDriver;
 
 impl BuiltinApiDriver {
@@ -403,7 +416,7 @@ impl BuiltinApiDriver {
                 }
                 if !ctx_lines.is_empty() {
                     if let Some(LlmMessage::User { content }) = msgs.last_mut() {
-                        content.push_str("\n\n[Прикреплённый контекст из Workbench]\n");
+                        content.push_str("\n\n[Прикреплённая реплика из Редактора]\n");
                         content.push_str(&ctx_lines.join("\n"));
                     }
                 }
@@ -446,6 +459,7 @@ impl BuiltinApiDriver {
 
                 let tx_delta = events_tx.clone();
                 let tx_reason = events_tx.clone();
+                let asked = std::time::Instant::now();
                 let resp = tokio::select! {
                     _ = cancel.cancelled() => return Err(AgentError::Cancelled),
                     r = client.chat_stream_with_reasoning(
@@ -488,6 +502,7 @@ impl BuiltinApiDriver {
                     timeline_blocks.push(json!({
                         "type": "reasoning",
                         "text": resp.reasoning,
+                        "ms": asked.elapsed().as_millis() as u64,
                     }));
                 }
 
@@ -569,33 +584,43 @@ impl BuiltinApiDriver {
                     join_set.spawn(async move {
                         let name_c = tc.name.clone();
                         let args_c = tc.arguments.clone();
-                        let tool_res = tokio::task::spawn_blocking(move || {
-                            mcp_clone.call_tool(&sk, Some(run_id), &name_c, args_c)
+                        let started = std::time::Instant::now();
+                        let (tool_res, info) = tokio::task::spawn_blocking(move || {
+                            let res =
+                                mcp_clone.call_tool(&sk, Some(run_id), &name_c, args_c.clone());
+                            let info = mcp_clone.describe(&name_c, &args_c, &res);
+                            (res, info)
                         })
                         .await
-                        .map_err(|e| format!("spawn_blocking: {e}"))
-                        .and_then(|r| r);
-
-                        let (ok, content_str, summary) = match tool_res {
-                            Ok(val) => {
-                                let s = val.to_string();
-                                let sum = summarize_tool_result(&tc.name, &val);
-                                (true, s, sum)
-                            }
-                            Err(err) => (false, json!({ "error": err }).to_string(), err),
+                        .unwrap_or_else(|e| (Err(format!("spawn_blocking: {e}")), Value::Null));
+                        let done = ToolDone {
+                            idx,
+                            at: started.duration_since(turn_started).as_millis() as u64,
+                            ms: started.elapsed().as_millis() as u64,
+                            ok: tool_res.is_ok(),
+                            summary: tool_res.as_ref().err().cloned().unwrap_or("ok".into()),
+                            content: match tool_res {
+                                Ok(val) => val.to_string(),
+                                Err(err) => json!({ "error": err }).to_string(),
+                            },
+                            id: tc.id,
+                            name: tc.name,
+                            info,
                         };
 
                         let _ = events_tx_c
                             .send(AgentEvent::ToolCallResult {
                                 session_id,
-                                call_id: tc.id.clone(),
-                                name: tc.name.clone(),
-                                ok,
-                                summary: summary.clone(),
+                                call_id: done.id.clone(),
+                                name: done.name.clone(),
+                                ok: done.ok,
+                                summary: done.summary.clone(),
+                                info: done.info.clone(),
+                                ms: done.ms,
                             })
                             .await;
 
-                        (idx, tc.id, tc.name, ok, content_str, summary)
+                        done
                     });
                 }
 
@@ -611,20 +636,23 @@ impl BuiltinApiDriver {
                         joined.map_err(|e| AgentError::Other(format!("tool task join: {e}")))?;
                     completed.push(item);
                 }
-                completed.sort_by_key(|(idx, ..)| *idx);
+                completed.sort_by_key(|d: &ToolDone| d.idx);
 
-                for (_, tc_id, tc_name, ok, content_str, summary) in completed {
+                for d in completed {
                     timeline_blocks.push(json!({
                         "type": "tool",
-                        "id": tc_id,
-                        "name": tc_name,
-                        "ok": ok,
-                        "summary": summary,
+                        "id": d.id,
+                        "name": d.name,
+                        "ok": d.ok,
+                        "summary": d.summary,
+                        "info": d.info,
+                        "at": d.at,
+                        "ms": d.ms,
                     }));
                     llm_messages.push(LlmMessage::ToolResult {
-                        tool_call_id: tc_id,
-                        name: tc_name,
-                        content: content_str,
+                        tool_call_id: d.id,
+                        name: d.name,
+                        content: d.content,
                     });
                 }
             }
@@ -836,59 +864,6 @@ impl BuiltinApiDriver {
             resp.usage.output_tokens,
         );
         Ok(report)
-    }
-}
-
-fn summarize_tool_result(name: &str, val: &Value) -> String {
-    match name {
-        "project_overview" => {
-            let total = val["overview"]["total_entries"].as_u64().unwrap_or(0);
-            let files = val["overview"]["files_count"].as_u64().unwrap_or(0);
-            format!("{files} файлов, {total} строк")
-        }
-        "read_scene" => {
-            let count = val["count"].as_u64().unwrap_or(0);
-            format!("прочитано {count} строк")
-        }
-        "stage_edits" => {
-            let n = val["outcomes"].as_array().map_or(0, Vec::len);
-            let errs = val["error_count"].as_u64().unwrap_or(0);
-            format!("+{n} staged (QA err: {errs})")
-        }
-        "run_qa" => {
-            let n = val["count"].as_u64().unwrap_or(0);
-            format!("находок QA: {n}")
-        }
-        "spawn_subagent" => {
-            let model = val["model"].as_str().unwrap_or("subagent");
-            if val["background"].as_bool() == Some(true) {
-                let sid = val["session_id"].as_i64().unwrap_or(0);
-                format!("фон #{sid} ({model})")
-            } else {
-                format!("субагент ({model})")
-            }
-        }
-        "subagent_status" => {
-            if let Some(st) = val["status"].as_str() {
-                format!("статус: {st}")
-            } else {
-                let n = val["count"].as_u64().unwrap_or(0);
-                format!("субагентов: {n}")
-            }
-        }
-        "cancel_subagent" => {
-            let sid = val["session_id"].as_i64().unwrap_or(0);
-            if val["was_running"].as_bool() == Some(true) {
-                format!("остановлен #{sid}")
-            } else {
-                format!("статус #{sid}: {}", val["status"].as_str().unwrap_or("ok"))
-            }
-        }
-        "start_batch_translate" => {
-            let chunks = val["total_chunks"].as_u64().unwrap_or(0);
-            format!("батч: {chunks} чанков")
-        }
-        _ => "ok".to_string(),
     }
 }
 

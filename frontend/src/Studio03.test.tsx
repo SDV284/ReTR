@@ -151,6 +151,7 @@ const apiMocks = vi.hoisted(() => ({
   retrOpenProject: vi.fn(),
   retrProjectState: vi.fn(),
   retrListScenes: vi.fn(),
+  retrSpeakerCounts: vi.fn(),
   retrQueryEntries: vi.fn(),
   retrSearchEntries: vi.fn(),
   retrFindTmExact: vi.fn(),
@@ -201,6 +202,12 @@ vi.mock("./api/events", () => ({
 }));
 
 vi.mock("./api/dialogs", () => dialogMocks);
+
+/** Настройки живут на «Главной»: вкладка, затем раздел. */
+function openSettings(): void {
+  fireEvent.click(screen.getByTestId("mode-tab-home"));
+  fireEvent.click(screen.getByTestId("settings-tab-connections"));
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -254,6 +261,7 @@ beforeEach(() => {
   apiMocks.retrOpenProject.mockResolvedValue(projectBeta);
   apiMocks.retrProjectState.mockResolvedValue(projectAlpha);
   apiMocks.retrListScenes.mockResolvedValue([]);
+  apiMocks.retrSpeakerCounts.mockResolvedValue({});
   apiMocks.retrQueryEntries.mockResolvedValue(sampleEntries);
   apiMocks.retrSearchEntries.mockResolvedValue([]);
   apiMocks.retrFindTmExact.mockResolvedValue(null);
@@ -311,16 +319,14 @@ beforeEach(() => {
     uiMode: "agent",
     startScreenMode: "auto",
     sidebarCollapsed: false,
-    subagentsPanelOpen: false,
-    batchModalOpen: false,
-    quotasModalOpen: false,
+    agentTool: "bible",
+    toolsHidden: false,
+    batchOpen: false,
     bibleDrawerOpen: false,
     bibleInitialSpeaker: null,
     settingsOpen: false,
     settingsTab: "connections",
-    settingsConnectionsFilter: "all",
-    onboardingOpen: false,
-    onboardingReturnTarget: null,
+    homeError: null,
     preparing: null,
     preparePrompt: null,
     project: null,
@@ -336,8 +342,7 @@ beforeEach(() => {
     entriesLoading: false,
     bulkActionBusy: false,
     selectedEntryId: null,
-    inspectorOpen: true,
-    rightPanelTab: "chat",
+    editorTool: "chat",
     stagedPreview: [],
     drafts: {},
     composerDrafts: {},
@@ -379,10 +384,9 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("agent-view")).toBeInTheDocument());
 
-    // Wordmark in workspace is a non-drag button with tooltip
-    const wmBtn = screen.getByTestId("titlebar-wordmark-btn");
-    expect(wmBtn).toHaveAttribute("title", "На начальный экран");
-    expect(wmBtn).not.toHaveAttribute("data-tauri-drag-region");
+    // Logo is not a button: screens are switched only by the tabs
+    expect(screen.getByTestId("titlebar-wordmark").closest("button")).toBeNull();
+    expect(screen.getByTestId("mode-tab-agent")).toHaveAttribute("aria-current", "page");
 
     // Prepare rich working state in Workbench + composer draft + attachment + manual edit draft
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
@@ -403,12 +407,13 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       streamingBySession: { 1: { text: "Живой ответ...", tools: [], blocks: [{ type: "text", text: "Живой ответ..." }] } },
     });
 
-    // Click Wordmark -> Start overlay opens, Wordmark becomes static, hidden workspace is inert
-    fireEvent.click(wmBtn);
+    // Home tab -> Start overlay opens, all three tabs stay in place, hidden workspace is inert
+    fireEvent.click(screen.getByTestId("mode-tab-home"));
     const startPage = await screen.findByTestId("start-page");
-    expect(screen.getByTestId("titlebar-wordmark-static")).toBeInTheDocument();
-    expect(screen.queryByTestId("titlebar-wordmark-btn")).toBeNull();
-    expect(screen.queryByTestId("mode-tab-workbench")).toBeNull();
+    expect(screen.queryByTestId("titlebar-wordmark")).toBeNull();
+    expect(screen.getByTestId("mode-tab-home")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("mode-tab-workbench")).toBeEnabled();
+    expect(screen.getByTestId("mode-tab-workbench")).not.toHaveAttribute("aria-current");
 
     const hiddenWorkspace = screen.getByTestId("retr-workspace");
     expect(hiddenWorkspace).toHaveAttribute("aria-hidden", "true");
@@ -417,17 +422,9 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     // Editor hotkeys must not fire on Start screen
     fireEvent.keyDown(window, { ctrlKey: true, code: "KeyS" });
     fireEvent.keyDown(window, { ctrlKey: true, code: "KeyB" });
-    fireEvent.keyDown(window, { ctrlKey: true, shiftKey: true, code: "KeyE" });
     expect(apiMocks.retrExportTl).not.toHaveBeenCalled();
     expect(useRetrStore.getState().bibleDrawerOpen).toBe(false);
     expect(useRetrStore.getState().uiMode).toBe("workbench");
-
-    // Start shows "Вернуться к работе" with project name, lang, and mode
-    const returnBtn = within(startPage).getByTestId("start-return-btn");
-    expect(returnBtn).toHaveTextContent("Вернуться к работе");
-    expect(returnBtn).toHaveTextContent("AlphaVN");
-    expect(returnBtn).toHaveTextContent("tl/russian");
-    expect(returnBtn).toHaveTextContent("Workbench");
 
     // Clicking the SAME project+lang in Recents returns without calling retrOpenProject
     fireEvent.click(within(startPage).getByTitle(projectAlpha.game_root));
@@ -445,10 +442,17 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(st.composerAttachments["c:/games/alphavn::russian::1"]?.label).toBe("@script.rpy #1 · hero");
     expect(st.streamingBySession[1]?.text).toBe("Живой ответ...");
 
-    // Click Wordmark again and use "Вернуться к работе"
-    fireEvent.click(screen.getByTestId("titlebar-wordmark-btn"));
-    await screen.findByTestId("start-return-btn");
-    fireEvent.click(screen.getByTestId("start-return-btn"));
+    // The editor tab leads straight back from Home
+    fireEvent.click(screen.getByTestId("mode-tab-home"));
+    await screen.findByTestId("start-page");
+    fireEvent.click(screen.getByTestId("mode-tab-workbench"));
+    await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
+    expect(screen.getByTestId("workbench-view")).toBeInTheDocument();
+    expect(useRetrStore.getState().selectedEntryId).toBe(101);
+
+    // Ctrl+Shift+E on Home returns to the last screen
+    fireEvent.click(screen.getByTestId("mode-tab-home"));
+    fireEvent.keyDown(window, { ctrlKey: true, shiftKey: true, code: "KeyE" });
     await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
     expect(apiMocks.retrOpenProject).not.toHaveBeenCalled();
   });
@@ -460,7 +464,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
 
     // Cancel folder dialog on Start -> stays on Start
     dialogMocks.pickProjectFolder.mockResolvedValueOnce(null);
-    fireEvent.click(within(startPage).getByRole("button", { name: /Открыть игру/ }));
+    fireEvent.click(within(startPage).getByTestId("home-open-folder"));
     await waitFor(() => expect(dialogMocks.pickProjectFolder).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId("start-page")).toBeInTheDocument();
 
@@ -471,15 +475,16 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(screen.getByTestId("start-page")).toBeInTheDocument();
 
     // Enter without project -> opens Agent with projects sidebar, settings, no auto-opened project
-    fireEvent.click(screen.getByTestId("start-enter-without-project-btn"));
+    expect(screen.getByTestId("mode-tab-workbench")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("mode-tab-agent"));
     await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
     expect(screen.getByTestId("projects-sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("agent-no-project-stage")).toBeInTheDocument();
     expect(useRetrStore.getState().project).toBeNull();
-    expect(screen.getByTestId("agent-composer-input")).toBeDisabled();
-    expect(screen.queryByTestId("titlebar-bible-btn")).toBeNull();
+    expect(screen.queryByTestId("agent-composer-input")).toBeNull();
+    expect(screen.queryByTestId("tool-bible")).toBeNull();
     expect(screen.queryByTestId("titlebar-sync-btn")).toBeNull();
-    expect(screen.queryByTestId("mode-tab-workbench")).toBeNull();
+    expect(screen.getByTestId("mode-tab-workbench")).toBeDisabled();
 
     // Error opening from project-less Agent -> stays in project-less Agent
     apiMocks.retrOpenProject.mockRejectedValueOnce(new Error("Access denied"));
@@ -492,7 +497,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     fireEvent.click(screen.getByRole("button", { name: "BetaVN" }));
     await waitFor(() => expect(useRetrStore.getState().project?.name).toBe("BetaVN"));
     expect(screen.queryByTestId("agent-no-project-stage")).toBeNull();
-    expect(screen.getByTestId("titlebar-bible-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("tool-bible")).toBeInTheDocument();
   });
 
   it("manages all subagent sessions (nested, orphan, excluding batch_worker) in Agent panel and Workbench tab", async () => {
@@ -550,18 +555,16 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     ]);
 
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("sidebar-subagents-btn")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("tool-subagents")).toBeInTheDocument());
 
-    // Collapse the project node in tree -> "Субагенты" row remains visible with running count = 1 (batch_worker excluded!)
-    fireEvent.click(screen.getByRole("button", { name: "AlphaVN" }));
-    expect(screen.getByTestId("sidebar-subagents-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-subagents-count")).toHaveTextContent("1");
+    // Кнопка инструмента показывает число работающих: воркеры пакетного перевода не в счёт
+    await waitFor(() =>
+      expect(screen.getByTestId("subagents-running")).toHaveAccessibleName("Работают: 1"),
+    );
 
-    // Opening panel preserves active chat (id=1)
-    const subBtn = screen.getByTestId("sidebar-subagents-btn");
-    subBtn.focus();
-    fireEvent.click(subBtn);
-    const panel = screen.getByTestId("agent-subagents-panel");
+    // Opening the panel preserves the active chat (id=1)
+    fireEvent.click(screen.getByTestId("tool-subagents"));
+    const panel = screen.getByTestId("panel-subagents");
     expect(useRetrStore.getState().activeSessionId).toBe(1);
 
     // Running first, then finished (nested & orphan included, batch_worker excluded)
@@ -575,17 +578,11 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     expect(within(panel).getByTestId("agent-subagents-row-10")).toHaveTextContent("claude-sonnet-4");
     expect(within(panel).getByTestId("agent-subagents-status-10")).toHaveTextContent("Работает");
     expect(within(panel).getByTestId("agent-subagents-row-11")).toHaveTextContent("Проверка терминов");
-    expect(within(panel).getByTestId("agent-subagents-status-11")).toHaveTextContent("Завершён");
+    expect(within(panel).getByTestId("agent-subagents-status-11")).toHaveTextContent("Готово");
     expect(within(panel).getByTestId("agent-subagents-row-12")).toHaveTextContent(
-      "Родительский чат недоступен",
+      "Чат удалён",
     );
     expect(within(panel).getByTestId("agent-subagents-status-12")).toHaveTextContent("Ошибка");
-
-    // Collapsible history toggle hides and restores finished subagents
-    fireEvent.click(within(panel).getByTestId("agent-subagents-history-toggle"));
-    expect(within(panel).queryByTestId("agent-subagents-history-rows")).toBeNull();
-    fireEvent.click(within(panel).getByTestId("agent-subagents-history-toggle"));
-    expect(within(panel).getByTestId("agent-subagents-history-rows")).toBeInTheDocument();
 
     // Stop button exists ONLY for running subagent and does NOT open its history
     expect(within(panel).queryByTestId("agent-subagents-stop-11")).toBeNull();
@@ -598,42 +595,31 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       subSessions.map((s) => (s.id === 10 ? { ...s, status: "cancelled" } : s)),
     );
     eventRef.onAgent?.({ type: "subagent_cancelled", session_id: 10, title: "Проверка терминов" });
-    await waitFor(() => expect(screen.getByTestId("sidebar-subagents-count")).toHaveTextContent("0"));
+    await waitFor(() => expect(screen.queryByTestId("subagents-running")).toBeNull());
     expect(within(panel).getByTestId("agent-subagents-status-10")).toHaveTextContent("Остановлен");
 
     // Selecting orphan subagent opens its history and provides path back to main chat
     fireEvent.click(within(panel).getByTestId("agent-subagents-open-12"));
     await waitFor(() => expect(screen.getByText("История сессии #12")).toBeInTheDocument());
-    expect(screen.getByTestId("agent-child-back-btn")).toHaveTextContent("Основной чат");
+    expect(screen.getByTestId("agent-child-back-btn")).toHaveAccessibleName(/Основной чат/);
 
-    // Escape closes Agent subagents panel and returns focus to trigger
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("agent-subagents-panel")).toBeNull());
-    await waitFor(() => expect(screen.getByTestId("sidebar-subagents-btn")).toHaveFocus());
+    fireEvent.click(screen.getByTestId("tool-panel-close"));
+    expect(screen.queryByTestId("panel-subagents")).toBeNull();
 
-    // Switch to Workbench -> Subagents tab shares the same list and opens history in Workbench Chat tab
+    // The same chat is open in the editor, where a subagent's report cannot be answered either
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));
-    await waitFor(() => expect(screen.getByTestId("workbench-view")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("wb-tab-subagents"));
-    const wbSubTab = screen.getByTestId("workbench-subagents-tab");
-    expect(within(wbSubTab).getByTestId("wb-subagents-row-11")).toBeInTheDocument();
-    expect(within(wbSubTab).queryByTestId("wb-subagents-row-20")).toBeNull();
-
-    // Selecting a subagent in Workbench opens its history in Workbench Chat with back-to-parent strip
-    fireEvent.click(within(wbSubTab).getByTestId("wb-subagents-open-11"));
-    await waitFor(() => expect(screen.getByTestId("workbench-chat-tab")).toBeInTheDocument());
-    expect(screen.getByTestId("wb-child-strip")).toBeInTheDocument();
-    expect(screen.getByTestId("wb-child-back-btn")).toHaveTextContent("Проверка терминов");
+    const editorChat = await screen.findByTestId("workbench-chat-tab");
+    expect(editorChat).toHaveTextContent("История сессии #12");
+    expect(editorChat).toHaveTextContent("Писать можно в основном чате");
 
     // Switching projects clears foreign subagents state
     apiMocks.retrListSessions.mockResolvedValue([mkSession({ id: 50, title: "Чат Beta" })]);
     await useRetrStore.getState().openProject(projectBeta.game_root, projectBeta.target_lang);
     await waitFor(() => expect(useRetrStore.getState().project?.name).toBe("BetaVN"));
     expect(useRetrStore.getState().sessions.some((s) => s.id === 10)).toBe(false);
-    expect(useRetrStore.getState().subagentsPanelOpen).toBe(false);
   });
 
-  it("renders flat Settings-style CLI wizard, supports both steps, Escape/Tab, long names, and returns to origin", async () => {
+  it("manages program connections from their menu: long names, account check, install hint, keyboard", async () => {
     const longName = "Codex — Очень Длинное Название Подключения Для Проверки Переполнения";
     let harnessesState: HarnessDetectedInfo[] = [
       {
@@ -727,62 +713,36 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     render(<App />);
     await waitFor(() => expect(useSettingsStore.getState().settings).not.toBeNull());
 
-    // Open wizard from Settings -> О приложении
-    fireEvent.click(screen.getByTestId("settings-toggle-btn"));
-    fireEvent.click(screen.getByTestId("settings-tab-about"));
-    fireEvent.click(screen.getByTestId("about-open-cli-wizard"));
-
-    const wizard = await screen.findByTestId("onboarding-wizard");
-    expect(within(wizard).getByRole("heading", { name: "Подключение CLI" })).toBeInTheDocument();
-    expect(within(wizard).queryByText(/Добро пожаловать/)).toBeNull();
-    expect(within(wizard).getByTestId("wizard-tab-programs")).toHaveAttribute("aria-selected", "true");
-
-    // Step 1 shows install hint next to unavailable provider and adds a second Codex profile
-    expect(within(wizard).getByTestId("onboarding-preset-antigravity")).toHaveTextContent(
-      "Установка:",
-    );
-    fireEvent.click(within(wizard).getByTestId("onboarding-add-codex"));
-    await waitFor(() => expect(apiMocks.retrHarnessUpsert).toHaveBeenCalledTimes(1));
-
-    // Step 2: rename, auth check, login/cancel, unavailable note
-    fireEvent.click(within(wizard).getByTestId("wizard-tab-accounts"));
-    expect(within(wizard).getByTestId("onboarding-name-codex-1")).toHaveValue(longName);
-    fireEvent.change(within(wizard).getByTestId("onboarding-name-codex-1"), {
-      target: { value: "Codex Личный" },
-    });
-    fireEvent.blur(within(wizard).getByTestId("onboarding-name-codex-1"));
-    await waitFor(() =>
-      expect(apiMocks.retrHarnessUpsert).toHaveBeenCalledWith(
-        expect.objectContaining({ id: "codex-1", name: "Codex Личный" }),
-      ),
-    );
-
-    fireEvent.click(within(wizard).getByTestId("onboarding-check-auth-codex-1"));
-    expect(apiMocks.retrHarnessAuthCheck).toHaveBeenCalledWith("codex-1");
-
-    expect(within(wizard).getByTestId("onboarding-account-card-claude-missing")).toHaveTextContent(
+    openSettings();
+    const row = await screen.findByTestId("harness-activate-codex-1");
+    expect(within(row).getByTitle(longName)).toBeInTheDocument();
+    expect(row).toHaveTextContent("нужен вход");
+    expect(screen.getByTestId("harness-card-claude-missing")).toHaveTextContent(
       "npm i -g @anthropic-ai/claude-code",
     );
 
-    // Escape closes wizard and returns to Settings -> О приложении!
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("onboarding-wizard")).toBeNull());
-    expect(screen.getByTestId("settings-drawer")).toBeInTheDocument();
-    expect(screen.getByTestId("settings-tab-about")).toHaveAttribute("aria-current", "page");
+    // The menu works from the keyboard: arrows move, Escape closes and returns focus
+    const trigger = screen.getByTestId("harness-menu-codex-1");
+    fireEvent.click(trigger);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(items[0], { key: "ArrowUp" });
+    expect(items.at(-1)).toHaveFocus();
+    fireEvent.keyDown(items.at(-1)!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(trigger).toHaveFocus();
 
-    // Reopening starts cleanly on Step 1 again
-    fireEvent.click(screen.getByTestId("about-open-cli-wizard"));
-    const reopened = await screen.findByTestId("onboarding-wizard");
-    expect(within(reopened).getByTestId("wizard-tab-programs")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId("harness-menu-codex-1-check-auth"));
+    expect(apiMocks.retrHarnessAuthCheck).toHaveBeenCalledWith("codex-1");
 
-    // Clicking "Подключить по API-ключу" opens Settings -> Connections -> API
-    fireEvent.click(within(reopened).getByTestId("onboarding-api-instead-btn"));
-    await waitFor(() => expect(screen.queryByTestId("onboarding-wizard")).toBeNull());
-    expect(screen.getByTestId("settings-drawer")).toBeInTheDocument();
-    expect(screen.getByTestId("settings-tab-endpoints")).toHaveAttribute("aria-pressed", "true");
+    // Ctrl+, leaves Home and comes back to the same section
+    fireEvent.click(screen.getByTestId("mode-tab-agent"));
+    await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
+    fireEvent.keyDown(window, { ctrlKey: true, code: "Comma" });
+    expect(screen.getByTestId("settings-tab-connections")).toHaveAttribute("aria-current", "page");
+    fireEvent.keyDown(window, { ctrlKey: true, code: "Comma" });
+    await waitFor(() => expect(screen.queryByTestId("start-page")).toBeNull());
   });
 
   it("resolves legacy D1-D6 and system theme for app icon and preserves explicit icon across theme changes", async () => {
@@ -816,14 +776,14 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       expect(document.documentElement.dataset.appIcon).toBe("carbon");
       expect(apiMocks.appSetWindowIcon).toHaveBeenCalledWith("carbon");
 
-      // Appearance has exactly 3 icon swatches + separate "По теме" reset
-      fireEvent.click(screen.getByTestId("settings-toggle-btn"));
+      // Appearance offers 3 icons + "По цветовой схеме"
+      openSettings();
       fireEvent.click(screen.getByTestId("settings-tab-appearance"));
-      const logoButtons = document.querySelectorAll(".logo-picker-grid .logo-opt");
-      expect(logoButtons.length).toBe(3);
+      const icon = screen.getByTestId("logo-select");
+      expect(within(icon).getAllByRole("option")).toHaveLength(4);
 
       // Manual Obsidian choice survives switching theme to Index
-      fireEvent.click(screen.getByTestId("logo-opt-obsidian"));
+      fireEvent.change(icon, { target: { value: "obsidian" } });
       await waitFor(() => expect(document.documentElement.dataset.appIcon).toBe("obsidian"));
       fireEvent.click(screen.getByTestId("theme-opt-index"));
       await waitFor(() => expect(document.documentElement.dataset.theme).toBe("index"));
@@ -833,7 +793,7 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
     }
   });
 
-  it("closes narrow Agent subagents overlay when opening history and preserves full source/model title", async () => {
+  it("opens subagent history in a narrow window and preserves full source/model title", async () => {
     const longCliName = "Codex CLI — Очень Длинное Название Подключения Для Проверки Сжатия";
     const longModelId = "claude-sonnet-4-5-20250929-extended-thinking-enterprise-edition";
 
@@ -903,19 +863,16 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
       expect(agentTrigger.getAttribute("title")).toContain(longCliName);
       expect(agentTrigger.getAttribute("title")).toContain(longModelId);
 
-      // Open narrow overlay and click subagent -> opens history AND closes overlay so history is readable
-      fireEvent.click(screen.getByTestId("sidebar-subagents-btn"));
-      const panel = await screen.findByTestId("agent-subagents-panel");
+      fireEvent.click(screen.getByTestId("tool-subagents"));
+      const panel = await screen.findByTestId("panel-subagents");
       fireEvent.click(within(panel).getByTestId("agent-subagents-open-14"));
-
       await waitFor(() => expect(screen.getByText("История узкого оверлея #14")).toBeInTheDocument());
-      await waitFor(() => expect(screen.queryByTestId("agent-subagents-panel")).toBeNull());
 
       // Workbench compact trigger also preserves full source name & model ID in title
       fireEvent.click(screen.getByTestId("agent-child-back-btn"));
       await waitFor(() => expect(useRetrStore.getState().activeSessionId).toBe(1));
       fireEvent.click(screen.getByTestId("mode-tab-workbench"));
-      const wbTrigger = await screen.findByTestId("workbench-model-picker-trigger");
+      const wbTrigger = await screen.findByTestId("agent-model-picker-trigger");
       expect(wbTrigger.getAttribute("title")).toContain(longCliName);
       expect(wbTrigger.getAttribute("title")).toContain(longModelId);
     } finally {
