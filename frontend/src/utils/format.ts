@@ -28,11 +28,11 @@ export function formatSyncDone(files: number, entries: number, lang: PluralLang)
   if (lang === "ru") {
     const f = formatPlural(files, "ru", "файл", "файла", "файлов");
     const e = formatPlural(entries, "ru", "строка", "строки", "строк");
-    return `Sync завершён: ${f}, ${e}`;
+    return `Записано в игру: ${f}, ${e}`;
   }
   const f = formatPlural(files, "en", "file", "files", "files");
   const e = formatPlural(entries, "en", "string", "strings", "strings");
-  return `Sync complete: ${f}, ${e}`;
+  return `Written to the game: ${f}, ${e}`;
 }
 
 /** «russian» → «RU» для подписей рядом с процентом перевода. */

@@ -66,7 +66,6 @@ export interface Settings {
   subagent_allow_model_override?: boolean;
   session_titles?: boolean;
   session_title_slot?: ModelSlot;
-  onboarding_completed?: boolean;
   check_updates_on_start: boolean;
   update_channel?: UpdateChannel | null;
   skipped_update_version?: string | null;

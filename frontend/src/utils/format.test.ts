@@ -4,15 +4,15 @@ import { formatSyncDone } from "./format";
 
 describe("sync pluralization", () => {
   it("uses correct Russian plural forms", () => {
-    expect(formatSyncDone(1, 1, "ru")).toBe("Sync завершён: 1 файл, 1 строка");
-    expect(formatSyncDone(2, 3, "ru")).toBe("Sync завершён: 2 файла, 3 строки");
-    expect(formatSyncDone(5, 11, "ru")).toBe("Sync завершён: 5 файлов, 11 строк");
-    expect(formatSyncDone(21, 22, "ru")).toBe("Sync завершён: 21 файл, 22 строки");
+    expect(formatSyncDone(1, 1, "ru")).toBe("Записано в игру: 1 файл, 1 строка");
+    expect(formatSyncDone(2, 3, "ru")).toBe("Записано в игру: 2 файла, 3 строки");
+    expect(formatSyncDone(5, 11, "ru")).toBe("Записано в игру: 5 файлов, 11 строк");
+    expect(formatSyncDone(21, 22, "ru")).toBe("Записано в игру: 21 файл, 22 строки");
   });
 
   it("uses correct English plural forms", () => {
-    expect(formatSyncDone(1, 1, "en")).toBe("Sync complete: 1 file, 1 string");
-    expect(formatSyncDone(2, 5, "en")).toBe("Sync complete: 2 files, 5 strings");
+    expect(formatSyncDone(1, 1, "en")).toBe("Written to the game: 1 file, 1 string");
+    expect(formatSyncDone(2, 5, "en")).toBe("Written to the game: 2 files, 5 strings");
   });
 });
 

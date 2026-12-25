@@ -282,7 +282,7 @@ function formatSkippedEntriesSummary(skipped: ExportSkippedEntry[]): string {
     )
     .join("; ");
   const more = skipped.length > 3 ? ` и ещё ${skipped.length - 3}` : "";
-  return `Пропущено реплик при Sync: ${skipped.length} (${preview}${more}). Файл остался несинхронизированным.`;
+  return `Не записано реплик: ${skipped.length} (${preview}${more}). Их перевод сохранён в проекте.`;
 }
 
 function previewPaths(paths: string[]): string {
@@ -302,7 +302,7 @@ function formatFailedFilesSummary(failed: ExportFailedFile[]): string {
   if (other.length > 0) {
     parts.push(`ошибка записи: ${previewPaths(other.map((f) => `${f.rel_tl_path} (${f.message})`))}`);
   }
-  return `Не синхронизировано файлов: ${failed.length} (${parts.join("; ")}).`;
+  return `Не записано файлов: ${failed.length} (${parts.join("; ")}).`;
 }
 
 function formatEncodingErrors(paths: string[]): string {
@@ -1878,7 +1878,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   exportTlDetailed: async (forceOverwriteExternal = false): Promise<ExportTlOutcome> => {
     const projKey = makeProjectKey(get().project);
     if (!projKey) {
-      return { status: "error", message: "Нет активного проекта для синхронизации." };
+      return { status: "error", message: "Сначала откройте проект." };
     }
     const flushed = await get().flushAllDrafts();
     if (!flushed) {
@@ -1888,12 +1888,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       };
     }
     if (makeProjectKey(get().project) !== projKey) {
-      return { status: "error", message: "Активный проект изменился во время синхронизации." };
+      return { status: "error", message: "Во время записи открыли другой проект." };
     }
     try {
       const res = await api.retrExportTl(forceOverwriteExternal);
       if (makeProjectKey(get().project) !== projKey) {
-        return { status: "error", message: "Активный проект изменился во время синхронизации." };
+        return { status: "error", message: "Во время записи открыли другой проект." };
       }
       const skipped = res.report.skipped_entries ?? [];
       const failed = res.report.failed_files ?? [];
@@ -1946,7 +1946,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         return { status: "skipped", message: problems, skippedEntries: skipped };
       }
       if (countDirtyManualDrafts(get()) > 0 || get().pendingDraftSavesCount > 0) {
-        const msg = "Во время синхронизации появились новые несохранённые правки — повторите Sync.";
+        const msg = "Во время записи появились новые правки. Запишите в игру ещё раз.";
         useUiStore.getState().pushToast("warning", msg);
         return { status: "draft_error", message: msg };
       }

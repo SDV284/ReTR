@@ -433,7 +433,7 @@ impl ProjectDb {
         )?;
 
         let label = if by_agent {
-            "Agent: обновлены правила стиля".to_string()
+            "Агент обновил правила стиля".to_string()
         } else {
             "Обновлены правила стиля".to_string()
         };
@@ -974,7 +974,7 @@ impl ProjectDb {
             && all_glossary_keys.is_empty()
         {
             if by_agent {
-                "Agent: обновлены правила стиля".to_string()
+                "Агент обновил правила стиля".to_string()
             } else {
                 "Обновлены правила стиля".to_string()
             }

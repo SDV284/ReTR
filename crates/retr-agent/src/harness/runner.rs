@@ -437,7 +437,7 @@ impl ExternalHarnessRunner {
                     }
                 }
                 if !ctx_lines.is_empty() {
-                    full_prompt.push_str("\n\n[Прикреплённый контекст из Workbench]\n");
+                    full_prompt.push_str("\n\n[Прикреплённая реплика из Редактора]\n");
                     full_prompt.push_str(&ctx_lines.join("\n"));
                 }
             }

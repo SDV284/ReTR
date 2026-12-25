@@ -416,7 +416,7 @@ impl BuiltinApiDriver {
                 }
                 if !ctx_lines.is_empty() {
                     if let Some(LlmMessage::User { content }) = msgs.last_mut() {
-                        content.push_str("\n\n[Прикреплённый контекст из Workbench]\n");
+                        content.push_str("\n\n[Прикреплённая реплика из Редактора]\n");
                         content.push_str(&ctx_lines.join("\n"));
                     }
                 }
