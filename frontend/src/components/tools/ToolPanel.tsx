@@ -1,4 +1,5 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useRef } from "react";
+import { useSlidingMark } from "../../motion/motion";
 import { type AgentTool, type EditorTool, useRetrStore } from "../../store/retr";
 import { partitionSubagents, SubagentsList } from "../agent/SubagentsList";
 import {
@@ -84,6 +85,8 @@ function ToolPanel<T extends ToolId>({
   const shown = bibleOpen ? null : tool;
   const marked = bibleOpen ? "bible" : tool;
   const current = shown && TOOLS[shown];
+  const rail = useRef<HTMLElement>(null);
+  useSlidingMark(rail, '[aria-expanded="true"]', marked, { axis: "y", pseudo: "::before" });
   const press = async (id: T) => {
     if (!bibleOpen) return onChange(tool === id ? null : id);
     if (await leaveBible()) onChange(id);
@@ -122,10 +125,10 @@ function ToolPanel<T extends ToolId>({
               <IconClose size={14} />
             </button>
           </header>
-          <div className="tool-body">{current.panel()}</div>
+          <div className="tool-body" key={shown}>{current.panel()}</div>
         </aside>
       )}
-      <nav className="tool-rail" aria-label="Инструменты">
+      <nav ref={rail} className="tool-rail" aria-label="Инструменты">
         {tools.map((id) => (
           <button
             key={id}

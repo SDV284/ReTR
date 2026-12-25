@@ -1,4 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useRef } from "react";
+import { useSlidingMark } from "../../motion/motion";
 import { countDirtyManualDrafts, isStartScreenVisible, useRetrStore } from "../../store/retr";
 import { useUpdateStore } from "../../updates";
 import { Wordmark } from "../brand/Wordmark";
@@ -47,6 +49,8 @@ export function TitleBar() {
   const hasUnsyncedWork = dirtyCount > 0 || unsavedDraftsCount > 0 || pendingDraftSavesCount > 0;
 
   const screen = atStart ? "home" : uiMode;
+  const tabs = useRef<HTMLElement>(null);
+  useSlidingMark(tabs, "[aria-current]", screen);
   const openWork = (mode: "agent" | "workbench") => {
     if (mode === "agent" && !project) {
       enterWithoutProject();
@@ -88,7 +92,7 @@ export function TitleBar() {
         )}
       </div>
 
-      <nav className="tb-screens" aria-label="Экраны">
+      <nav ref={tabs} className="tb-screens" aria-label="Экраны">
         <button
           type="button"
           className="tb-screen"

@@ -18,6 +18,7 @@ import { HomePage } from "./components/home/HomePage";
 import { TitleBar } from "./components/shell/TitleBar";
 import { AgentTools, EditorTools } from "./components/tools/ToolPanel";
 import { useHotkeys } from "./hooks/useHotkeys";
+import { useScreenMotion } from "./motion/useScreenMotion";
 import {
   countDirtyManualDrafts,
   isStartScreenVisible,
@@ -39,6 +40,18 @@ export default function App() {
   const toolsHidden = useRetrStore((s) => s.toolsHidden);
   const atStart = useRetrStore(isStartScreenVisible);
   const hasWorkspace = useRetrStore((s) => Boolean(s.project) || s.startScreenMode === "closed");
+  const tools = useRetrStore((s) =>
+    s.toolsHidden || s.bibleDrawerOpen
+      ? `none-${s.toolsHidden}`
+      : `${s.uiMode === "agent" ? s.agentTool : s.editorTool}`,
+  );
+  const shellRef = useRef<HTMLDivElement>(null);
+  useScreenMotion(
+    shellRef,
+    atStart ? "home" : uiMode,
+    bibleOpen ? "bible" : batchOpen && uiMode === "agent" ? "batch" : "main",
+    tools,
+  );
   const workspaceRef = useRef<HTMLDivElement>(null);
   const exitDialogOpenRef = useRef(false);
 
@@ -246,7 +259,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="retr-shell">
+    <div className="retr-shell" ref={shellRef}>
       <TitleBar />
       <div className="retr-body">
         {hasWorkspace && (

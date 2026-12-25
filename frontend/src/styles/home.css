@@ -110,11 +110,18 @@
 }
 
 .home-nav button[aria-current] {
+  position: relative;
   padding-left: 14px;
-  background:
-    linear-gradient(var(--text), var(--text)) 0 0 / 2px 100% no-repeat,
-    var(--s-cont);
+  background: var(--s-cont);
   color: var(--text);
+}
+
+.home-nav button[aria-current]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--text);
 }
 
 .home-nav svg,

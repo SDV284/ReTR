@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/ipc";
+import { useSlidingMark } from "../../motion/motion";
 import { useRetrStore } from "../../store/retr";
 import { useUiStore } from "../../store/ui";
 import { IconCollapse, IconSearch } from "../common/Icons";
@@ -31,6 +32,8 @@ export function BiblePage() {
   const cancelTurn = useRetrStore((s) => s.cancelAgentTurn);
   const d = useBibleDrafts();
   const page = useRef<HTMLElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  useSlidingMark(tabs, '[aria-selected="true"]', d.tab);
 
   const collapse = async () => {
     if (!(await leaveBible())) return;
@@ -70,7 +73,7 @@ export function BiblePage() {
         <small>{project?.name}</small>
       </header>
       <div className="bible-bar">
-        <div className="tool-tabs" role="tablist" aria-label="Разделы Библии">
+        <div ref={tabs} className="tool-tabs" role="tablist" aria-label="Разделы Библии">
           {TABS.map((t) => (
             <button
               key={t.id}

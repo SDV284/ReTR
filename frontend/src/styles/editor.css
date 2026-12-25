@@ -358,7 +358,19 @@
   font-size: inherit;
 }
 
-.filters > [aria-pressed="true"],
+.filters > [aria-pressed="true"] {
+  position: relative;
+  color: var(--text);
+}
+
+.filters > [aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--text);
+}
+
 .filters .menu-trigger:has([data-active]) {
   background: linear-gradient(var(--text), var(--text)) 0 100% / 100% 2px no-repeat;
   color: var(--text);

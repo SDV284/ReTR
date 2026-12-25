@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listenFolderDrag } from "../../api/dragDrop";
 import { api } from "../../api/ipc";
 import type { AboutOk, HarnessKind } from "../../api/types";
+import { playIntro } from "../../motion/intro";
+import { useSlidingMark } from "../../motion/motion";
 import { type SettingsTab, useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
 import { normalizeTheme } from "../../theme";
@@ -53,6 +55,14 @@ export function HomePage() {
   const section: Section = settingsOpen ? settingsTab : "start";
   const status = useSectionStatus();
 
+  const root = useRef<HTMLElement>(null);
+  const nav = useRef<HTMLElement>(null);
+  useSlidingMark(nav, "[aria-current]", section, { axis: "y", pseudo: "::before" });
+  const ready = settings !== null;
+  useLayoutEffect(() => {
+    if (ready) playIntro(root.current);
+  }, [ready]);
+
   const [about, setAbout] = useState<AboutOk | null>(null);
   const [intent, setIntent] = useState<ConnectionsIntent | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -88,7 +98,7 @@ export function HomePage() {
   };
 
   return (
-    <main className="home" data-testid="start-page">
+    <main ref={root} className="home" data-testid="start-page">
       <div className="home-side">
         <div className="home-logo">
           <i />
@@ -98,7 +108,7 @@ export function HomePage() {
           <Wordmark />
         </div>
         <p className="home-tagline">Среда перевода визуальных новелл</p>
-        <nav className="home-nav" aria-label="Разделы">
+        <nav ref={nav} className="home-nav" aria-label="Разделы">
           {SECTIONS.map(({ id, title, icon }) => (
             <button
               key={id}

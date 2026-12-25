@@ -1,6 +1,8 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EntryRow as Entry, LineProgress } from "../../api/types";
+import { useSlidingMark } from "../../motion/motion";
+import { useListMotion } from "../../motion/useListMotion";
 import {
   type EntriesScopeSnapshot,
   type FilterPreset,
@@ -12,7 +14,7 @@ import { useUiStore } from "../../store/ui";
 import { formatPlural } from "../../utils/format";
 import { speakerLabel } from "../../utils/speaker";
 import { IconChevronDown, IconClose, IconSearch } from "../common/Icons";
-import { ActionMenu, ErrorStrip } from "../common/parts";
+import { ActionMenu, ErrorStrip, Rolling } from "../common/parts";
 import { approveEntry, keepAsDraft } from "./entryActions";
 import { EntryRow } from "./EntryRow";
 import { LabelRuler } from "./LabelRuler";
@@ -158,9 +160,11 @@ function Filters() {
   });
   const active = (id: FilterPreset) => !searching && preset === id;
   const more = MORE_FILTERS.find((f) => active(f.id));
+  const root = useRef<HTMLDivElement>(null);
+  useSlidingMark(root, ':scope > [aria-pressed="true"]', searching ? null : preset);
 
   return (
-    <div className="filters" role="group" aria-label="Фильтр">
+    <div ref={root} className="filters" role="group" aria-label="Фильтр">
       <button
         type="button"
         aria-pressed={active("all")}
@@ -179,7 +183,7 @@ function Filters() {
         >
           <i className={`state-mark ${f.mark}`} />
           {f.label}
-          {progress && <small>{f.count(progress)}</small>}
+          {progress && <small><Rolling value={f.count(progress)} /></small>}
         </button>
       ))}
       <ActionMenu
@@ -311,6 +315,16 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
     overscan: 12,
   });
 
+  const s = scope.loadedScope;
+  useListMotion(
+    listRef,
+    virtualizer,
+    entries,
+    selectedId,
+    s
+      ? [s.projectKey, s.fileId, String(s.sceneLabel), s.filterPreset, s.searchQuery].join("\n")
+      : "",
+  );
   useSelection(scope.synced ? scope.loadedScope : null, virtualizer.scrollToIndex);
 
   // Ушли с реплики: набранный текст сохраняется, даже если поле уже исчезло.
@@ -455,7 +469,8 @@ function useSelection(
     scope: null,
   });
 
-  useEffect(() => {
+  // До показа кадра: иначе список на миг виден на старом месте.
+  useLayoutEffect(() => {
     if (!scope || entries.length === 0) return;
     const sameScope = sameEntriesScope(last.current.scope, scope);
     const index = entries.findIndex((e) => e.id === selectedId);

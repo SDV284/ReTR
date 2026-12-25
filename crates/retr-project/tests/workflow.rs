@@ -1772,6 +1772,16 @@ translate russian a_5:\n\n    # m \"Five\"\n    m \"Пять\"\n";
             assert_eq!(sum(scene.progress), scene.total_entries);
         }
     }
+    // Исчезнувшая из игры реплика говорящему не засчитывается.
+    let spoken: usize = db.speaker_counts().unwrap().values().sum();
+    let tagged = db
+        .query_entries(&EntryFilter::default())
+        .unwrap()
+        .iter()
+        .filter(|e| e.speaker_tag.is_some() && !e.missing_on_disk)
+        .count();
+    assert_eq!(spoken, tagged);
+    assert!(db.speaker_counts().unwrap()["m"] >= 4);
     drop(db);
     std::fs::remove_dir_all(&dir).ok();
 }

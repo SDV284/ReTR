@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSlidingMark } from "../../motion/motion";
 import { useRetrStore } from "../../store/retr";
 import { MarkdownMessage } from "../agent/MarkdownMessage";
 import { SwitchRow } from "../common/parts";
@@ -20,6 +21,8 @@ export function BiblePanel() {
   const buildBible = useRetrStore((s) => s.buildBibleWithAgent);
   const [tab, setTab] = useState<Tab>("characters");
   const [openTag, setOpenTag] = useState<string | null>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  useSlidingMark(tabs, '[aria-selected="true"]', tab);
   // В «Редакторе» раскрыт тот, кто говорит в выбранной реплике.
   const speaker = useRetrStore((s) =>
     s.uiMode === "workbench"
@@ -56,7 +59,7 @@ export function BiblePanel() {
 
   return (
     <>
-      <div className="tool-tabs" role="tablist" aria-label="Разделы Библии">
+      <div ref={tabs} className="tool-tabs" role="tablist" aria-label="Разделы Библии">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -70,6 +73,7 @@ export function BiblePanel() {
         ))}
       </div>
 
+      <div className="tab-content" key={tab}>
       {tab === "characters" &&
         (bible.characters.length === 0 ? (
           <p className="tool-note">Персонажей пока нет.</p>
@@ -134,6 +138,7 @@ export function BiblePanel() {
         ) : (
           <p className="tool-note">Правил пока нет.</p>
         ))}
+      </div>
 
       <SwitchRow
         title="Агент может дополнять"

@@ -21,6 +21,19 @@ export function ProgressBar({ progress }: { progress: LineProgress }) {
   );
 }
 
+/** Число, которое при смене прокручивается вверх или вниз. */
+export function Rolling({ value }: { value: number }) {
+  const [shown, setShown] = useState({ value, dir: "" });
+  if (shown.value !== value) {
+    setShown({ value, dir: value > shown.value ? "is-up" : "is-down" });
+  }
+  return (
+    <span key={value} className={`rolling ${shown.dir}`}>
+      {value}
+    </span>
+  );
+}
+
 /** Полоса идущей работы. Без `percent` показывает, что работа идёт, но объём неизвестен. */
 export function WorkBar({ percent, label }: { percent: number | null; label: string }) {
   return (

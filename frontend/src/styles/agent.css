@@ -1431,6 +1431,9 @@ button.decision-row:hover {
 }
 
 .tool-rail {
+  position: relative;
+  z-index: 1;
+  background: var(--s-base);
   width: 74px;
   flex: none;
   display: flex;
@@ -1500,6 +1503,7 @@ button.decision-row:hover {
 }
 
 .tool-tabs button {
+  position: relative;
   margin-bottom: -1px;
   padding: 4px 0 8px;
   border: 0;
@@ -1514,8 +1518,12 @@ button.decision-row:hover {
   color: var(--text);
 }
 
-.tool-tabs [aria-selected="true"] {
-  background: linear-gradient(var(--text), var(--text)) 0 100% / 100% 2px no-repeat;
+.tool-tabs [aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--text);
 }
 
 .person,

@@ -170,6 +170,43 @@ describe("EditorView", () => {
     await waitFor(() => expect(selected()).toBe(3));
   });
 
+  it("marks the decision on the axis only when animations are on", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const stub = { onfinish: null, oncancel: null, cancel: vi.fn(), playState: "finished" };
+    HTMLElement.prototype.animate = vi.fn(() => stub as unknown as Animation);
+    const row = (id: number) => document.querySelector(`[data-entry-id="${id}"]`);
+    const decide = (id: number, review_status: "approved" | "draft") =>
+      act(async () =>
+        useRetrStore.setState((s) => ({
+          entries: s.entries.map((e) =>
+            e.id === id ? { ...e, review_status, pending_staged: [] } : e,
+          ),
+        })),
+      );
+    try {
+      document.documentElement.dataset.motion = "on";
+      openEditor([1, 2, 3].map((id) => entry(id, { pending_staged: [proposal(10 + id, "П")] })));
+      render(<EditorView />);
+      await waitFor(() => expect(selected()).toBe(1));
+      expect(document.querySelector("[data-change]")).toBeNull();
+      await decide(1, "approved");
+      expect(row(1)).toHaveAttribute("data-change", "approve");
+      // Выбрали следующую: строка перерисована обычной, а движение на ней продолжается.
+      await act(async () => useRetrStore.setState({ selectedEntryId: 2 }));
+      expect(row(1)).toHaveAttribute("data-change", "approve");
+      await decide(2, "draft");
+      expect(row(2)).toHaveAttribute("data-change", "settle");
+
+      document.documentElement.dataset.motion = "off";
+      await decide(3, "approved");
+      expect(row(3)).not.toHaveAttribute("data-change");
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
+      delete document.documentElement.dataset.motion;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("never hides typed text behind a proposal", async () => {
     openEditor([
       entry(1, {

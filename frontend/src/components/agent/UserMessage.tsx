@@ -29,7 +29,7 @@ export function UserMessage({ message, editable }: { message: ChatMessageRow; ed
 
   if (!rewind) {
     return (
-      <div className="user-msg">
+      <div className={`user-msg ${message.id < 0 ? "is-sent" : ""}`}>
         <p>{message.content}</p>
         {editable && message.id > 0 && (
           <div className="user-msg-actions">
