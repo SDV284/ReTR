@@ -154,6 +154,10 @@ pub struct Settings {
     pub ui_animations: bool,
     /// Плотность интерфейса: `"comfortable"` (по умолчанию) или `"compact"`.
     pub ui_density: String,
+    /// Оригинал в «Редакторе»: `axis` прижат к оси, `left` по левому краю.
+    pub editor_original: String,
+    /// Где ось, когда оригинал по левому краю: `left` или `middle`.
+    pub editor_axis: String,
     /// Вариант значка приложения: `"auto"` (по теме) или `"carbon"` / `"index"` / `"obsidian"`.
     /// Старые значения `"d1"`..`"d6"` трактуются как `"auto"`.
     pub logo_variant: String,
@@ -219,6 +223,8 @@ impl Default for Settings {
             theme: "carbon".into(),
             ui_animations: true,
             ui_density: "comfortable".into(),
+            editor_original: "axis".into(),
+            editor_axis: "left".into(),
             logo_variant: "auto".into(),
             ui_language: "system".into(),
             agent_max_tool_turns: 200,

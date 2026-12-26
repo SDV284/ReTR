@@ -10,6 +10,7 @@ import {
   sameEntriesScope,
   useRetrStore,
 } from "../../store/retr";
+import { useSettingsStore } from "../../store/settings";
 import { useUiStore } from "../../store/ui";
 import { formatPlural } from "../../utils/format";
 import { speakerLabel, speakerOriginal } from "../../utils/speaker";
@@ -322,6 +323,14 @@ function SkippedOnExport() {
   );
 }
 
+/** Вид списка из раздела «Интерфейс». Обычный: ось посередине, оригинал прижат к ней. */
+function useLayoutClass(): string {
+  return useSettingsStore(({ settings }) => {
+    if (settings?.editor_original !== "left") return "";
+    return settings.editor_axis === "middle" ? "is-left-text" : "is-axis-left";
+  });
+}
+
 function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
   const entries = useRetrStore((s) => s.entries);
   const characters = useRetrStore((s) => s.bible?.characters);
@@ -334,6 +343,7 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
   const narrowed = useRetrStore((s) => s.filterPreset !== "all" || s.searchQuery.trim() !== "");
   // В отборе «Пустые» пропуском была бы каждая строка.
   const onlyEmpty = useRetrStore((s) => s.filterPreset === "untranslated");
+  const layout = useLayoutClass();
   const rare = gapsAreRare(useScopeProgress()) && !onlyEmpty;
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -441,7 +451,7 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
   }
 
   return (
-    <div className={`list-wrap ${rare ? "is-rare" : ""}`}>
+    <div className={`list-wrap ${layout} ${rare ? "is-rare" : ""}`}>
       <div
         ref={listRef}
         className="editor-list"

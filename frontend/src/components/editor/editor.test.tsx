@@ -9,6 +9,7 @@ import type {
   StagedEditRow,
 } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
+import { useSettingsStore } from "../../store/settings";
 import { EditorView } from "./EditorView";
 import { LabelRuler } from "./LabelRuler";
 
@@ -189,6 +190,23 @@ describe("EditorView", () => {
     }
     act(() => useRetrStore.setState((s) => ({ entries: s.entries.filter((e) => e.current_text) })));
     expect(screen.queryByRole("button", { name: "К следующей пустой" })).toBeNull();
+  });
+
+  it("lays the list out as chosen in the settings", async () => {
+    openEditor([entry(1)]);
+    const { container } = render(<EditorView />);
+    await waitFor(() => expect(selected()).toBe(1));
+    const wrap = container.querySelector(".list-wrap")!;
+    const choose = (over: object) =>
+      act(() => useSettingsStore.setState({ settings: over as never }));
+    expect(wrap).not.toHaveClass("is-axis-left");
+    choose({ editor_original: "left", editor_axis: "left" });
+    expect(wrap).toHaveClass("is-axis-left");
+    choose({ editor_original: "left", editor_axis: "middle" });
+    expect(wrap).toHaveClass("is-left-text");
+    choose({ editor_original: "axis", editor_axis: "left" });
+    expect(wrap.className.trim()).toBe("list-wrap");
+    choose(null as never);
   });
 
   it("shows the whole translated name and the original one", async () => {

@@ -15,6 +15,7 @@ export const THEME_NAMES: Record<Theme, string> = {
 export function AppearanceSection({ settings }: { settings: Settings }) {
   const setPatch = useSettingsStore((s) => s.setPatch);
   const selected = normalizeTheme(settings.theme);
+  const leftOriginal = settings.editor_original === "left";
   return (
     <>
       <h1>Интерфейс</h1>
@@ -47,6 +48,32 @@ export function AppearanceSection({ settings }: { settings: Settings }) {
           testId={(id) => `density-opt-${id}`}
         />
       </Row>
+      <Row title="Оригинал в «Редакторе»">
+        <Segmented
+          label="Оригинал в «Редакторе»"
+          options={[
+            { id: "axis", label: "К оси" },
+            { id: "left", label: "По левому краю" },
+          ]}
+          value={leftOriginal ? "left" : "axis"}
+          onChange={(id) => void setPatch({ editor_original: id })}
+          testId={(id) => `editor-original-${id}`}
+        />
+      </Row>
+      {leftOriginal && (
+        <Row title="Ось в «Редакторе»">
+          <Segmented
+            label="Ось в «Редакторе»"
+            options={[
+              { id: "left", label: "Слева" },
+              { id: "middle", label: "Посередине" },
+            ]}
+            value={settings.editor_axis === "middle" ? "middle" : "left"}
+            onChange={(id) => void setPatch({ editor_axis: id })}
+            testId={(id) => `editor-axis-${id}`}
+          />
+        </Row>
+      )}
       <SwitchRow
         title="Анимации"
         checked={settings.ui_animations !== false}

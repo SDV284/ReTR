@@ -398,6 +398,10 @@
 }
 
 .editor-list {
+  --who: clamp(84px, 14cqw, 120px);
+  --axis-col: 46px;
+  /* Где проходит ось внутри своей колонки. */
+  --axis-x: 50%;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -440,9 +444,36 @@
   --axis: var(--outline-strong);
   position: relative;
   display: grid;
-  grid-template-columns: clamp(84px, 14cqw, 120px) minmax(0, 1fr) var(--axis-col, 46px) minmax(0, 1.08fr);
+  grid-template-areas: "who original axis text";
+  grid-template-columns: var(--who) minmax(0, 1fr) var(--axis-col) minmax(0, 1.08fr);
   padding: 0 var(--px);
   cursor: default;
+}
+
+.line.is-selected {
+  grid-template-areas:
+    "who original axis text"
+    "more more axis act"
+    "ask ask ask ask";
+}
+
+.line-who,
+.is-direction > span:first-child {
+  grid-area: who;
+}
+
+.line-original,
+.is-direction > code:first-of-type {
+  grid-area: original;
+}
+
+.line-axis {
+  grid-area: axis;
+}
+
+.line-text,
+.is-direction > code:last-of-type {
+  grid-area: text;
 }
 
 .line.is-approved {
@@ -466,7 +497,7 @@
   > .line:first-child:not(.is-selected)
   > :not(.line-axis) {
   background: linear-gradient(var(--line-top, var(--outline)), var(--line-top, var(--outline))) 0 0 /
-    100% 1px no-repeat;
+    var(--line-width, 100%) 1px no-repeat;
 }
 
 .line:not(.is-selected, .is-direction):hover {
@@ -534,7 +565,7 @@
   top: 0;
   /* Заход в следующую строку закрывает щели при масштабе 125–150%. */
   bottom: -1px;
-  left: calc(50% - 1px);
+  left: calc(var(--axis-x) - 1px);
   width: 2px;
   background: var(--axis);
 }
@@ -547,7 +578,7 @@
 .line-axis .state-mark {
   position: absolute;
   top: 14px;
-  left: calc(50% - 6px);
+  left: calc(var(--axis-x) - 6px);
   z-index: 1;
   width: 12px;
   height: 12px;
@@ -598,7 +629,7 @@
 .axis-notch {
   position: absolute;
   top: 17px;
-  left: calc(50% - 6px);
+  left: calc(var(--axis-x) - 6px);
   width: 12px;
   height: 2px;
   background: var(--mark);
@@ -716,19 +747,13 @@
   color: var(--text-dim);
 }
 
-.line.is-selected .line-axis {
-  grid-row: 1 / 3;
-  grid-column: 3;
-}
-
 .line.is-selected .line-text {
-  grid-column: 4;
   padding-right: 4px;
 }
 
 .line.is-selected .state-mark {
   top: 22px;
-  left: calc(50% - 7px);
+  left: calc(var(--axis-x) - 7px);
   width: 14px;
   height: 14px;
 }
@@ -741,13 +766,12 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  grid-row: 2;
-  grid-column: 4;
+  grid-area: act;
   padding: 13px 0 17px;
 }
 
 .line-actions.is-left {
-  grid-column: 1 / 3;
+  grid-area: more;
   justify-content: flex-end;
 }
 
@@ -834,8 +858,7 @@
 }
 
 .ask-ai {
-  grid-row: 3;
-  grid-column: 1 / -1;
+  grid-area: ask;
   padding: 12px 0 14px;
   border-top: 1px solid var(--outline);
 }
@@ -1030,6 +1053,60 @@
   border-color: var(--text);
 }
 
+/* ── Оригинал по левому краю. Вид выбирают на «Главной» в разделе «Интерфейс» ── */
+
+.is-left-text .line-original,
+.is-left-text .is-direction > code:first-of-type,
+.is-axis-left .line-original,
+.is-axis-left .is-direction > code:first-of-type {
+  text-align: left;
+}
+
+.is-axis-left .editor-list {
+  --axis-col: 30px;
+  --axis-x: 6px;
+}
+
+.is-axis-left .line {
+  grid-template-areas: "who axis original text";
+  grid-template-columns: var(--who) var(--axis-col) minmax(0, 1fr) minmax(0, 1.08fr);
+}
+
+/* Границу колонок без оси держат отступ и разрыв разделителя. */
+.is-axis-left .line > .line-original,
+.is-axis-left .is-direction > code:first-of-type {
+  --line-width: calc(100% - 28px);
+  padding-right: 28px;
+}
+
+/* Кнопки встают под оригинал: «⋯» и текст без рамки ровно по его краю. */
+@container (min-width: 560.1px) {
+  .is-left-text .line.is-selected {
+    grid-template-areas:
+      "who original axis text"
+      ". more axis act"
+      "ask ask ask ask";
+  }
+
+  .is-axis-left .line.is-selected {
+    grid-template-areas:
+      "who axis original text"
+      ". axis more act"
+      ". axis ask ask";
+  }
+
+  :is(.is-left-text, .is-axis-left) .line-actions.is-left {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    margin-left: -7px;
+  }
+
+  /* Левые кнопки могут занять две строки, главная остаётся вровень с первой. */
+  :is(.is-left-text, .is-axis-left) .line-actions {
+    align-self: start;
+  }
+}
+
 @media (max-width: 1080px) {
   .editor {
     --px: 14px;
@@ -1049,7 +1126,7 @@
     font-size: 12.5px;
   }
 
-  .line {
+  .editor-list {
     --axis-col: 38px;
   }
 
@@ -1076,24 +1153,86 @@
   }
 
   /* Кнопки встают под текст на всю ширину, главное действие первым. */
-  .line.is-selected .line-axis {
-    grid-row: 1;
+  .line.is-selected {
+    grid-template-areas:
+      "who original axis text"
+      "act act act act"
+      "more more more more"
+      "ask ask ask ask";
   }
 
-  .line-actions,
-  .line-actions.is-left {
-    grid-column: 1 / -1;
+  .is-axis-left .line.is-selected {
+    grid-template-areas:
+      "who axis original text"
+      "act act act act"
+      "more more more more"
+      "ask ask ask ask";
+  }
+
+  .line-actions {
     justify-content: flex-end;
     padding: 12px 0 0;
   }
 
   .line-actions.is-left {
-    grid-row: 3;
     padding: 5px 0 14px;
   }
+}
 
-  .ask-ai {
-    grid-row: 4;
+/* Двум колонкам тесно: перевод встаёт под оригинал, ось между именем и текстом. */
+@container (max-width: 460px) {
+  .list-wrap .editor-list {
+    --who: 84px;
+    --axis-col: 28px;
+    --axis-x: 6px;
+  }
+
+  .list-wrap .line {
+    grid-template-areas:
+      "who axis original"
+      "who axis text";
+    grid-template-columns: var(--who) var(--axis-col) minmax(0, 1fr);
+  }
+
+  .list-wrap .line.is-selected {
+    grid-template-areas:
+      "who axis original"
+      "who axis text"
+      ". axis act"
+      ". axis more"
+      ". axis ask";
+  }
+
+  .list-wrap .line > .line-original,
+  .list-wrap .is-direction > code:first-of-type {
+    --line-width: 100%;
+    padding-right: 0;
+    text-align: left;
+  }
+
+  .list-wrap .line > .line-text,
+  .list-wrap .is-direction > code:last-of-type {
+    --line-width: 0;
+    padding-top: 0;
+  }
+
+  .list-wrap .line:not(.is-selected) > .line-original {
+    padding-bottom: 2px;
+    color: var(--text-dim);
+  }
+
+  .list-wrap .line.is-selected > .line-text {
+    padding-top: 10px;
+  }
+
+  .line-actions,
+  .line-actions.is-left {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .line-actions.is-left {
+    margin-left: -7px;
   }
 }
 

@@ -56,6 +56,10 @@ export interface Settings {
   theme: string;
   ui_animations?: boolean;
   ui_density?: string;
+  /** `axis`: оригинал прижат к оси, `left`: по левому краю. */
+  editor_original?: string;
+  /** Где ось при оригинале по левому краю: `left` или `middle`. */
+  editor_axis?: string;
   logo_variant: string;
   ui_language: string;
   agent_max_tool_turns?: number;
