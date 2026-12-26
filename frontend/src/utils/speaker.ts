@@ -13,3 +13,13 @@ export function speakerLabel(
   if (entry.block_kind === "choice") return "Выбор";
   return entry.block_kind === "string" ? "Интерфейс" : "Рассказчик";
 }
+
+/** Имя в оригинале, если в списке показан перевод имени. */
+export function speakerOriginal(
+  tag: string | null,
+  characters: ReadonlyArray<CharacterCard> | undefined,
+): string {
+  const card = tag ? characters?.find((c) => c.tag === tag) : undefined;
+  const { original_name = "", translated_name = "" } = card ?? {};
+  return translated_name && original_name !== translated_name ? (original_name ?? "") : "";
+}

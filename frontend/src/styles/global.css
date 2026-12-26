@@ -35,6 +35,8 @@
   --primary-solid-text: #160d08;
   --tertiary: #a9bdf5;
   --warning: #edbd73;
+  /* Пропущенная реплика в почти готовом файле. */
+  --gap: #f2699c;
   color-scheme: dark;
 }
 
@@ -60,6 +62,7 @@
   --primary-solid-text: #06121e;
   --tertiary: #c0aee8;
   --warning: #d6b06a;
+  --gap: #e07ba4;
   color-scheme: dark;
 }
 
@@ -85,6 +88,7 @@
   --primary-solid-text: #fff;
   --tertiary: #0b6a62;
   --warning: #8a5000;
+  --gap: #c0265f;
   color-scheme: light;
 }
 

@@ -390,8 +390,16 @@
 
 /* ── Реплики вдоль оси ── */
 
+.list-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .editor-list {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   outline-offset: -2px;
@@ -432,7 +440,7 @@
   --axis: var(--outline-strong);
   position: relative;
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) 46px minmax(0, 1.08fr);
+  grid-template-columns: clamp(84px, 14cqw, 120px) minmax(0, 1fr) var(--axis-col, 46px) minmax(0, 1.08fr);
   padding: 0 var(--px);
   cursor: default;
 }
@@ -450,7 +458,15 @@
 }
 
 .line > :not(.line-axis, .line-actions, .ask-ai) {
-  padding: 9px 0 10px;
+  padding: 10px 0 9px;
+}
+
+/* Линия между репликами прервана у оси, чтобы ось осталась главной вертикалью. */
+.editor-item:not([data-index="0"], .after-selected)
+  > .line:first-child:not(.is-selected)
+  > :not(.line-axis) {
+  background: linear-gradient(var(--line-top, var(--outline)), var(--line-top, var(--outline))) 0 0 /
+    100% 1px no-repeat;
 }
 
 .line:not(.is-selected, .is-direction):hover {
@@ -458,10 +474,29 @@
 }
 
 .line-who {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-dim);
+  color: var(--text-var);
   font-size: 13px;
+  line-height: 20px;
+}
+
+.line:not(.is-selected) > .line-who {
+  padding-right: 8px;
+}
+
+.who-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.line-who small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
 }
 
 .line-original {
@@ -497,9 +532,10 @@
   content: "";
   position: absolute;
   top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 1px;
+  /* Заход в следующую строку закрывает щели при масштабе 125–150%. */
+  bottom: -1px;
+  left: calc(50% - 1px);
+  width: 2px;
   background: var(--axis);
 }
 
@@ -508,27 +544,13 @@
   background: repeating-linear-gradient(var(--outline-strong) 0 3px, transparent 3px 7px);
 }
 
-.line-axis::after {
-  content: "";
-  position: absolute;
-  top: 19px;
-  right: 6px;
-  left: calc(50% + 6px);
-  height: 1px;
-  background: var(--axis);
-  opacity: 0.55;
-}
-
-.line.is-empty .line-axis::after,
-.line.is-direction .line-axis::after {
-  display: none;
-}
-
 .line-axis .state-mark {
   position: absolute;
   top: 14px;
-  left: calc(50% - 5px);
+  left: calc(50% - 6px);
   z-index: 1;
+  width: 12px;
+  height: 12px;
 }
 
 .line-axis .state-mark:not(.is-approved) {
@@ -558,8 +580,9 @@
   color: var(--text-dim);
 }
 
+/* Ремарка относится к реплике под ней, поэтому прижата к ней. */
 .line.is-direction > :not(.line-axis) {
-  padding: 8px 0 6px;
+  padding: 9px 0 0;
 }
 
 .line.is-direction code {
@@ -571,15 +594,99 @@
   text-align: right;
 }
 
-.axis-cross {
+/* Засечка поперёк оси: здесь меняется сцена. */
+.axis-notch {
   position: absolute;
-  top: 12px;
-  left: calc(50% - 5px);
-  width: 11px;
-  height: 11px;
-  background:
-    linear-gradient(var(--mark), var(--mark)) 50% 0 / 1px 100% no-repeat,
-    linear-gradient(var(--mark), var(--mark)) 0 50% / 100% 1px no-repeat;
+  top: 17px;
+  left: calc(50% - 6px);
+  width: 12px;
+  height: 2px;
+  background: var(--mark);
+}
+
+/* ── Пропуски: пустые реплики в почти готовом списке ── */
+
+.is-rare .line.is-empty:not(.is-selected) {
+  isolation: isolate;
+}
+
+/* Край заливки совпадает с краем выбранной реплики. */
+.is-rare .line.is-empty:not(.is-selected)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 8px;
+  background: color-mix(in srgb, var(--gap) 14%, var(--s-base));
+}
+
+.is-rare .line.is-empty:not(.is-selected):hover::before {
+  background: color-mix(in srgb, var(--gap) 20%, var(--s-base));
+}
+
+/* Дальше сразу ещё пропуск: заливка тоже заходит в следующую строку, чтобы не было щели. */
+.is-rare .before-gap > .line.is-empty:not(.is-selected)::before {
+  bottom: -1px;
+}
+
+.is-rare .line.is-empty .line-axis::before {
+  background: var(--gap);
+}
+
+.is-rare .line.is-empty .state-mark {
+  border: 2px solid var(--gap);
+}
+
+.is-rare .line.is-empty .line-text .is-dim {
+  color: var(--text);
+}
+
+/* Край заливки сам отделяет пропуск от соседей, линия нужна только между двумя пропусками. */
+.is-rare .line.is-empty,
+.after-gap > .line {
+  --line-top: transparent;
+}
+
+.is-rare .after-gap > .line.is-empty:first-child {
+  --line-top: color-mix(in srgb, var(--gap) 38%, var(--s-base));
+}
+
+/* Отметки пропусков стоят в поле между заливкой и полосой прокрутки. */
+.is-rare .editor-list {
+  scrollbar-gutter: stable;
+}
+
+.gap-rail {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  right: 7px;
+  bottom: 0;
+  width: 8px;
+}
+
+.gap-rail button {
+  position: absolute;
+  right: 0;
+  width: 8px;
+  padding: 4px 1px;
+  border: 0;
+  background: var(--gap) content-box;
+  transform: translateY(-4px);
+}
+
+.gap-rail button:hover {
+  padding: 3px 0;
+}
+
+.filters > .next-gap {
+  align-self: center;
+  margin: 0 0 0 -14px;
+  padding: 4px;
+  color: var(--text-dim);
+}
+
+.next-gap svg {
+  transform: rotate(90deg);
 }
 
 /* Выбранная реплика крупнее, с действиями под текстом. */
@@ -619,17 +726,11 @@
   padding-right: 4px;
 }
 
-.line.is-selected .line-axis::after {
-  top: 29px;
-  left: calc(50% + 8px);
-  opacity: 1;
-}
-
 .line.is-selected .state-mark {
   top: 22px;
   left: calc(50% - 7px);
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
 
 .line.is-selected .state-mark:not(.is-approved) {
@@ -949,7 +1050,7 @@
   }
 
   .line {
-    grid-template-columns: 46px minmax(0, 1fr) 38px minmax(0, 1.08fr);
+    --axis-col: 38px;
   }
 
   .tool-panel.is-chat {

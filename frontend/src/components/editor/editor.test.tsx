@@ -170,6 +170,38 @@ describe("EditorView", () => {
     await waitFor(() => expect(selected()).toBe(3));
   });
 
+  it("shows empty lines of a nearly done file and leads from one to the next", async () => {
+    const empty = { review_status: "untranslated", current_text: "" } as const;
+    openEditor([entry(1), entry(2, empty), entry(3), entry(4, empty)]);
+    useRetrStore.setState((s) => ({
+      project: {
+        ...s.project!,
+        files: [{ ...file, progress: { staged: 0, untranslated: 2, draft: 98, approved: 0 } }],
+      },
+    }));
+    const { container } = render(<EditorView />);
+    await waitFor(() => expect(selected()).toBe(1));
+    expect(container.querySelector(".list-wrap")).toHaveClass("is-rare");
+    const next = screen.getByRole("button", { name: "К следующей пустой" });
+    for (const id of [2, 4, 2]) {
+      fireEvent.click(next);
+      expect(selected()).toBe(id);
+    }
+    act(() => useRetrStore.setState((s) => ({ entries: s.entries.filter((e) => e.current_text) })));
+    expect(screen.queryByRole("button", { name: "К следующей пустой" })).toBeNull();
+  });
+
+  it("shows the whole translated name and the original one", async () => {
+    const card = { tag: "g1", original_name: "Guard 1", translated_name: "Охранник 1" };
+    openEditor([entry(1, { speaker_tag: "g1" }), entry(2, { speaker_tag: "g1" })]);
+    useRetrStore.setState({ bible: { characters: [card] } as never });
+    render(<EditorView />);
+    expect(await screen.findByText("Guard 1")).toBeVisible();
+    const names = screen.getAllByTitle("Охранник 1 (Guard 1), тег g1");
+    expect(names.map((n) => n.textContent)).toEqual(["Охранник 1Guard 1", "Охранник 1"]);
+    useRetrStore.setState({ bible: null });
+  });
+
   it("marks the decision on the axis only when animations are on", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     const stub = { onfinish: null, oncancel: null, cancel: vi.fn(), playState: "finished" };

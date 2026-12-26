@@ -1,5 +1,5 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EntryRow as Entry, LineProgress } from "../../api/types";
 import { useSlidingMark } from "../../motion/motion";
 import { useListMotion } from "../../motion/useListMotion";
@@ -12,11 +12,12 @@ import {
 } from "../../store/retr";
 import { useUiStore } from "../../store/ui";
 import { formatPlural } from "../../utils/format";
-import { speakerLabel } from "../../utils/speaker";
-import { IconChevronDown, IconClose, IconSearch } from "../common/Icons";
+import { speakerLabel, speakerOriginal } from "../../utils/speaker";
+import { IconArrowRight, IconChevronDown, IconClose, IconSearch } from "../common/Icons";
 import { ActionMenu, ErrorStrip, Rolling } from "../common/parts";
 import { approveEntry, keepAsDraft } from "./entryActions";
 import { EntryRow } from "./EntryRow";
+import { gapMarks, gapsAreRare, isGap, nextGap } from "./gaps";
 import { LabelRuler } from "./LabelRuler";
 
 /** Сервер отдаёт не больше стольких совпадений поиска. */
@@ -145,11 +146,9 @@ const MORE_FILTERS: ReadonlyArray<{ id: FilterPreset; label: string }> = [
   { id: "bookmarked", label: "Закладки" },
 ];
 
-function Filters() {
-  const preset = useRetrStore((s) => s.filterPreset);
-  const searching = useRetrStore((s) => s.searchQuery.trim() !== "");
-  const setPreset = useRetrStore((s) => s.setFilterPreset);
-  const progress = useRetrStore((s) => {
+/** Счётчики открытой метки, файла или всего проекта. */
+function useScopeProgress(): LineProgress | undefined {
+  return useRetrStore((s) => {
     const { selectedFileId: file, selectedSceneLabel: label } = s;
     if (file === null) return s.project?.overview.progress;
     if (label !== undefined) {
@@ -158,6 +157,32 @@ function Filters() {
     }
     return s.project?.files.find((f) => f.id === file)?.progress;
   });
+}
+
+function NextGap() {
+  const gap = useRetrStore((s) =>
+    s.filterPreset === "untranslated" ? undefined : nextGap(s.entries, s.selectedEntryId)?.id,
+  );
+  const selectEntry = useRetrStore((s) => s.selectEntry);
+  if (gap === undefined) return null;
+  return (
+    <button
+      type="button"
+      className="next-gap"
+      title="К следующей пустой"
+      aria-label="К следующей пустой"
+      onClick={() => void selectEntry(gap)}
+    >
+      <IconArrowRight size={14} />
+    </button>
+  );
+}
+
+function Filters() {
+  const preset = useRetrStore((s) => s.filterPreset);
+  const searching = useRetrStore((s) => s.searchQuery.trim() !== "");
+  const setPreset = useRetrStore((s) => s.setFilterPreset);
+  const progress = useScopeProgress();
   const active = (id: FilterPreset) => !searching && preset === id;
   const more = MORE_FILTERS.find((f) => active(f.id));
   const root = useRef<HTMLDivElement>(null);
@@ -174,17 +199,19 @@ function Filters() {
         Все
       </button>
       {STATE_FILTERS.map((f) => (
-        <button
-          key={f.id}
-          type="button"
-          aria-pressed={active(f.id)}
-          onClick={() => void setPreset(f.id)}
-          data-testid={`wb-filter-${f.id}`}
-        >
-          <i className={`state-mark ${f.mark}`} />
-          {f.label}
-          {progress && <small><Rolling value={f.count(progress)} /></small>}
-        </button>
+        <Fragment key={f.id}>
+          <button
+            type="button"
+            aria-pressed={active(f.id)}
+            onClick={() => void setPreset(f.id)}
+            data-testid={`wb-filter-${f.id}`}
+          >
+            <i className={`state-mark ${f.mark}`} />
+            {f.label}
+            {progress && <small><Rolling value={f.count(progress)} /></small>}
+          </button>
+          {f.id === "untranslated" && <NextGap />}
+        </Fragment>
       ))}
       <ActionMenu
         label="Другие фильтры"
@@ -305,6 +332,9 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
   const reloadEntries = useRetrStore((s) => s.reloadEntries);
   const resetFilters = useRetrStore((s) => s.resetWorkbenchFilters);
   const narrowed = useRetrStore((s) => s.filterPreset !== "all" || s.searchQuery.trim() !== "");
+  // В отборе «Пустые» пропуском была бы каждая строка.
+  const onlyEmpty = useRetrStore((s) => s.filterPreset === "untranslated");
+  const rare = gapsAreRare(useScopeProgress()) && !onlyEmpty;
 
   const listRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
@@ -325,7 +355,7 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
       ? [s.projectKey, s.fileId, String(s.sceneLabel), s.filterPreset, s.searchQuery].join("\n")
       : "",
   );
-  useSelection(scope.synced ? scope.loadedScope : null, virtualizer.scrollToIndex);
+  useSelection(scope.synced ? scope.loadedScope : null, virtualizer);
 
   // Ушли с реплики: набранный текст сохраняется, даже если поле уже исчезло.
   const prevId = useRef<number | null>(null);
@@ -411,36 +441,80 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
   }
 
   return (
-    <div
-      ref={listRef}
-      className="editor-list"
-      tabIndex={0}
-      role="region"
-      aria-label="Реплики"
-      onKeyDown={onKeyDown}
-      onClick={onClick}
-    >
-      <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-        {virtualizer.getVirtualItems().map((item) => {
-          const entry = entries[item.index];
-          return (
-            <div
-              key={item.key}
-              data-index={item.index}
-              ref={virtualizer.measureElement}
-              className="editor-item"
-              style={{ transform: `translateY(${item.start}px)` }}
-            >
-              <EntryRow
-                entry={entry}
-                speaker={entry.speaker_tag ? speakerLabel(entry, characters) : ""}
-                directions={newDirections(entries[item.index - 1], entry)}
-                selected={entry.id === selectedId}
-              />
-            </div>
-          );
-        })}
+    <div className={`list-wrap ${rare ? "is-rare" : ""}`}>
+      <div
+        ref={listRef}
+        className="editor-list"
+        tabIndex={0}
+        role="region"
+        aria-label="Реплики"
+        onKeyDown={onKeyDown}
+        onClick={onClick}
+      >
+        <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+          {virtualizer.getVirtualItems().map((item) => {
+            const entry = entries[item.index];
+            const prev: Entry | undefined = entries[item.index - 1];
+            const next: Entry | undefined = entries[item.index + 1];
+            const near = [
+              prev?.id === selectedId && "after-selected",
+              rare && isGap(prev) && "after-gap",
+              rare && isGap(next) && !newDirections(entry, next) && "before-gap",
+            ].filter(Boolean);
+            return (
+              <div
+                key={item.key}
+                data-index={item.index}
+                ref={virtualizer.measureElement}
+                className={["editor-item", ...near].join(" ")}
+                style={{ transform: `translateY(${item.start}px)` }}
+              >
+                <EntryRow
+                  entry={entry}
+                  speaker={entry.speaker_tag ? speakerLabel(entry, characters) : ""}
+                  speakerOriginal={speakerOriginal(entry.speaker_tag, characters)}
+                  directions={newDirections(prev, entry)}
+                  selected={entry.id === selectedId}
+                />
+              </div>
+            );
+          })}
+        </div>
       </div>
+      {rare && <GapRail entries={entries} virtualizer={virtualizer} />}
+    </div>
+  );
+}
+
+/** Где в списке пропуски: отметки рядом с полосой прокрутки. С клавиатуры к ним ведёт `NextGap`. */
+function GapRail({
+  entries,
+  virtualizer,
+}: {
+  entries: Entry[];
+  virtualizer: Virtualizer<HTMLDivElement, Element>;
+}) {
+  const selectEntry = useRetrStore((s) => s.selectEntry);
+  const gaps = useMemo(() => entries.flatMap((e, i) => (isGap(e) ? [i] : [])), [entries]);
+  const marks = gapMarks(
+    gaps,
+    (i) => virtualizer.measurementsCache[i],
+    virtualizer.getTotalSize(),
+    virtualizer.scrollRect?.height ?? 0,
+  );
+  return (
+    <div className="gap-rail">
+      {marks.map((m) => (
+        <button
+          key={m.index}
+          type="button"
+          tabIndex={-1}
+          title={m.count === 1 ? "Нет перевода" : `Нет перевода: ${m.count}`}
+          aria-label={`Нет перевода, реплика ${m.index + 1}`}
+          style={{ top: m.top, height: m.height + 8 }}
+          onClick={() => void selectEntry(entries[m.index].id)}
+        />
+      ))}
     </div>
   );
 }
@@ -458,7 +532,7 @@ function newDirections(prev: Entry | undefined, entry: Entry): string[] | null {
 /** В списке всегда есть выбранная реплика, и она видна. */
 function useSelection(
   scope: EntriesScopeSnapshot | null,
-  scrollTo: (index: number, opts: { align: "auto" | "center" }) => void,
+  virtualizer: Virtualizer<HTMLDivElement, Element>,
 ) {
   const entries = useRetrStore((s) => s.entries);
   const selectedId = useRetrStore((s) => s.selectedEntryId);
@@ -483,8 +557,12 @@ function useSelection(
     const moved = last.current.id !== selectedId || !sameScope;
     last.current = { id: selectedId, index, scope };
     // Фоновое обновление списка прокрутку не трогает.
-    if (moved) scrollTo(index, { align: sameScope ? "auto" : "center" });
-  }, [scope, entries, selectedId, selectEntry, scrollTo]);
+    if (!moved) return;
+    // Далёкую реплику ставим в середину, чтобы были видны соседние.
+    const seen = virtualizer.range;
+    const near = seen !== null && index >= seen.startIndex - 1 && index <= seen.endIndex + 1;
+    virtualizer.scrollToIndex(index, { align: sameScope && near ? "auto" : "center" });
+  }, [scope, entries, selectedId, selectEntry, virtualizer]);
 }
 
 /** Действия сразу со всеми предложениями, которые сейчас в списке. */

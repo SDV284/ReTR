@@ -23,6 +23,8 @@ const MARKS: Record<EntryState, string> = {
 interface Props {
   entry: Entry;
   speaker: string;
+  /** Имя в оригинале, когда `speaker` уже переведён. */
+  speakerOriginal: string;
   /** Ремарки сцены перед этой репликой, если они сменились. */
   directions: string[] | null;
 }
@@ -30,6 +32,7 @@ interface Props {
 export const EntryRow = memo(function EntryRow({
   entry,
   speaker,
+  speakerOriginal,
   directions,
   selected,
 }: Props & { selected: boolean }) {
@@ -40,30 +43,35 @@ export const EntryRow = memo(function EntryRow({
           <span />
           <code>{directions[0]}</code>
           <span className="line-axis">
-            <i className="axis-cross" />
+            <i className="axis-notch" />
           </span>
           <code>{directions.slice(1).join(", ")}</code>
         </div>
       )}
       {selected ? (
-        <SelectedLine entry={entry} speaker={speaker} />
+        <SelectedLine entry={entry} speaker={speaker} speakerOriginal={speakerOriginal} />
       ) : (
-        <Line entry={entry} speaker={speaker} />
+        <Line entry={entry} speaker={speaker} speakerOriginal={speakerOriginal} />
       )}
     </>
   );
 });
 
-function Speaker({ name, bookmarked }: { name: string; bookmarked: boolean }) {
+type LineProps = Omit<Props, "directions">;
+
+function Speaker({ entry, speaker, speakerOriginal, full }: LineProps & { full?: boolean }) {
+  const name = speakerOriginal ? `${speaker} (${speakerOriginal})` : speaker;
+  const tag = entry.speaker_tag;
   return (
-    <span className="line-who">
-      {name}
-      {bookmarked && <i className="bookmark" role="img" aria-label="Закладка" />}
+    <span className="line-who" title={tag && tag !== speaker ? `${name}, тег ${tag}` : name}>
+      <span className="who-name">{speaker}</span>
+      {full && speakerOriginal && <small>{speakerOriginal}</small>}
+      {entry.bookmarked && <i className="bookmark" role="img" aria-label="Закладка" />}
     </span>
   );
 }
 
-function Line({ entry, speaker }: { entry: Entry; speaker: string }) {
+function Line({ entry, ...who }: LineProps) {
   const draft = useRetrStore((s) => s.drafts[entry.id]);
   const candIndex = useRetrStore((s) => s.candidateIndex[entry.id] ?? 0);
   const state = entryState(entry);
@@ -74,7 +82,7 @@ function Line({ entry, speaker }: { entry: Entry; speaker: string }) {
 
   return (
     <div className={`line is-${state}`} data-entry-id={entry.id}>
-      <Speaker name={speaker} bookmarked={entry.bookmarked} />
+      <Speaker entry={entry} {...who} />
       <div className="line-original">{renderRenpyTokens(entry.original_text)}</div>
       <span className="line-axis">
         <i className={`state-mark ${MARKS[state]}`} />
@@ -95,7 +103,7 @@ function Line({ entry, speaker }: { entry: Entry; speaker: string }) {
   );
 }
 
-function SelectedLine({ entry, speaker }: { entry: Entry; speaker: string }) {
+function SelectedLine({ entry, ...who }: LineProps) {
   const draft = useRetrStore((s) => s.drafts[entry.id]);
   const candIndex = useRetrStore((s) => s.candidateIndex[entry.id] ?? 0);
   const tm = useRetrStore((s) => s.tmMatch);
@@ -128,7 +136,7 @@ function SelectedLine({ entry, speaker }: { entry: Entry; speaker: string }) {
 
   return (
     <div className={`line is-${state} is-selected bracket`} data-entry-id={entry.id}>
-      <Speaker name={speaker} bookmarked={entry.bookmarked} />
+      <Speaker entry={entry} {...who} full />
       <div className="line-original">{renderRenpyTokens(entry.original_text)}</div>
       <span className="line-axis">
         <i className={`state-mark ${MARKS[state]}`} />
