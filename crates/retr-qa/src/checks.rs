@@ -329,8 +329,72 @@ fn contains_term(haystack: &str, needle: &str, case_sensitive: bool) -> bool {
     false
 }
 
-/// Проверка присутствия целевого термина в переводе с учётом падежных окончаний
-/// для длинных кириллических слов (например «Литературный клуб» ↔ «Литературном клубе»).
+fn is_cyrillic(c: char) -> bool {
+    ('\u{0400}'..='\u{04FF}').contains(&c)
+}
+
+fn is_cyrillic_vowel(c: char) -> bool {
+    "аеёиоуыэюяіїєў".contains(c.to_lowercase().next().unwrap_or(c))
+}
+
+/// Похоже ли на падежное окончание: «у», «ой», «ого», «ами», но не «ты» или «ин».
+fn is_case_ending(tail: &[char]) -> bool {
+    let soft = |c: char| is_cyrillic_vowel(c) || matches!(c, 'ь' | 'й' | 'Ь' | 'Й');
+    tail.len() <= 3
+        && tail.first().map_or(true, |&c| soft(c))
+        && tail.iter().all(|&c| soft(c) || "мхвгМХВГ".contains(c))
+}
+
+/// Может ли `word` быть формой кириллического слова `term`.
+/// Словаря нет, поэтому «друг» и «друзья» останутся разными словами.
+fn is_word_form(word: &[char], term: &[char]) -> bool {
+    if word == term {
+        return true;
+    }
+    let len = term.len();
+    // Длинным словам хватает общего начала без двух последних букв.
+    if len >= 6 {
+        return word.starts_with(&term[..len - 2]);
+    }
+    // «Клуб» и «клубный». У слов из трёх букв так совпало бы и «кот» с «который».
+    if len >= 4 && word.starts_with(term) {
+        return true;
+    }
+
+    let fits =
+        |stem: &[char]| stem.len() >= 2 && word.strip_prefix(stem).is_some_and(is_case_ending);
+    let Some(&last) = term.last() else {
+        return false;
+    };
+    let soft_end = matches!(last, 'ь' | 'й' | 'Ь' | 'Й');
+    // «Лена» и «Лену», «герой» и «героя»; слово на согласную окончание не теряет: «Рим» и «Рима».
+    let base = if soft_end || is_cyrillic_vowel(last) {
+        &term[..len - 1]
+    } else {
+        term
+    };
+    if fits(base) {
+        return true;
+    }
+    // Прилагательные: «белый» и «белого».
+    if len >= 4 && is_case_ending(&term[len - 2..]) && fits(&term[..len - 2]) {
+        return true;
+    }
+    // Беглая гласная: «день» и «дней», «Павел» и «Павла». «О» в коротких словах не трогаем,
+    // иначе «кот» совпал бы с «кто».
+    if let [head @ .., vowel, consonant] = base {
+        let fleeting = matches!(vowel, 'е' | 'Е') || (len >= 4 && matches!(vowel, 'о' | 'О'));
+        if fleeting && !is_cyrillic_vowel(*consonant) {
+            let mut stem = head.to_vec();
+            stem.push(*consonant);
+            return fits(&stem);
+        }
+    }
+    false
+}
+
+/// Проверка присутствия целевого термина в переводе с учётом падежных форм кириллических слов
+/// (например «Литературный клуб» ↔ «Литературном клубе», «Лена» ↔ «Лену»).
 fn contains_target_term(translated: &str, target: &str, case_sensitive: bool) -> bool {
     if target.is_empty() {
         return true;
@@ -338,26 +402,31 @@ fn contains_target_term(translated: &str, target: &str, case_sensitive: bool) ->
     if contains_term(translated, target, case_sensitive) {
         return true;
     }
-    if case_sensitive {
-        return false;
-    }
-    let hay = translated.to_lowercase();
-    let words: Vec<&str> = target.split_whitespace().collect();
-    if words.is_empty() {
-        return true;
-    }
-    // Для всех слов термина: длинным кириллическим словам (>= 6 букв) разрешаем отсечение 2 букв окончания.
-    words.iter().all(|w| {
-        let lw = w.to_lowercase();
-        let chars: Vec<char> = lw.chars().collect();
-        let is_cyrillic = chars
-            .iter()
-            .all(|c| ('\u{0400}'..='\u{04FF}').contains(c) || *c == '-');
-        if is_cyrillic && chars.len() >= 6 {
-            let stem: String = chars[..chars.len() - 2].iter().collect();
-            hay.contains(&stem)
+    let normalize = |s: &str| {
+        let s = s.replace('ё', "е").replace('Ё', "Е");
+        if case_sensitive {
+            s
         } else {
-            hay.contains(&lw)
+            s.to_lowercase()
+        }
+    };
+    let split = |s: &str| -> Vec<Vec<char>> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(|w| w.chars().collect())
+            .collect()
+    };
+    let hay = normalize(translated);
+    let hay_words = split(&hay);
+    normalize(target).split_whitespace().all(|w| {
+        let parts = split(w);
+        if !parts.is_empty() && w.chars().all(|c| is_cyrillic(c) || c == '-') {
+            parts
+                .iter()
+                .all(|part| hay_words.iter().any(|word| is_word_form(word, part)))
+        } else {
+            // В японском и китайском между словами нет пробелов, поэтому ищем просто подстроку.
+            hay.contains(w)
         }
     })
 }
@@ -581,6 +650,51 @@ mod tests {
         });
         assert_eq!(bad.status, QaStatus::Warning);
         assert!(bad.issues.iter().any(|i| i.code == QaCode::QaGlossaryMiss));
+    }
+
+    #[test]
+    fn target_term_accepts_word_forms_but_not_lookalikes() {
+        let found = |term: &str, text: &str| super::contains_target_term(text, term, false);
+        for (term, text) in [
+            ("Лена", "Я видел Лену."),
+            ("Аня", "Мы с Аней."),
+            ("школа", "Мы в школе."),
+            ("клуб", "Нам нужны клубы."),
+            ("клуб", "Клубная комната."),
+            ("Рим", "Мы в Риме."),
+            ("герой", "Нет героя."),
+            ("белый", "Белого цвета."),
+            ("день", "Много дней."),
+            ("Павел", "Нет Павла."),
+            ("Пётр", "Вижу Петра."),
+            ("Станция", "Мы на станции."),
+            ("девочка", "Много девочек."),
+            ("Литературный клуб", "В Литературном клубе."),
+            ("Нацуки-тян", "Позови Нацуки-тян!"),
+            ("文学部", "ようこそ文学部へ"),
+            ("Club", "Zwei Clubs."),
+        ] {
+            assert!(found(term, text), "{term} / {text}");
+        }
+        for (term, text) in [
+            ("Рим", "Это примерно так."),
+            ("Лена", "Красные ленты."),
+            ("кот", "Кто здесь?"),
+            ("кот", "Тот, который ушёл."),
+            ("клуб", "Мы в кружке."),
+            ("???", "Привет."),
+        ] {
+            assert!(!found(term, text), "{term} / {text}");
+        }
+    }
+
+    #[test]
+    fn case_sensitive_target_term_accepts_word_forms_in_the_same_case() {
+        let found = |term: &str, text: &str| super::contains_target_term(text, term, true);
+        assert!(found("Станция", "Мы на Станции."));
+        assert!(found("КЛУБ", "Дверь КЛУБА."));
+        assert!(!found("Станция", "Мы на станции."));
+        assert!(!found("Клуб", "Мы в клубе."));
     }
 
     #[test]
