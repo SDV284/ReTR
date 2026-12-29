@@ -94,10 +94,55 @@ describe("DecisionCard", () => {
     fireEvent.click(all);
     expect(acceptScope).toHaveBeenCalledWith(
       { kind: "staged_ids", staged_ids: [101, 102] },
-      false,
+      true,
       true,
     );
     expect(screen.getByText("Ещё 3 реплики")).toBeInTheDocument();
+  });
+
+  it("shows doubts on collapsed replies and leaves them out of the bulk approval", () => {
+    const acceptScope = vi.fn().mockResolvedValue(true);
+    const staged = (id: number, over: Partial<EntryRow["pending_staged"][number]>) =>
+      entry(id, { pending_staged: [{ ...entry(id).pending_staged[0], ...over }] });
+    const broken = staged(2, {
+      qa_status: "error",
+      qa_issues: [
+        { code: "QA_VAR_MISMATCH", severity: "error", message: "Несовпадение интерполяций" },
+      ],
+    });
+    const doubtful = staged(3, {
+      qa_status: "warning",
+      qa_issues: [
+        { code: "QA_GLOSSARY_MISS", severity: "warning", message: "Нет термина `клуб`" },
+      ],
+    });
+    const stale = staged(4, { is_stale: true });
+    const variants = entry(5, {
+      pending_staged: [entry(5).pending_staged[0], { ...entry(5).pending_staged[0], id: 205 }],
+    });
+    useRetrStore.setState({
+      acceptScope,
+      stagedPreview: [entry(1), broken, doubtful, stale, variants],
+    });
+    render(<DecisionCard />);
+    expect(screen.getByText("Ошибка: несовпадение интерполяций")).toBeInTheDocument();
+    expect(screen.getByText("Нет термина «клуб»")).toBeInTheDocument();
+    expect(screen.getByText("устарело")).toBeInTheDocument();
+    expect(screen.getByText("вариантов: 2")).toBeInTheDocument();
+
+    const button = screen.getByTestId("agent-approve-all-btn");
+    expect(button).toHaveTextContent("Утвердить без замечаний, 1");
+    fireEvent.click(button);
+    expect(acceptScope).toHaveBeenCalledWith({ kind: "staged_ids", staged_ids: [101] }, true, true);
+  });
+
+  it("has no bulk approval when every reply needs a look", () => {
+    const stale = entry(1);
+    stale.pending_staged[0].is_stale = true;
+    useRetrStore.setState({ stagedPreview: [stale] });
+    render(<DecisionCard />);
+    expect(screen.queryByTestId("agent-approve-all-btn")).toBeNull();
+    expect(screen.getByRole("button", { name: "Утвердить" })).toBeEnabled();
   });
 
   it("approves an edited reply and rejects another one", async () => {

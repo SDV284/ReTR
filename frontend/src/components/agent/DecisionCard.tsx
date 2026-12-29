@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import type { EntryRow } from "../../api/types";
+import type { EntryRow, QaIssue } from "../../api/types";
 import { motionOn, useFlip } from "../../motion/motion";
 import { useRetrStore } from "../../store/retr";
 import { pluralRu } from "../../utils/format";
@@ -9,6 +9,19 @@ import { lines } from "./workSteps";
 
 /** Штриховка смыкается раньше, чем строка уходит: видно, что решение принято. */
 const closing = () => new Promise((r) => window.setTimeout(r, 200));
+
+/** Общая кнопка берёт только такие реплики: остальные человек утверждает по одной. */
+const isClean = (row: EntryRow) => {
+  const [cand, ...others] = row.pending_staged;
+  return (
+    others.length === 0 && !cand.is_stale && cand.qa_status === "ok" && cand.qa_issues.length === 0
+  );
+};
+
+function issueText(issue: QaIssue) {
+  const text = issue.message.replace(/`([^`]+)`/g, "«$1»");
+  return issue.severity === "error" ? `Ошибка: ${text[0].toLowerCase()}${text.slice(1)}` : text;
+}
 
 /** Предложения агента, которые ждут решения: первые прямо в чате, остальные в «Редакторе». */
 export function DecisionCard() {
@@ -22,6 +35,7 @@ export function DecisionCard() {
   const rows = useMemo(() => preview.filter((e) => e.pending_staged.length > 0), [preview]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selected = rows.find((r) => r.id === selectedId) ?? rows[0] ?? null;
+  const clean = rows.filter(isClean);
   const hidden = Math.max(0, total - rows.length);
   const [closingAll, setClosingAll] = useState(false);
   const card = useRef<HTMLElement>(null);
@@ -29,12 +43,12 @@ export function DecisionCard() {
 
   if (total === 0) return null;
 
-  // Одним нажатием утверждаем только то, что видно на экране.
-  const approveShown = async () => {
-    const staged_ids = rows.flatMap((r) => r.pending_staged.map((c) => c.id));
+  // Одним нажатием утверждаем только то, что видно на экране и не вызывает вопросов.
+  const approveClean = async () => {
+    const staged_ids = clean.map((r) => r.pending_staged[0].id);
     setClosingAll(true);
     if (motionOn()) await closing();
-    await acceptScope({ kind: "staged_ids", staged_ids }, false, true);
+    await acceptScope({ kind: "staged_ids", staged_ids }, true, true);
     setClosingAll(false);
   };
 
@@ -44,15 +58,19 @@ export function DecisionCard() {
         <strong data-testid="staged-total-count">
           {lines(total)} {pluralRu(total, "ждёт", "ждут", "ждут")} решения
         </strong>
-        {rows.length > 0 && (
+        {clean.length > 0 && (
           <button
             type="button"
             className="btn is-quiet"
             disabled={busy || closingAll}
-            onClick={() => void approveShown()}
+            onClick={() => void approveClean()}
             data-testid="agent-approve-all-btn"
           >
-            {hidden > 0 ? `Утвердить эти ${rows.length}` : "Утвердить все"}
+            {clean.length < rows.length
+              ? `Утвердить без замечаний, ${clean.length}`
+              : hidden > 0
+                ? `Утвердить эти ${rows.length}`
+                : "Утвердить все"}
           </button>
         )}
         <button
@@ -71,7 +89,7 @@ export function DecisionCard() {
             row={row}
             speaker={speakerLabel(row, characters)}
             busy={busy || closingAll}
-            closed={closingAll}
+            closed={closingAll && isClean(row)}
           />
         ) : (
           <button
@@ -81,9 +99,12 @@ export function DecisionCard() {
             data-flip={row.id}
             onClick={() => setSelectedId(row.id)}
           >
-            <i className={`state-mark is-staged ${closingAll ? "is-closing" : ""}`} />
+            <i className={`state-mark is-staged ${closingAll && isClean(row) ? "is-closing" : ""}`} />
             <span className="decision-who">{speakerLabel(row, characters)}</span>
-            <span>{renderRenpyTokens(row.pending_staged[0].proposed_text)}</span>
+            <span>
+              {renderRenpyTokens(row.pending_staged[0].proposed_text)}
+              <RowNote row={row} />
+            </span>
           </button>
         ),
       )}
@@ -94,6 +115,18 @@ export function DecisionCard() {
       )}
     </section>
   );
+}
+
+/** Почему свёрнутую реплику стоит открыть. */
+function RowNote({ row }: { row: EntryRow }) {
+  const [cand, ...others] = row.pending_staged;
+  if (others.length > 0) return <small>вариантов: {others.length + 1}</small>;
+  if (cand.is_stale) return <small className="is-warning">устарело</small>;
+  return cand.qa_issues.map((q, i) => (
+    <small key={`${q.code}-${i}`} className="is-warning">
+      {renderRenpyTokens(issueText(q))}
+    </small>
+  ));
 }
 
 function SelectedRow({
@@ -181,9 +214,9 @@ function SelectedRow({
         {cand.is_stale && (
           <p className="is-warning">Реплика изменилась после этого предложения.</p>
         )}
-        {cand.qa_issues.map((q) => (
-          <p key={q.code} className="is-warning">
-            {q.message}
+        {cand.qa_issues.map((q, i) => (
+          <p key={`${q.code}-${i}`} className="is-warning">
+            {renderRenpyTokens(issueText(q))}
           </p>
         ))}
         <div className="btn-row">
