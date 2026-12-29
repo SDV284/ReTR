@@ -384,6 +384,69 @@ translate russian strings:
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Подавленное правилом предупреждение не должно возвращаться после принятия предложения.
+#[test]
+fn accepting_a_proposal_respects_qa_rules() {
+    let scopes = [
+        ("project", None),
+        ("block_kind", Some("string")),
+        ("file", Some("day1.rpy")),
+    ];
+    for (scope, scope_value) in scopes {
+        for bulk in [false, true] {
+            let (dir, _tl, mut db) = setup_sample_project("accept-rules");
+            db.upsert_qa_rule(
+                &QaSuppressionRuleInput {
+                    id: None,
+                    qa_code: "QA_LENGTH_OVERFLOW".into(),
+                    scope: scope.into(),
+                    scope_value: scope_value.map(str::to_owned),
+                    pattern_type: "always".into(),
+                    pattern_value: String::new(),
+                    reason: "Широкие кнопки".into(),
+                    enabled: true,
+                },
+                false,
+                None,
+            )
+            .unwrap();
+            let entries = db.query_entries(&EntryFilter::default()).unwrap();
+            let save = entries.iter().find(|e| e.original_text == "Save").unwrap();
+            let hello = entries.iter().find(|e| e.id != save.id).unwrap();
+            let edit = |entry_id, text: &str| StageEditInput {
+                entry_id,
+                proposed_text: text.into(),
+                expected_rev: None,
+                reason: None,
+            };
+            let staged = db
+                .stage_edits(
+                    None,
+                    &[
+                        edit(save.id, "Сохранить текущую игру сейчас"),
+                        edit(hello.id, "Привет!"),
+                    ],
+                )
+                .unwrap();
+            assert_eq!(staged.outcomes[0].qa_status, QaStatus::Ok);
+
+            if bulk {
+                db.accept_scope(&MergeScope::All, false, true).unwrap();
+            } else {
+                for o in &staged.outcomes {
+                    db.accept_single(o.staged_id, None, true).unwrap();
+                }
+            }
+            let accepted = db.get_entry(save.id).unwrap();
+            assert_eq!(accepted.review_status, ReviewStatus::Approved);
+            assert_eq!(accepted.qa_status, QaStatus::Ok, "{scope}, bulk: {bulk}");
+            // Ошибку правила не скрывают.
+            assert_eq!(db.get_entry(hello.id).unwrap().qa_status, QaStatus::Error);
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+}
+
 #[test]
 fn staged_ids_scope_preserves_accept_rules_and_rejects_only_confirmed() {
     let dir = temp_dir("staged-ids-safety");

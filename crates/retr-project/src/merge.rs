@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use retr_qa::{
-    lint_entry, lint_entry_with_rules, BlockKind, GlossaryTerm, QaInput, QaRuleContext, QaStatus,
+    lint_entry_with_rules, BlockKind, GlossaryTerm, QaInput, QaRuleContext, QaStatus,
     QaSuppressionRule,
 };
 use rusqlite::{params, OptionalExtension};
@@ -346,6 +346,11 @@ impl ProjectDb {
             .iter()
             .map(GlossaryTerm::from)
             .collect();
+        let rules: Vec<QaSuppressionRule> = self
+            .list_qa_rules()?
+            .iter()
+            .map(QaSuppressionRule::from)
+            .collect();
         let now = now_ts();
         let tx = self.conn.transaction()?;
 
@@ -364,16 +369,32 @@ impl ProjectDb {
             )));
         }
 
-        let (file_id, orig, before_text, before_status, old_rev, block_kind_s): (
+        let (
+            file_id,
+            orig,
+            before_text,
+            before_status,
+            old_rev,
+            block_kind_s,
+            scene_label,
+            speaker_tag,
+            file_rel_path,
+        ): (
             i64,
             String,
             String,
             String,
             i64,
+            String,
+            Option<String>,
+            Option<String>,
             String,
         ) = tx.query_row(
-            "SELECT file_id, original_text, current_text, review_status, rev, block_kind
-             FROM entries WHERE id = ?1",
+            "SELECT e.file_id, e.original_text, e.current_text, e.review_status, e.rev,
+                    e.block_kind, e.scene_label, e.speaker_tag, f.rel_tl_path
+             FROM entries e
+             JOIN files f ON f.id = e.file_id
+             WHERE e.id = ?1",
             [entry_id],
             |r| {
                 Ok((
@@ -383,6 +404,9 @@ impl ProjectDb {
                     r.get(3)?,
                     r.get(4)?,
                     r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
                 ))
             },
         )?;
@@ -393,13 +417,24 @@ impl ProjectDb {
         } else {
             ReviewStatus::Draft
         };
-        let qa = lint_entry(&QaInput {
-            original_text: &orig,
-            translated_text: final_text,
-            block_kind: BlockKind::parse(&block_kind_s),
-            glossary: &glossary,
-            allow_empty: false,
-        });
+        let bk = BlockKind::parse(&block_kind_s);
+        let qa = lint_entry_with_rules(
+            &QaInput {
+                original_text: &orig,
+                translated_text: final_text,
+                block_kind: bk,
+                glossary: &glossary,
+                allow_empty: false,
+            },
+            &QaRuleContext {
+                file_rel_path: Some(&file_rel_path),
+                scene_label: scene_label.as_deref(),
+                speaker_tag: speaker_tag.as_deref(),
+                block_kind: Some(bk),
+            },
+            &rules,
+            &[],
+        );
         let qa_json = serde_json::to_string(&qa.issues)?;
 
         tx.execute(
@@ -505,6 +540,11 @@ impl ProjectDb {
             .iter()
             .map(GlossaryTerm::from)
             .collect();
+        let rules: Vec<QaSuppressionRule> = self
+            .list_qa_rules()?
+            .iter()
+            .map(QaSuppressionRule::from)
+            .collect();
         let now = now_ts();
         let tx = self.conn.transaction()?;
 
@@ -524,6 +564,9 @@ impl ProjectDb {
             before_status: String,
             block_kind_s: String,
             pending_count: i64,
+            scene_label: Option<String>,
+            speaker_tag: Option<String>,
+            file_rel_path: String,
         }
 
         let map_candidate = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Candidate> {
@@ -542,6 +585,9 @@ impl ProjectDb {
                 before_status: r.get(11)?,
                 block_kind_s: r.get(12)?,
                 pending_count: r.get(13)?,
+                scene_label: r.get(14)?,
+                speaker_tag: r.get(15)?,
+                file_rel_path: r.get(16)?,
             })
         };
 
@@ -551,9 +597,11 @@ impl ProjectDb {
                     "SELECT s.id, s.entry_id, e.file_id, e.order_index, s.run_id, s.base_rev, e.rev,
                             s.proposed_text, s.qa_status, e.original_text, e.current_text,
                             e.review_status, e.block_kind,
-                            (SELECT COUNT(*) FROM staged_edits s2 WHERE s2.entry_id = s.entry_id AND s2.state = 'pending')
+                            (SELECT COUNT(*) FROM staged_edits s2 WHERE s2.entry_id = s.entry_id AND s2.state = 'pending'),
+                            e.scene_label, e.speaker_tag, f.rel_tl_path
                      FROM staged_edits s
                      JOIN entries e ON e.id = s.entry_id
+                     JOIN files f ON f.id = e.file_id
                      WHERE s.state = 'pending'
                      ORDER BY e.file_id, e.order_index, s.id",
                 )?;
@@ -567,9 +615,11 @@ impl ProjectDb {
                     "SELECT s.id, s.entry_id, e.file_id, e.order_index, s.run_id, s.base_rev, e.rev,
                             s.proposed_text, s.qa_status, e.original_text, e.current_text,
                             e.review_status, e.block_kind,
-                            (SELECT COUNT(*) FROM staged_edits s2 WHERE s2.entry_id = s.entry_id AND s2.state = 'pending')
+                            (SELECT COUNT(*) FROM staged_edits s2 WHERE s2.entry_id = s.entry_id AND s2.state = 'pending'),
+                            e.scene_label, e.speaker_tag, f.rel_tl_path
                      FROM staged_edits s
                      JOIN entries e ON e.id = s.entry_id
+                     JOIN files f ON f.id = e.file_id
                      WHERE s.state = 'pending' AND e.file_id = ?1
                      ORDER BY e.order_index, s.id",
                 )?;
@@ -586,9 +636,11 @@ impl ProjectDb {
                     "SELECT s.id, s.entry_id, e.file_id, e.order_index, s.run_id, s.base_rev, e.rev,
                             s.proposed_text, s.qa_status, e.original_text, e.current_text,
                             e.review_status, e.block_kind,
-                            (SELECT COUNT(*) FROM staged_edits s2 WHERE s2.entry_id = s.entry_id AND s2.state = 'pending')
+                            (SELECT COUNT(*) FROM staged_edits s2 WHERE s2.entry_id = s.entry_id AND s2.state = 'pending'),
+                            e.scene_label, e.speaker_tag, f.rel_tl_path
                      FROM staged_edits s
                      JOIN entries e ON e.id = s.entry_id
+                     JOIN files f ON f.id = e.file_id
                      WHERE s.state = 'pending' AND e.file_id = ?1 AND e.scene_label IS ?2
                      ORDER BY e.order_index, s.id",
                 )?;
@@ -614,9 +666,11 @@ impl ProjectDb {
                         "SELECT s.id, s.entry_id, e.file_id, e.order_index, s.run_id, s.base_rev, e.rev,
                                 s.proposed_text, s.qa_status, e.original_text, e.current_text,
                                 e.review_status, e.block_kind,
-                                (SELECT COUNT(*) FROM staged_edits s2 WHERE s2.entry_id = s.entry_id AND s2.state = 'pending')
+                                (SELECT COUNT(*) FROM staged_edits s2 WHERE s2.entry_id = s.entry_id AND s2.state = 'pending'),
+                                e.scene_label, e.speaker_tag, f.rel_tl_path
                          FROM staged_edits s
                          JOIN entries e ON e.id = s.entry_id
+                         JOIN files f ON f.id = e.file_id
                          WHERE s.state = 'pending' AND s.id IN ({placeholders})"
                     );
                     let mut stmt = tx.prepare(&sql)?;
@@ -687,13 +741,24 @@ impl ProjectDb {
         let mut dirty_files = BTreeSet::new();
 
         for c in &to_apply {
-            let qa = lint_entry(&QaInput {
-                original_text: &c.orig,
-                translated_text: &c.proposed_text,
-                block_kind: BlockKind::parse(&c.block_kind_s),
-                glossary: &glossary,
-                allow_empty: false,
-            });
+            let bk = BlockKind::parse(&c.block_kind_s);
+            let qa = lint_entry_with_rules(
+                &QaInput {
+                    original_text: &c.orig,
+                    translated_text: &c.proposed_text,
+                    block_kind: bk,
+                    glossary: &glossary,
+                    allow_empty: false,
+                },
+                &QaRuleContext {
+                    file_rel_path: Some(&c.file_rel_path),
+                    scene_label: c.scene_label.as_deref(),
+                    speaker_tag: c.speaker_tag.as_deref(),
+                    block_kind: Some(bk),
+                },
+                &rules,
+                &[],
+            );
             let qa_json = serde_json::to_string(&qa.issues)?;
 
             tx.execute(
