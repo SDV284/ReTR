@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use retr_agent::harness::{resolve_harness_binary, resolve_harness_model_context_limit};
-use retr_agent::inbox::{Delivery, Inbox, QueuedMessage};
+use retr_agent::inbox::{Inbox, QueuedMessage};
 use retr_agent::prompts::build_bible_prompt;
 use retr_agent::titles::{is_default_title, title_by_api, title_by_harness};
 use retr_agent::{
@@ -1933,7 +1933,7 @@ fn spawn_chat_turn<R: Runtime>(
 
     // Отменяем предыдущий незавершённый ход в этой же сессии (в пределах той же БД), если он был.
     let cancel = CancellationToken::new();
-    let inbox = Inbox::open(Delivery::Step);
+    let inbox = Inbox::open();
     let mut turn = state.chat_turns.begin_chat(
         (db_scope_key(&ctx.db_path), session_id),
         cancel.clone(),
@@ -2140,7 +2140,7 @@ fn spawn_harness_chat_turn<R: Runtime>(
     };
 
     let cancel = CancellationToken::new();
-    let inbox = Inbox::open(Delivery::for_harness(&profile));
+    let inbox = Inbox::open();
     let mut turn = state.chat_turns.begin_chat(
         (db_scope_key(&ctx.db_path), session_id),
         cancel.clone(),
@@ -2385,7 +2385,7 @@ pub async fn retr_agent_compact_session<R: Runtime>(
         })
 }
 
-/// Сообщение работающему агенту. `None`, если ход уже закончился: тогда его отправляют обычным.
+/// Сообщение работающему агенту. `false`, если ход уже закончился: тогда его отправляют обычным.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retr_agent_queue(
     state: State<'_, AppState>,
@@ -2394,10 +2394,10 @@ pub async fn retr_agent_queue(
     prompt: String,
     attachments: Option<Vec<EntryAttachment>>,
     expected_project_key: Option<String>,
-) -> Result<Option<Delivery>, AppError> {
+) -> Result<bool, AppError> {
     let ctx = active_project_context(&state, expected_project_key.as_deref())?;
     let key = (db_scope_key(&ctx.db_path), session_id);
-    Ok(state.chat_turns.inbox(&key).and_then(|inbox| {
+    Ok(state.chat_turns.inbox(&key).is_some_and(|inbox| {
         inbox.push(QueuedMessage {
             id: message_id,
             text: prompt,

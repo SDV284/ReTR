@@ -10,7 +10,7 @@ use retr_agent::harness::{
     delete_cli_session, harness_profile_dir, set_harness_profiles_base_dir, ExternalHarnessRunner,
     HarnessKind, HarnessProfile,
 };
-use retr_agent::inbox::{Delivery, Inbox, QueuedMessage};
+use retr_agent::inbox::{Inbox, QueuedMessage};
 use retr_mcp::McpService;
 use retr_project::ProjectDb;
 use rpy_ai::Reasoning;
@@ -167,7 +167,7 @@ async fn claude_local_model_keeps_and_replaces_the_session() {
         .create_chat_session("t", "main", None, None, None, None, None, None)
         .unwrap()
         .id;
-    let inbox = Inbox::open(Delivery::for_harness(&profile));
+    let inbox = Inbox::open();
     inbox.push(QueuedMessage {
         id: "a".into(),
         text: "LATER".into(),

@@ -141,8 +141,8 @@ export interface QueuedMessage {
   id: string;
   text: string;
   attachments: EntryAttachment[];
-  /** Когда агент его увидит: между шагами или после ответа. */
-  delivery: "step" | "turn" | null;
+  /** Очередь хода его приняла: агент увидит его между шагами. */
+  accepted: boolean;
   /** Ход закончился, сообщение начинает следующий. */
   sending?: boolean;
 }
@@ -3211,14 +3211,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           [sessionId]: update(s.queuedBySession[sessionId] ?? []),
         },
       }));
-    change((list) => [...list, { id, text, attachments, delivery: null }]);
+    change((list) => [...list, { id, text, attachments, accepted: false }]);
     if (!get().streamingBySession[sessionId]) return;
     try {
-      const delivery = await api.retrAgentQueue(sessionId, id, text, attachments);
-      change((list) => list.map((m) => (m.id === id ? { ...m, delivery } : m)));
+      const accepted = await api.retrAgentQueue(sessionId, id, text, attachments);
+      change((list) => list.map((m) => (m.id === id ? { ...m, accepted } : m)));
       // Ход закончился, пока сообщение шло, и его `done` карточки ещё не видел.
       const left = get().queuedBySession[sessionId]?.some((m) => m.id === id);
-      if (delivery === null && left && !get().streamingBySession[sessionId]) {
+      if (!accepted && left && !get().streamingBySession[sessionId]) {
         await get().sendQueued(sessionId);
       }
     } catch (e) {
@@ -3229,8 +3229,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   unqueueMessage: async (sessionId, id) => {
     if (get().streamingBySession[sessionId]) {
       const card = get().queuedBySession[sessionId]?.find((m) => m.id === id);
-      // Без `delivery` очередь хода сообщения не приняла, забирать его не у кого.
-      if (card?.delivery && !(await api.retrAgentUnqueue(sessionId, id).catch(() => false))) {
+      // Если очередь хода сообщения не приняла, забирать его не у кого.
+      if (card?.accepted && !(await api.retrAgentUnqueue(sessionId, id).catch(() => false))) {
         return false;
       }
     }
@@ -3259,7 +3259,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       queuedBySession: {
         ...s.queuedBySession,
         [sessionId]: [
-          ...ready.map((m) => ({ ...m, delivery: null, sending: false })),
+          ...ready.map((m) => ({ ...m, accepted: false, sending: false })),
           ...(s.queuedBySession[sessionId] ?? []),
         ],
       },

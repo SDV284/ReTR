@@ -8,7 +8,7 @@ use std::{
 };
 
 use retr_agent::harness::{set_harness_profiles_base_dir, HarnessKind, HarnessProfile};
-use retr_agent::inbox::{Delivery, Inbox, QueuedMessage};
+use retr_agent::inbox::{Inbox, QueuedMessage};
 use retr_agent::{AgentError, AgentEvent, ExternalHarnessRunner};
 use retr_mcp::McpService;
 use retr_project::{CliSessionRow, ProjectDb};
@@ -172,6 +172,13 @@ async fn stop_and_retry_keep_the_session() {
     let (resumed, prompt) = chat.last_call();
     assert_eq!(resumed.as_deref(), Some("claude-1"));
     assert!(prompt.ends_with("второй"), "{prompt}");
+
+    let res = chat.turn("hang", &chat.codex, "третий", None).await;
+    assert!(matches!(res, Err(AgentError::Cancelled)), "{res:?}");
+    assert_eq!(
+        chat.session(&chat.codex).unwrap().external_session_id,
+        "codex-4"
+    );
 }
 
 #[tokio::test]
@@ -259,8 +266,15 @@ async fn deleted_messages_are_forgotten_by_the_cli_too() {
 
 #[tokio::test]
 async fn message_sent_during_a_turn_is_read_between_steps() {
-    let chat = Chat::new("steer");
-    let inbox = Inbox::open(Delivery::for_harness(&chat.claude));
+    for (name, codex) in [("steer", false), ("steer-codex", true)] {
+        message_is_read_between_steps(name, codex).await;
+    }
+}
+
+async fn message_is_read_between_steps(name: &str, codex: bool) {
+    let chat = Chat::new(name);
+    let profile = if codex { &chat.codex } else { &chat.claude };
+    let inbox = Inbox::open();
     let queued = |id: &str, text: &str| QueuedMessage {
         id: id.into(),
         text: text.into(),
@@ -269,11 +283,11 @@ async fn message_sent_during_a_turn_is_read_between_steps() {
     inbox.push(queued("a", "УТОЧНЕНИЕ"));
     inbox.push(queued("b", "ЕЩЁ"));
     let answer = chat
-        .turn_with("step", &chat.claude, "ЗАДАНИЕ", None, inbox.clone())
+        .turn_with("step", profile, "ЗАДАНИЕ", None, inbox.clone())
         .await
         .unwrap();
     assert_eq!(answer, "read: УТОЧНЕНИЕ\n\nЕЩЁ");
-    assert_eq!(inbox.push(queued("c", "поздно")), None);
+    assert!(!inbox.push(queued("c", "поздно")));
 
     let rows = chat.db.list_chat_messages(chat.id).unwrap();
     let short: Vec<_> = rows
@@ -300,7 +314,7 @@ async fn message_sent_during_a_turn_is_read_between_steps() {
     assert_ne!(rows[1].run_id, rows[2].run_id);
 
     // Сессия видела весь разговор: повторять его в следующем запросе незачем.
-    chat.turn("ok", &chat.claude, "ДАЛЬШЕ", None).await.unwrap();
+    chat.turn("ok", profile, "ДАЛЬШЕ", None).await.unwrap();
     assert_eq!(chat.last_call().1, "ДАЛЬШЕ");
 }
 
@@ -313,7 +327,7 @@ async fn antigravity_reads_a_message_between_steps_or_leaves_it_in_the_chat() {
         let chat = Chat::new(&format!("agy-{mode}"));
         let mut agy = HarnessProfile::from_kind(HarnessKind::Antigravity, "agy-fake", "Agy");
         agy.binary_override = chat.claude.binary_override.clone();
-        let inbox = Inbox::open(Delivery::for_harness(&agy));
+        let inbox = Inbox::open();
         inbox.push(QueuedMessage {
             id: "a".into(),
             text: "УТОЧНЕНИЕ".into(),

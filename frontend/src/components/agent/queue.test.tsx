@@ -55,7 +55,7 @@ const write = (text: string) => {
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
-  mocks.retrAgentQueue.mockResolvedValue("step");
+  mocks.retrAgentQueue.mockResolvedValue(true);
   mocks.retrAgentUnqueue.mockResolvedValue(true);
   mocks.retrAgentSend.mockResolvedValue(undefined);
   mocks.retrListSessions.mockResolvedValue([session]);
@@ -110,7 +110,7 @@ describe("messages sent while the agent works", () => {
   it("gives the text back unless the agent already has it", async () => {
     render(<Chat />);
     write("Передумал");
-    await waitFor(() => expect(store().queuedBySession[7][0].delivery).toBe("step"));
+    await waitFor(() => expect(store().queuedBySession[7][0].accepted).toBe(true));
 
     mocks.retrAgentUnqueue.mockResolvedValueOnce(false);
     fireEvent.click(screen.getByLabelText("Не отправлять"));
@@ -123,12 +123,10 @@ describe("messages sent while the agent works", () => {
   });
 
   it("starts the next turn when the agent finishes without reading", async () => {
-    mocks.retrAgentQueue.mockResolvedValue("turn");
     render(<Chat />);
     write("Первое");
     write("Второе");
-    await waitFor(() => expect(store().queuedBySession[7].every((m) => m.delivery)).toBe(true));
-    expect(screen.getByTestId("agent-queue").textContent).toContain("когда закончит отвечать");
+    await waitFor(() => expect(store().queuedBySession[7].every((m) => m.accepted)).toBe(true));
 
     const done = [message(1, "user", "Задание"), message(2, "assistant", "Готово")];
     mocks.retrListMessages.mockResolvedValue(done);
@@ -150,7 +148,7 @@ describe("messages sent while the agent works", () => {
   it("keeps the message after Stop and sends it together with the next one", async () => {
     render(<Chat />);
     write("Осталось");
-    await waitFor(() => expect(store().queuedBySession[7][0].delivery).toBe("step"));
+    await waitFor(() => expect(store().queuedBySession[7][0].accepted).toBe(true));
     await act(() => store().cancelAgentTurn(7));
     expect(screen.getByTestId("agent-queued").textContent).toContain("Агент остановлен");
 
@@ -161,12 +159,12 @@ describe("messages sent while the agent works", () => {
   });
 
   it("sends at once when the turn ended while the message was on its way", async () => {
-    let answer: (v: null) => void = () => {};
+    let answer: (v: boolean) => void = () => {};
     mocks.retrAgentQueue.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     render(<Chat />);
     write("Впритык");
     act(() => useRetrStore.setState({ streamingBySession: {} }));
-    await act(async () => answer(null));
+    await act(async () => answer(false));
     await waitFor(() => expect(mocks.retrAgentSend).toHaveBeenCalledTimes(1));
   });
 });

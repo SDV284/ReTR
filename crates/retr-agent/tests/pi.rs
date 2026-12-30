@@ -5,7 +5,7 @@ use retr_agent::harness::{
     set_harness_profiles_base_dir, ExternalHarnessRunner, HarnessAuthStatus, HarnessKind,
     HarnessProfile,
 };
-use retr_agent::inbox::{Delivery, Inbox, QueuedMessage};
+use retr_agent::inbox::{Inbox, QueuedMessage};
 use retr_mcp::McpService;
 use retr_project::{EntryFilter, ProjectDb};
 use rpy_ai::Reasoning;
@@ -265,7 +265,7 @@ async fn pi_local_model_and_mcp() {
         .create_chat_session("t", "main", None, None, None, None, None, None)
         .unwrap()
         .id;
-    let inbox = Inbox::open(Delivery::for_harness(&profile));
+    let inbox = Inbox::open();
     inbox.push(QueuedMessage {
         id: "a".into(),
         text: "LATER".into(),

@@ -6,7 +6,7 @@ mod claude_usage;
 mod cli_sessions;
 pub mod runner;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
@@ -1242,33 +1242,47 @@ fn parse_codex_model_list(
     }
 }
 
-/// `codex app-server` на время нескольких служебных запросов, строго в `CODEX_HOME` профиля.
+/// `codex app-server`: на время хода или нескольких служебных запросов, строго в `CODEX_HOME` профиля.
 struct CodexAppServer {
     child: Child,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     next_id: i64,
+    /// События, которые пришли, пока ждали ответа на запрос.
+    backlog: VecDeque<Value>,
+    /// Процесс закрыл вывод.
+    closed: bool,
 }
 
 impl CodexAppServer {
-    async fn start(bin: &Path, profile: &HarnessProfile) -> Option<Self> {
-        let mut cmd = build_profile_cli_command(bin, profile, &["app-server".to_string()]);
-        let mut child = cmd.spawn().ok()?;
-        let stdin = child.stdin.take()?;
-        let lines = BufReader::new(child.stdout.take()?).lines();
-        let mut server = Self {
+    fn spawn(mut cmd: Command) -> std::io::Result<Self> {
+        let mut child = cmd.spawn()?;
+        let no_pipe = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        let stdin = child.stdin.take().ok_or_else(no_pipe)?;
+        let stdout = child.stdout.take().ok_or_else(no_pipe)?;
+        Ok(Self {
             child,
             stdin,
-            lines,
+            lines: BufReader::new(stdout).lines(),
             next_id: 1,
-        };
+            backlog: VecDeque::new(),
+            closed: false,
+        })
+    }
+
+    async fn start(bin: &Path, profile: &HarnessProfile) -> Option<Self> {
+        let cmd = build_profile_cli_command(bin, profile, &["app-server".to_string()]);
+        let mut server = Self::spawn(cmd).ok()?;
+        server.hello().await?;
+        Some(server)
+    }
+
+    async fn hello(&mut self) -> Option<()> {
         let client =
             json!({ "clientInfo": { "name": "retr", "version": env!("CARGO_PKG_VERSION") } });
-        server.request("initialize", client).await?;
-        server
-            .send(json!({ "jsonrpc": "2.0", "method": "initialized" }))
-            .await?;
-        Some(server)
+        self.request("initialize", client).await?;
+        self.send(json!({ "jsonrpc": "2.0", "method": "initialized" }))
+            .await
     }
 
     async fn send(&mut self, msg: Value) -> Option<()> {
@@ -1279,6 +1293,19 @@ impl CodexAppServer {
         self.stdin.flush().await.ok()
     }
 
+    /// Следующее сообщение сервера. Ожидание можно прервать без потерь.
+    async fn read(&mut self) -> Option<Value> {
+        loop {
+            let Ok(Some(line)) = self.lines.next_line().await else {
+                self.closed = true;
+                return None;
+            };
+            if let Ok(msg) = serde_json::from_str(&line) {
+                return Some(msg);
+            }
+        }
+    }
+
     /// Ответ целиком, вместе с `error`, если сервер отказал.
     async fn request(&mut self, method: &str, params: Value) -> Option<Value> {
         let id = self.next_id;
@@ -1286,13 +1313,22 @@ impl CodexAppServer {
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
             .await?;
         loop {
-            let line = self.lines.next_line().await.ok()??;
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                if v["id"] == id && v["method"].is_null() {
-                    return Some(v);
+            let msg = self.read().await?;
+            if msg["method"].is_null() {
+                if msg["id"] == id {
+                    return Some(msg);
                 }
+            } else {
+                self.backlog.push_back(msg);
             }
         }
+    }
+
+    /// Отказывает серверу в его просьбе: ReTR не выдаёт разрешений и не отвечает на вопросы.
+    async fn refuse(&mut self, msg: &Value) {
+        let error = json!({ "code": -32601, "message": "not available in ReTR" });
+        self.send(json!({ "jsonrpc": "2.0", "id": msg["id"], "error": error }))
+            .await;
     }
 
     async fn stop(mut self) {

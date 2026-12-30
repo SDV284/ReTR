@@ -2,7 +2,7 @@
 //! - `AcpDriver` (`agy acp`);
 //! - OpenCode (`opencode serve`), см. `opencode.rs`;
 //! - `ClaudeCodeDriver` (`claude -p --output-format stream-json`);
-//! - `CodexDriver` (`codex exec --json`);
+//! - Codex (`codex app-server`), см. `codex.rs`;
 //! - `PiRpcDriver` (`pi --mode rpc --no-builtin-tools`).
 
 use std::collections::{HashMap, HashSet};
@@ -33,10 +33,11 @@ use crate::harness::{
     upsert_live_harness_quota_window, HarnessKind, HarnessProfile, QuotaWindow,
     AGY_APP_DATA_DIR_NAME,
 };
-use crate::inbox::{prompt_text, Delivery, Inbox, QueuedMessage, TurnLog};
+use crate::inbox::{prompt_text, Inbox, QueuedMessage, TurnLog};
 use crate::prompts::{attached_lines, SYSTEM_PROMPT_TRANSLATOR};
 use crate::{AgentError, AgentEvent, DriverKind, EntryAttachment};
 
+mod codex;
 mod opencode;
 pub(super) use opencode::read_opencode_catalog;
 
@@ -925,15 +926,11 @@ impl ExternalHarnessRunner {
         let sandbox_dir = prepare_sandbox_dir(db_path, session_id)
             .map_err(|e| AgentError::Other(format!("не удалось создать sandbox-каталог: {e}")))?;
 
-        let live = prompt
-            .live
-            .take()
-            .filter(|_| Delivery::for_harness(profile) == Delivery::Step)
-            .map(|chat| {
-                let (tx, rx) = mpsc::channel(1);
-                scope.before_answer = Some(steer_hook(chat.inbox, tx));
-                (chat.log, rx)
-            });
+        let live = prompt.live.take().map(|chat| {
+            let (tx, rx) = mpsc::channel(1);
+            scope.before_answer = Some(steer_hook(chat.inbox, tx));
+            (chat.log, rx)
+        });
 
         let log = scope.log.clone();
         let mut mcp_handle = McpHttpServer::start_for_turn(mcp, scope)
@@ -990,7 +987,7 @@ impl ExternalHarnessRunner {
                 }
                 DriverKind::Acp => run_acp_turn(call, &mut acc).await,
                 DriverKind::ClaudeCode => run_claude_turn(call, &mut acc).await,
-                DriverKind::Codex => run_codex_turn(call, &mut acc).await,
+                DriverKind::Codex => codex::run_codex_turn(call, &mut acc).await,
                 DriverKind::PiRpc => run_pi_turn(call, &mut acc).await,
                 DriverKind::BuiltinApi => Err(AgentError::Other(
                     "ExternalHarnessRunner cannot execute BuiltinApi driver".into(),
@@ -1008,22 +1005,15 @@ impl ExternalHarnessRunner {
         mcp_handle.shutdown();
         driver_res?;
 
-        // Для Codex подтягиваем точный `last_token_usage` и `model_context_window` из локального rollout-лога,
-        // чтобы контекстное окно показывало реальное заполнение, а не сумму всех промежуточных tool-шагов.
+        // Лимиты аккаунта Codex пишет в журнал сессии.
         if profile.driver_kind == DriverKind::Codex {
-            if let Some(tel) = read_codex_rollout_telemetry_for_profile(
+            let quota = read_codex_rollout_telemetry_for_profile(
                 profile,
                 acc.external_session_id.as_deref(),
-            ) {
-                if let Some(last_ctx) = tel.last_context_tokens {
-                    acc.context_used = Some(last_ctx);
-                }
-                if let Some(win) = tel.model_context_window {
-                    acc.context_limit = Some(win);
-                }
-                if let Some(q) = tel.quota {
-                    record_live_harness_quota(q);
-                }
+            )
+            .and_then(|tel| tel.quota);
+            if let Some(quota) = quota {
+                record_live_harness_quota(quota);
             }
         }
 
@@ -1076,11 +1066,11 @@ impl DriverCall<'_> {
     }
 }
 
-/// Так Claude Code и Codex отвечают, когда продолжать нечего. ACP-драйвер узнаёт это сам
-/// по ответу на `session/load`.
+/// Так отвечает Claude Code, когда продолжать нечего. Драйверы OpenCode, Codex и ACP узнают это
+/// сами, а pi ReTR проверяет заранее.
 fn is_lost_session(err: &AgentError) -> bool {
     let text = err.to_string().to_ascii_lowercase();
-    text.contains("no conversation found") || text.contains("no rollout found")
+    text.contains("no conversation found")
 }
 
 fn startup_error(name: &str, limit: Duration) -> AgentError {
@@ -1131,7 +1121,7 @@ fn last_chars(s: &str, max: usize) -> String {
     s.chars().skip(skip).collect()
 }
 
-/// Разбор потока JSON-строк от Claude Code, Codex и pi.
+/// Разбор потока JSON-строк от Claude Code и pi.
 struct CliStream {
     kind: DriverKind,
     /// Claude присылает ответ по частям, целые блоки повторять не нужно.
@@ -1154,9 +1144,8 @@ impl CliStream {
     async fn feed(&mut self, v: &Value, acc: &mut TurnAccumulator<'_>) {
         match self.kind {
             DriverKind::ClaudeCode => parse_claude_stream_event(v, self, acc).await,
-            DriverKind::Codex => parse_codex_event(v, self, acc).await,
             DriverKind::PiRpc => parse_pi_event(v, self, acc).await,
-            DriverKind::Acp | DriverKind::BuiltinApi => {}
+            DriverKind::Codex | DriverKind::Acp | DriverKind::BuiltinApi => {}
         }
     }
 }
@@ -1164,20 +1153,17 @@ impl CliStream {
 /// Сколько ждать выхода программы, которая уже закончила ход.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Сообщение для программы, которая читает их со stdin по одному. Codex читает весь ввод
-/// как один запрос, поэтому дописать ему нельзя.
-fn stdin_message(kind: DriverKind, text: &str, first: bool) -> Option<String> {
-    let msg = match kind {
-        DriverKind::ClaudeCode => json!({
+/// Сообщение для программы, которая читает их со stdin по одному.
+fn stdin_message(kind: DriverKind, text: &str, first: bool) -> String {
+    let msg = if kind == DriverKind::PiRpc {
+        json!({ "type": if first { "prompt" } else { "steer" }, "message": text })
+    } else {
+        json!({
             "type": "user",
             "message": { "role": "user", "content": [{ "type": "text", "text": text }] }
-        }),
-        DriverKind::PiRpc => {
-            json!({ "type": if first { "prompt" } else { "steer" }, "message": text })
-        }
-        DriverKind::Codex | DriverKind::Acp | DriverKind::BuiltinApi => return None,
+        })
     };
-    Some(format!("{msg}\n"))
+    format!("{msg}\n")
 }
 
 type StdinLine = (String, Option<oneshot::Sender<()>>);
@@ -1222,14 +1208,9 @@ async fn run_json_lines(
     let mut child = cmd
         .spawn()
         .map_err(|e| AgentError::Other(format!("не удалось запустить {name}: {e}")))?;
-    let first = stdin_message(kind, input, true);
-    let mut stdin = Some(write_stdin(child.stdin.take()));
-    if let Some(tx) = &stdin {
-        let _ = tx.send((first.clone().unwrap_or_else(|| input.to_string()), None));
-    }
-    if first.is_none() {
-        stdin = None;
-    }
+    let stdin = write_stdin(child.stdin.take());
+    let _ = stdin.send((stdin_message(kind, input, true), None));
+    let mut stdin = Some(stdin);
     let stdout = child
         .stdout
         .take()
@@ -1253,10 +1234,8 @@ async fn run_json_lines(
             line = lines.next_line() => line,
             steer = next_steer(&mut steers), if stdin.is_some() => {
                 let text = ProjectDb::open(&acc.db_path())
-                    .map(|db| prompt_text(&db, &steer.messages))
-                    .ok()
-                    .and_then(|text| stdin_message(kind, &text, false));
-                if let (Some(text), Some(tx)) = (text, &stdin) {
+                    .map(|db| stdin_message(kind, &prompt_text(&db, &steer.messages), false));
+                if let (Ok(text), Some(tx)) = (text, &stdin) {
                     if tx.send((text, Some(steer.sent))).is_ok() {
                         acc.unread.extend(steer.messages);
                     }
@@ -1303,19 +1282,22 @@ async fn run_json_lines(
     if stream.finished {
         return Ok(());
     }
-    let what = if acc.is_untouched() {
+    Err(broken_off(name, acc.is_untouched(), status.code(), &stderr))
+}
+
+/// Программа закрылась, не доведя ход до конца.
+fn broken_off(name: &str, untouched: bool, code: Option<i32>, stderr: &str) -> AgentError {
+    let what = if untouched {
         "завершился без ответа"
     } else {
         "оборвал ответ на середине"
     };
-    let code = status
-        .code()
-        .map_or_else(|| "неизвестен".to_string(), |c| c.to_string());
+    let code = code.map_or_else(|| "неизвестен".to_string(), |c| c.to_string());
     let mut msg = format!("{name} {what} (код {code})");
     if !stderr.is_empty() {
-        msg.push_str(&format!(": {}", last_chars(&stderr, 400)));
+        msg.push_str(&format!(": {}", last_chars(stderr, 400)));
     }
-    Err(AgentError::Other(msg))
+    AgentError::Other(msg)
 }
 
 /// Драйвер 1: ACP (Agent Client Protocol) — Antigravity (`agy acp`).
@@ -1383,17 +1365,26 @@ async fn run_acp_turn(
     finish_child(child, stderr_task, Duration::from_millis(350), res).await
 }
 
-/// Ждёт выхода программы, у которой закрыли ввод, и дополняет ошибку тем, что она написала.
-async fn finish_child(
+/// Ждёт выхода программы, у которой закрыли ввод. Возвращает код и то, что она написала в stderr.
+async fn wait_child(
     mut child: Child,
+    stderr: JoinHandle<String>,
+    grace: Duration,
+) -> (Option<i32>, String) {
+    let _ = tokio::time::timeout(grace, child.wait()).await;
+    let _ = child.kill().await;
+    let code = child.wait().await.ok().and_then(|status| status.code());
+    (code, stderr.await.unwrap_or_default())
+}
+
+/// То же, но дополняет ошибку тем, что программа написала.
+async fn finish_child(
+    child: Child,
     stderr: JoinHandle<String>,
     grace: Duration,
     res: Result<(), AgentError>,
 ) -> Result<(), AgentError> {
-    let _ = tokio::time::timeout(grace, child.wait()).await;
-    let _ = child.kill().await;
-    let _ = child.wait().await;
-    let stderr = stderr.await.unwrap_or_default();
+    let (_, stderr) = wait_child(child, stderr, grace).await;
     match res {
         Err(AgentError::Cancelled) => Err(AgentError::Cancelled),
         Err(err) if !stderr.is_empty() && !err.to_string().contains(&stderr) => Err(
@@ -2272,214 +2263,6 @@ fn track_claude_context(ev: &Value, acc: &mut TurnAccumulator<'_>) {
     }
 }
 
-/// Строит аргументы CLI и промпт для `codex exec` / `codex exec resume`
-/// с гарантированной read-only песочницей в обоих режимах.
-#[allow(clippy::too_many_arguments)]
-fn build_codex_exec_args(
-    profile: &HarnessProfile,
-    sandbox_dir: &Path,
-    mcp_url: &str,
-    mcp_token: &str,
-    model_override: Option<&str>,
-    reasoning: Reasoning,
-    external_session_id: Option<&str>,
-    system_prompt: &str,
-    prompt: &str,
-) -> (Vec<String>, String) {
-    if let Some(ext_id) = external_session_id.filter(|s| !s.trim().is_empty()) {
-        let mut a = vec![
-            "exec".to_string(),
-            "resume".to_string(),
-            "--json".to_string(),
-            "--skip-git-repo-check".to_string(),
-            "--trust".to_string(),
-            "-c".to_string(),
-            "sandbox_mode=\"read-only\"".to_string(),
-            "-c".to_string(),
-            "approval_policy=\"never\"".to_string(),
-            "-c".to_string(),
-            format!(
-                "mcp_servers.retr.url={}",
-                serde_json::to_string(mcp_url).unwrap_or_default()
-            ),
-            "-c".to_string(),
-            format!(
-                "mcp_servers.retr.http_headers={{Authorization={}}}",
-                serde_json::to_string(&format!("Bearer {mcp_token}")).unwrap_or_default()
-            ),
-            "-c".to_string(),
-            "mcp_servers.retr.required=true".to_string(),
-        ];
-        if let Some(m) = model_override.map(str::trim).filter(|s| !s.is_empty()) {
-            a.push("-m".to_string());
-            a.push(m.to_string());
-        }
-        if let Some(eff) = map_codex_reasoning_effort(reasoning) {
-            a.push("-c".to_string());
-            a.push(format!("model_reasoning_effort=\"{eff}\""));
-        }
-        a.extend(profile.extra_args.iter().cloned());
-        a.push(ext_id.to_string());
-        a.push("-".to_string());
-        (a, prompt.to_string())
-    } else {
-        let mut a = vec![
-            "exec".to_string(),
-            "--json".to_string(),
-            "--sandbox".to_string(),
-            "read-only".to_string(),
-            "--skip-git-repo-check".to_string(),
-            "--trust".to_string(),
-            "-C".to_string(),
-            sandbox_dir.to_string_lossy().to_string(),
-            "-c".to_string(),
-            "approval_policy=\"never\"".to_string(),
-            "-c".to_string(),
-            format!(
-                "mcp_servers.retr.url={}",
-                serde_json::to_string(mcp_url).unwrap_or_default()
-            ),
-            "-c".to_string(),
-            format!(
-                "mcp_servers.retr.http_headers={{Authorization={}}}",
-                serde_json::to_string(&format!("Bearer {mcp_token}")).unwrap_or_default()
-            ),
-            "-c".to_string(),
-            "mcp_servers.retr.required=true".to_string(),
-        ];
-        if let Some(m) = model_override.map(str::trim).filter(|s| !s.is_empty()) {
-            a.push("-m".to_string());
-            a.push(m.to_string());
-        }
-        if let Some(eff) = map_codex_reasoning_effort(reasoning) {
-            a.push("-c".to_string());
-            a.push(format!("model_reasoning_effort=\"{eff}\""));
-        }
-        a.extend(profile.extra_args.iter().cloned());
-        a.push("-".to_string());
-        (
-            a,
-            format!("{system_prompt}\n\n---\nЗапрос пользователя:\n{prompt}"),
-        )
-    }
-}
-
-/// Драйвер 3: OpenAI Codex (`codex exec --json --sandbox read-only -c mcp_servers.retr...`).
-async fn run_codex_turn(
-    call: DriverCall<'_>,
-    acc: &mut TurnAccumulator<'_>,
-) -> Result<(), AgentError> {
-    let (mut args, prompt) = build_codex_exec_args(
-        call.profile,
-        call.sandbox_dir,
-        call.mcp_url,
-        call.mcp_token,
-        call.model,
-        call.reasoning,
-        call.resume,
-        acc.system_prompt,
-        call.text(),
-    );
-    if acc.ephemeral {
-        args.insert(1, "--ephemeral".to_string());
-    }
-    let mut cmd = build_profile_cli_command(call.binary, call.profile, &args);
-    cmd.current_dir(call.sandbox_dir);
-    run_json_lines(cmd, "Codex", DriverKind::Codex, &prompt, acc, call.cancel).await
-}
-
-async fn parse_codex_event(v: &Value, stream: &mut CliStream, acc: &mut TurnAccumulator<'_>) {
-    match v.get("type").and_then(|t| t.as_str()).unwrap_or("") {
-        "thread.started" => {
-            if let Some(tid) = v.get("thread_id").and_then(|s| s.as_str()) {
-                acc.set_session(tid);
-            }
-        }
-        "item.started" => {
-            if let Some(item) = v.get("item") {
-                if item.get("type").and_then(|t| t.as_str()) == Some("mcp_tool_call") {
-                    let id = item
-                        .get("id")
-                        .and_then(|s| s.as_str())
-                        .unwrap_or("mcp")
-                        .to_string();
-                    let tool = item
-                        .get("tool")
-                        .and_then(|s| s.as_str())
-                        .unwrap_or("retr_tool")
-                        .to_string();
-                    let args = item.get("arguments").cloned().unwrap_or_else(|| json!({}));
-                    acc.push_tool_start(id, tool, args).await;
-                }
-            }
-        }
-        "item.completed" => {
-            if let Some(item) = v.get("item") {
-                match item.get("type").and_then(|t| t.as_str()).unwrap_or("") {
-                    "reasoning" => {
-                        if let Some(txt) = item.get("text").and_then(|s| s.as_str()) {
-                            acc.push_reasoning(txt).await;
-                        }
-                    }
-                    "agent_message" => {
-                        if let Some(txt) = item.get("text").and_then(|s| s.as_str()) {
-                            if !acc.final_text.is_empty() && !acc.final_text.ends_with('\n') {
-                                acc.push_text("\n").await;
-                            }
-                            acc.push_text(txt).await;
-                        }
-                    }
-                    "mcp_tool_call" => {
-                        let id = item
-                            .get("id")
-                            .and_then(|s| s.as_str())
-                            .unwrap_or("mcp")
-                            .to_string();
-                        let tool = item
-                            .get("tool")
-                            .and_then(|s| s.as_str())
-                            .unwrap_or("retr_tool")
-                            .to_string();
-                        let has_err = item.get("error").is_some_and(|e| !e.is_null());
-                        let ok = item.get("status").and_then(|s| s.as_str()) != Some("failed")
-                            && !has_err;
-                        let summary = item
-                            .pointer("/error/message")
-                            .and_then(|s| s.as_str())
-                            .unwrap_or(if ok { "ok" } else { "failed" })
-                            .to_string();
-                        acc.push_tool_result(id, tool, ok, summary).await;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        "turn.completed" => {
-            stream.finished = true;
-            // `error` приходит и при временном обрыве связи, после которого ход продолжается.
-            stream.err = None;
-            if let Some(u) = v.get("usage") {
-                acc.tokens_in += u.get("input_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
-                acc.tokens_out += u.get("output_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
-                acc.cache_read_tokens += u
-                    .get("cached_input_tokens")
-                    .and_then(|x| x.as_i64())
-                    .unwrap_or(0);
-            }
-        }
-        "error" | "turn.failed" => {
-            let msg = v
-                .get("message")
-                .or_else(|| v.pointer("/error/message"))
-                .and_then(|s| s.as_str())
-                .unwrap_or("Codex error")
-                .to_string();
-            stream.err = Some(msg);
-        }
-        _ => {}
-    }
-}
-
 /// Драйвер 4: pi (`pi --mode rpc --no-builtin-tools --no-context-files --approve`).
 async fn run_pi_turn(
     call: DriverCall<'_>,
@@ -2847,40 +2630,6 @@ mod tests {
         assert_eq!(acc.final_text, "Готово");
         assert_eq!(acc.timeline_blocks.len(), 2);
 
-        // Codex JSONL
-        let mut acc2 = TurnAccumulator::new(2, &tx);
-        let mut stream2 = CliStream::new(DriverKind::Codex);
-        parse_codex_event(
-            &json!({"type":"thread.started","thread_id":"th-9"}),
-            &mut stream2,
-            &mut acc2,
-        )
-        .await;
-        parse_codex_event(
-            &json!({"type":"item.completed","item":{"type":"reasoning","text":"think"}}),
-            &mut stream2,
-            &mut acc2,
-        )
-        .await;
-        parse_codex_event(
-            &json!({"type":"item.completed","item":{"type":"mcp_tool_call","id":"mc1","tool":"get_bible","status":"completed","error":null}}),
-            &mut stream2,
-            &mut acc2,
-        )
-        .await;
-        parse_codex_event(
-            &json!({"type":"item.completed","item":{"type":"agent_message","text":"Ответ"}}),
-            &mut stream2,
-            &mut acc2,
-        )
-        .await;
-        assert_eq!(acc2.external_session_id.as_deref(), Some("th-9"));
-        assert_eq!(acc2.final_text, "Ответ");
-        assert!(acc2.timeline_blocks.iter().any(|b| {
-            b.get("type").and_then(|v| v.as_str()) == Some("tool")
-                && b.get("ok").and_then(|v| v.as_bool()) == Some(true)
-        }));
-
         // pi JSON
         let mut acc3 = TurnAccumulator::new(3, &tx);
         let mut stream3 = CliStream::new(DriverKind::PiRpc);
@@ -2997,51 +2746,6 @@ mod tests {
         assert!(warn.contains("during.rpy"));
         assert!(!warn.contains("before.rpy"));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn codex_exec_and_resume_both_enforce_read_only_sandbox() {
-        let profile = crate::harness::default_harness_profiles()
-            .into_iter()
-            .find(|p| p.id == "codex")
-            .unwrap();
-        let sandbox = Path::new("/tmp/retr-sandbox");
-
-        let (fresh_args, fresh_prompt) = build_codex_exec_args(
-            &profile,
-            sandbox,
-            "http://127.0.0.1:4321/mcp",
-            "retr_tok",
-            Some("gpt-5.4"),
-            Reasoning::High,
-            None,
-            SYSTEM_PROMPT_TRANSLATOR,
-            "translate scene",
-        );
-        assert!(fresh_args
-            .windows(2)
-            .any(|w| w == ["--sandbox", "read-only"]));
-        assert!(fresh_args.contains(&"model_reasoning_effort=\"high\"".to_string()));
-        assert!(fresh_prompt.contains("translate scene"));
-
-        let (resume_args, resume_prompt) = build_codex_exec_args(
-            &profile,
-            sandbox,
-            "http://127.0.0.1:4321/mcp",
-            "retr_tok",
-            Some("gpt-5.4"),
-            Reasoning::Low,
-            Some("sess-uuid-123"),
-            SYSTEM_PROMPT_TRANSLATOR,
-            "continue",
-        );
-        assert_eq!(&resume_args[0..2], &["exec", "resume"]);
-        assert!(
-            resume_args.contains(&"sandbox_mode=\"read-only\"".to_string()),
-            "codex exec resume must enforce read-only sandbox: {resume_args:?}"
-        );
-        assert!(resume_args.contains(&"sess-uuid-123".to_string()));
-        assert_eq!(resume_prompt, "continue");
     }
 
     #[tokio::test]
@@ -3205,24 +2909,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn codex_reconnect_is_not_a_failure_once_the_turn_completes() {
-        let (tx, _rx) = mpsc::channel(32);
-        let mut acc = TurnAccumulator::new(1, &tx);
-        let mut stream = CliStream::new(DriverKind::Codex);
-        stream
-            .feed(
-                &json!({"type":"error","message":"Reconnecting... 1/5"}),
-                &mut acc,
-            )
-            .await;
-        assert!(stream.err.is_some() && !stream.finished);
-        stream
-            .feed(&json!({"type":"turn.completed"}), &mut acc)
-            .await;
-        assert!(stream.err.is_none() && stream.finished);
-    }
-
-    #[tokio::test]
     async fn silent_acp_server_is_reported_instead_of_waiting_forever() {
         let (client_io, _server_io) = tokio::io::duplex(1024);
         let (c_read, mut c_write) = tokio::io::split(client_io);
@@ -3266,10 +2952,10 @@ mod tests {
         acc.startup_timeout = Duration::from_millis(200);
         let started = Instant::now();
         let cancel = CancellationToken::new();
-        let err = run_json_lines(cmd, "Codex", DriverKind::Codex, "", &mut acc, &cancel)
+        let err = run_json_lines(cmd, "pi", DriverKind::PiRpc, "", &mut acc, &cancel)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("Codex не отвечает"), "{err}");
+        assert!(err.to_string().contains("pi не отвечает"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 

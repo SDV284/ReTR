@@ -5,12 +5,17 @@ use retr_agent::harness::{
     set_harness_profiles_base_dir, ExternalHarnessRunner, HarnessAuthStatus, HarnessKind,
     HarnessProfile,
 };
+use retr_agent::{
+    inbox::{Inbox, QueuedMessage},
+    AgentError,
+};
 use retr_mcp::McpService;
 use retr_project::{EntryFilter, ProjectDb};
 use rpy_ai::Reasoning;
 use serde_json::{json, Value};
 use std::{
     fs,
+    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -49,15 +54,32 @@ async fn serve(listener: TcpListener, entry: i64, seen: Arc<Mutex<Vec<Value>>>) 
                 .await;
             continue;
         };
+        if request["input"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("HANG")
+        {
+            seen.lock().unwrap().push(request);
+            // Держим соединение открытым, а остальные запросы обслуживаем.
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                drop(stream);
+            });
+            continue;
+        }
         let done = request["input"]
             .as_array()
             .unwrap()
             .iter()
             .rev()
-            .take_while(|m| m["role"] != "user")
+            .take_while(|m| m["role"] != "user" || m.to_string().contains("LATER"))
             .filter(|m| m["type"] == "function_call_output")
             .count();
         let call = match done {
+            _ if request.to_string().contains("HAS_NO_TOOLS") => None,
             0 => Some(("project_overview", json!({}))),
             1 => Some((
                 "stage_edits",
@@ -96,6 +118,16 @@ async fn serve(listener: TcpListener, entry: i64, seen: Arc<Mutex<Vec<Value>>>) 
             )
             .await;
     }
+}
+
+fn count_files(dir: &Path) -> usize {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .map(|e| match e.path() {
+            p if p.is_dir() => count_files(&p),
+            _ => 1,
+        })
+        .sum()
 }
 
 #[tokio::test]
@@ -179,9 +211,8 @@ async fn codex_local_model_and_mcp() {
 
         let requests = seen.lock().unwrap();
         assert_eq!(requests[0]["model"], models[0].id.as_str());
-        if reasoning == Reasoning::High {
-            assert_eq!(requests[0]["reasoning"]["effort"], "high");
-        }
+        let effort = &requests[0]["reasoning"]["effort"];
+        assert_eq!(effort == "high", reasoning == Reasoning::High, "{effort}");
         // Читать чужие файлы и ходить в сеть нечем.
         let tools = requests[0]["tools"].to_string();
         for name in ["exec_command", "\"shell", "view_image", "web_search"] {
@@ -221,6 +252,102 @@ async fn codex_local_model_and_mcp() {
     assert_ne!(turn.external_session_id.unwrap(), old);
     let first = seen.lock().unwrap()[0].to_string();
     assert!(first.contains("FRESH") && !first.contains("RESUMED"));
+
+    // Сообщение, отправленное во время шага, попадает в следующий же запрос к модели.
+    let chat = db
+        .create_chat_session("t", "main", None, None, None, None, None, None)
+        .unwrap()
+        .id;
+    let chat_turn = |text: &str, inbox: Inbox, cancel: CancellationToken| {
+        seen.lock().unwrap().clear();
+        let (path, profile, tx) = (path.clone(), profile.clone(), tx.clone());
+        let (text, model) = (text.to_string(), models[0].id.clone());
+        async move {
+            tokio::time::timeout(
+                Duration::from_secs(40),
+                ExternalHarnessRunner::run_chat_turn(
+                    &path,
+                    None,
+                    Arc::new(McpService::from_db_path(path.clone())),
+                    profile,
+                    Some(model),
+                    None,
+                    None,
+                    chat,
+                    text,
+                    Vec::new(),
+                    None,
+                    inbox,
+                    tx,
+                    cancel,
+                ),
+            )
+            .await
+            .expect("codex не ответил вовремя")
+        }
+    };
+    let none = CancellationToken::new();
+    let inbox = Inbox::open();
+    inbox.push(QueuedMessage {
+        id: "a".into(),
+        text: "LATER".into(),
+        attachments: Vec::new(),
+    });
+    let answer = chat_turn("STEP", inbox, none.clone()).await.unwrap();
+    assert_eq!(answer, "mock-ok");
+    {
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 3, "ход не должен начинаться заново");
+        assert!(!requests[0].to_string().contains("LATER"));
+        assert!(requests[1]["input"].to_string().contains("LATER"));
+    }
+    let rows = db.list_chat_messages(chat).unwrap();
+    let roles: Vec<_> = rows.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
+    let row = db.get_chat_session(chat).unwrap();
+    assert_eq!((row.tokens_in, row.tokens_out), (30, 15), "{row:?}");
+
+    // Остановка посреди ответа: та же сессия продолжается со следующего сообщения.
+    let session = || {
+        let cli = db.get_cli_session(chat, &profile.id).unwrap();
+        cli.unwrap().external_session_id
+    };
+    let first = session();
+    let cancel = CancellationToken::new();
+    let stop = async {
+        while seen.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        cancel.cancel();
+    };
+    let hang = chat_turn("HANG", Inbox::default(), cancel.clone());
+    let (stopped, ()) = tokio::join!(hang, stop);
+    assert!(matches!(stopped, Err(AgentError::Cancelled)), "{stopped:?}");
+    chat_turn("after", Inbox::default(), none.clone())
+        .await
+        .unwrap();
+    assert_eq!(session(), first);
+    assert!(seen.lock().unwrap()[0].to_string().contains("LATER"));
+
+    // Служебный запрос не оставляет после себя сессии.
+    let sessions = || count_files(&harness_profile_dir(&profile.id).join("sessions"));
+    let before = sessions();
+    assert!(before > 0);
+    let title = ExternalHarnessRunner::run_bare_prompt(
+        &path,
+        Arc::new(McpService::from_db_path(path.clone())),
+        &profile,
+        Some(models[0].id.as_str()),
+        Reasoning::Auto,
+        chat,
+        "Придумай название.",
+        "HAS_NO_TOOLS",
+        none,
+    )
+    .await
+    .unwrap();
+    assert_eq!(title, "mock-ok");
+    assert_eq!(sessions(), before);
 
     server.abort();
     drop(db);

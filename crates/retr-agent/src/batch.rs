@@ -2915,7 +2915,7 @@ translate russian scene_b_c3d4e5f6:
             request_delay_ms: 0,
             context_limit: None,
         };
-        let inbox = crate::inbox::Inbox::open(crate::inbox::Delivery::Step);
+        let inbox = crate::inbox::Inbox::open();
         inbox.push(crate::inbox::QueuedMessage {
             id: "card".into(),
             text: "УТОЧНЕНИЕ".into(),

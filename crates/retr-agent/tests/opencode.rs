@@ -6,7 +6,7 @@ use retr_agent::harness::{
     ExternalHarnessRunner, HarnessAuthStatus, HarnessKind, HarnessProfile,
 };
 use retr_agent::{
-    inbox::{Delivery, Inbox, QueuedMessage},
+    inbox::{Inbox, QueuedMessage},
     AgentError,
 };
 use retr_mcp::McpService;
@@ -437,7 +437,7 @@ async fn opencode_local_model_and_mcp() {
     assert_eq!(session(), first);
 
     // 8. Сообщение, отправленное во время шага, попадает в следующий же запрос к модели.
-    let inbox = Inbox::open(Delivery::for_harness(&profile));
+    let inbox = Inbox::open();
     inbox.push(QueuedMessage {
         id: "a".into(),
         text: "LATER".into(),

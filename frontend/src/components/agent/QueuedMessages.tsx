@@ -14,7 +14,6 @@ function reason(
     const what = queued.length > 1 ? "сообщения не отправлены" : "сообщение не отправлено";
     return failed ? what[0].toUpperCase() + what.slice(1) : `Агент остановлен, ${what}`;
   }
-  if (queued.some((m) => m.delivery === "turn")) return "Агент увидит, когда закончит отвечать";
   if (step === "spawn_subagent") return "Агент увидит, когда субагент закончит";
   return "Агент увидит на следующем шаге";
 }

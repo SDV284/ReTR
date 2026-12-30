@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn only_a_working_turn_takes_messages() {
-        use retr_agent::inbox::{Delivery, QueuedMessage};
+        use retr_agent::inbox::QueuedMessage;
         let message = || QueuedMessage {
             id: "a".into(),
             text: "x".into(),
@@ -199,16 +199,16 @@ mod tests {
         let turns = ChatTurns::default();
         assert!(turns.inbox(&key()).is_none());
 
-        let guard = turns.begin_chat(key(), CancellationToken::new(), Inbox::open(Delivery::Step));
+        let guard = turns.begin_chat(key(), CancellationToken::new(), Inbox::open());
         let inbox = turns.inbox(&key()).unwrap();
-        assert_eq!(inbox.push(message()), Some(Delivery::Step));
+        assert!(inbox.push(message()));
         turns.cancel(&key());
         assert!(turns.inbox(&key()).is_none());
         drop(guard);
 
         // Субагентам писать нельзя.
         let _guard = turns.begin(key(), CancellationToken::new());
-        assert_eq!(turns.inbox(&key()).unwrap().push(message()), None);
+        assert!(!turns.inbox(&key()).unwrap().push(message()));
     }
 
     #[tokio::test]

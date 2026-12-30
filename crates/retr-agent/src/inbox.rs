@@ -8,35 +8,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use retr_mcp::RunCell;
 use retr_project::ProjectDb;
-use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::harness::{HarnessKind, HarnessProfile};
 use crate::prompts::attached_lines;
 use crate::{AgentError, AgentEvent, EntryAttachment};
-
-/// Когда агент увидит сообщение.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Delivery {
-    /// Между шагами, ход продолжается.
-    Step,
-    /// Программа так не умеет: сообщение начнёт следующий ход.
-    Turn,
-}
-
-impl Delivery {
-    pub fn for_harness(profile: &HarnessProfile) -> Self {
-        match profile.resolved_kind() {
-            HarnessKind::ClaudeCode
-            | HarnessKind::Pi
-            | HarnessKind::Opencode
-            | HarnessKind::Antigravity => Delivery::Step,
-            HarnessKind::Codex => Delivery::Turn,
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct QueuedMessage {
@@ -48,7 +24,7 @@ pub struct QueuedMessage {
 
 #[derive(Default)]
 struct State {
-    delivery: Option<Delivery>,
+    open: bool,
     messages: Vec<QueuedMessage>,
 }
 
@@ -57,9 +33,9 @@ struct State {
 pub struct Inbox(Arc<Mutex<State>>);
 
 impl Inbox {
-    pub fn open(delivery: Delivery) -> Self {
+    pub fn open() -> Self {
         Self(Arc::new(Mutex::new(State {
-            delivery: Some(delivery),
+            open: true,
             messages: Vec::new(),
         })))
     }
@@ -68,12 +44,13 @@ impl Inbox {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `None`, если ход уже заканчивается: сообщение осталось у отправителя.
-    pub fn push(&self, message: QueuedMessage) -> Option<Delivery> {
+    /// `false`, если ход уже заканчивается: сообщение осталось у отправителя.
+    pub fn push(&self, message: QueuedMessage) -> bool {
         let mut state = self.lock();
-        let delivery = state.delivery?;
-        state.messages.push(message);
-        Some(delivery)
+        if state.open {
+            state.messages.push(message);
+        }
+        state.open
     }
 
     /// `false`, если агент его уже получил.
@@ -86,11 +63,7 @@ impl Inbox {
 
     /// Забирает сообщения, чтобы отдать их агенту между шагами.
     pub(crate) fn take_for_step(&self) -> Vec<QueuedMessage> {
-        let mut state = self.lock();
-        if state.delivery != Some(Delivery::Step) {
-            return Vec::new();
-        }
-        std::mem::take(&mut state.messages)
+        std::mem::take(&mut self.lock().messages)
     }
 
     /// Ход закончен. Непрочитанное остаётся карточками в интерфейсе, он и начнёт с них новый ход.
@@ -199,8 +172,8 @@ mod tests {
 
     #[test]
     fn message_can_be_removed_until_the_agent_takes_it() {
-        let inbox = Inbox::open(Delivery::Step);
-        assert_eq!(inbox.push(message("a")), Some(Delivery::Step));
+        let inbox = Inbox::open();
+        assert!(inbox.push(message("a")));
         inbox.push(message("b"));
         assert!(inbox.remove("a"));
         let taken = inbox.take_for_step();
@@ -208,15 +181,7 @@ mod tests {
         assert!(!inbox.remove("b"));
 
         inbox.close();
-        assert_eq!(inbox.push(message("c")), None);
-        assert_eq!(Inbox::default().push(message("d")), None);
-    }
-
-    #[test]
-    fn programs_without_steps_leave_messages_for_the_next_turn() {
-        let inbox = Inbox::open(Delivery::Turn);
-        assert_eq!(inbox.push(message("a")), Some(Delivery::Turn));
-        assert!(inbox.take_for_step().is_empty());
-        assert!(inbox.remove("a"));
+        assert!(!inbox.push(message("c")));
+        assert!(!Inbox::default().push(message("d")));
     }
 }

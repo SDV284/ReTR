@@ -387,7 +387,7 @@ export const api = {
     prompt: string,
     attachments: EntryAttachment[],
   ) =>
-    callScoped<"step" | "turn" | null>("retr_agent_queue", {
+    callScoped<boolean>("retr_agent_queue", {
       session_id: sessionId,
       message_id: messageId,
       prompt,
