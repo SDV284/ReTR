@@ -9,12 +9,12 @@ use retr_agent::harness::{resolve_harness_binary, resolve_harness_model_context_
 use retr_agent::prompts::build_bible_prompt;
 use retr_agent::titles::{is_default_title, title_by_api, title_by_harness};
 use retr_agent::{
-    check_harness_auth, delete_harness_profile_dir, detect_harnesses, detect_single_harness,
-    fetch_harness_quotas, harness_profile_dir, list_harness_models, run_harness_login,
-    run_harness_logout, scan_harness_presets, AgentEvent, AgentRunConfig, BatchConfig, BatchEngine,
-    BatchMode, BuiltinApiDriver, EntryAttachment, ExternalHarnessRunner, HarnessAuthInfo,
-    HarnessAuthStatus, HarnessDetectedInfo, HarnessModelInfo, HarnessPresetInfo, HarnessProfile,
-    HarnessQuotaInfo, InlineEditRequest,
+    check_harness_auth, delete_cli_session, delete_harness_profile_dir, detect_harnesses,
+    detect_single_harness, fetch_harness_quotas, harness_profile_dir, list_harness_models,
+    remove_sandbox_dir, run_harness_login, run_harness_logout, scan_harness_presets, AgentEvent,
+    AgentRunConfig, BatchConfig, BatchEngine, BatchMode, BuiltinApiDriver, EntryAttachment,
+    ExternalHarnessRunner, HarnessAuthInfo, HarnessAuthStatus, HarnessDetectedInfo,
+    HarnessModelInfo, HarnessPresetInfo, HarnessProfile, HarnessQuotaInfo, InlineEditRequest,
 };
 use retr_mcp::{BatchTriggerFn, McpService, SubagentCancelFn, SubagentTriggerFn};
 use retr_project::{
@@ -1256,9 +1256,77 @@ pub async fn retr_delete_session(
         .as_ref()
         .ok_or_else(|| AppError::NotFound("no active ReTR project".into()))?;
     ensure_expected_project(proj, expected_project_key.as_deref())?;
-    let scope_key = (db_scope_key(&proj.db_path), session_id);
-    state.chat_turns.cancel(&scope_key);
-    Ok(proj.db.delete_chat_session(session_id)?)
+    let tree = proj.db.chat_session_tree(session_id)?;
+    let cleanup = CliCleanup::new(&state, proj, &tree)?;
+    for id in &tree {
+        state.chat_turns.cancel(&(db_scope_key(&proj.db_path), *id));
+    }
+    let deleted = proj.db.delete_chat_session(session_id)?;
+    cleanup.spawn(true);
+    Ok(deleted)
+}
+
+/// Сессии CLI, которые больше не нужны: чат удалили или откатили.
+struct CliCleanup {
+    db_path: PathBuf,
+    chats: Vec<i64>,
+    sessions: Vec<(HarnessProfile, String)>,
+    /// Ходы, которые ещё могут писать в эти файлы.
+    running: Vec<CancellationToken>,
+}
+
+impl CliCleanup {
+    fn new(
+        state: &AppState,
+        proj: &crate::commands::retr::ActiveRetrProject,
+        chats: &[i64],
+    ) -> Result<Self, AppError> {
+        let profiles = lock(&state.settings).get().external_harnesses.clone();
+        let mut cleaned = Vec::new();
+        let mut sessions = Vec::new();
+        let mut running = Vec::new();
+        for &id in chats {
+            match state
+                .chat_turns
+                .finished(&(db_scope_key(&proj.db_path), id))
+            {
+                Some(turn) => running.push(turn),
+                // Файл переводит пакетное задание: оно работает и без чата, не мешаем ему.
+                None if proj.db.get_chat_session(id)?.status == "running" => continue,
+                None => {}
+            }
+            cleaned.push(id);
+            for row in proj.db.list_cli_sessions(id)? {
+                if let Some(p) = profiles.iter().find(|p| p.id == row.profile_id) {
+                    sessions.push((p.clone(), row.external_session_id));
+                }
+            }
+        }
+        Ok(Self {
+            db_path: proj.db_path.clone(),
+            chats: cleaned,
+            sessions,
+            running,
+        })
+    }
+
+    /// Удаляет файлы в фоне, когда остановленные ходы завершатся. У удалённого чата
+    /// (`chat_deleted`) не нужны и рабочие каталоги.
+    fn spawn(self, chat_deleted: bool) {
+        tauri::async_runtime::spawn(async move {
+            for turn in self.running {
+                let _ = tokio::time::timeout(PREVIOUS_TURN_TIMEOUT, turn.cancelled()).await;
+            }
+            for (profile, id) in &self.sessions {
+                delete_cli_session(profile, id).await;
+            }
+            for id in self.chats.into_iter().filter(|_| chat_deleted) {
+                remove_sandbox_dir(&self.db_path, id);
+                // Рядом лежит каталог, в котором придумывали название чата.
+                remove_sandbox_dir(&self.db_path, -id);
+            }
+        });
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1313,11 +1381,14 @@ pub async fn retr_delete_chat_message(
         .as_mut()
         .ok_or_else(|| AppError::NotFound("no active ReTR project".into()))?;
     ensure_expected_project(proj, expected_project_key.as_deref())?;
+    let cleanup = CliCleanup::new(&state, proj, &[session_id])?;
     let scope_key = (db_scope_key(&proj.db_path), session_id);
     state.chat_turns.cancel(&scope_key);
-    Ok(proj
+    let res = proj
         .db
-        .delete_chat_message_from(session_id, message_id, discard_staged)?)
+        .delete_chat_message_from(session_id, message_id, discard_staged)?;
+    cleanup.spawn(false);
+    Ok(res)
 }
 
 /// Редактирует сообщение пользователя, стирает будущий чат, при необходимости сбрасывает
@@ -1344,6 +1415,7 @@ pub async fn retr_edit_chat_message<R: Runtime>(
             .as_mut()
             .ok_or_else(|| AppError::NotFound("no active ReTR project".into()))?;
         ensure_expected_project(proj, expected_project_key.as_deref())?;
+        let cleanup = CliCleanup::new(&state, proj, &[session_id])?;
         let scope_key = (db_scope_key(&proj.db_path), session_id);
         state.chat_turns.cancel(&scope_key);
         let ctx = ActiveProjectContext {
@@ -1358,6 +1430,7 @@ pub async fn retr_edit_chat_message<R: Runtime>(
             &new_content,
             discard_staged,
         )?;
+        cleanup.spawn(false);
         (res, ctx)
     };
 

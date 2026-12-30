@@ -75,6 +75,11 @@ impl ChatTurns {
         }
     }
 
+    /// Сработает, когда текущий ход чата полностью завершится. `None`, если хода нет.
+    pub fn finished(&self, key: &TurnKey) -> Option<CancellationToken> {
+        lock(&self.0).turns.get(key).map(|t| t.finished.clone())
+    }
+
     pub fn cancel_all(&self) {
         for turn in lock(&self.0).turns.values() {
             turn.cancel.cancel();
