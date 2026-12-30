@@ -3,6 +3,7 @@
 //! и драйверы для Antigravity (`agy acp`), OpenCode (`opencode acp`), Claude Code, Codex и pi.
 
 mod claude_usage;
+mod cli_sessions;
 pub mod runner;
 
 use std::collections::HashMap;
@@ -20,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::DriverKind;
 
+pub use cli_sessions::delete_cli_session;
 pub use runner::{ExternalHarnessRunner, HarnessTurnOutput};
 
 fn default_true() -> bool {
@@ -2239,15 +2241,23 @@ pub async fn list_harness_models(
 
 /// Готовит пустой изолированный каталог `.retr/sandbox/<session_id>/` для запуска внешнего CLI.
 pub fn prepare_sandbox_dir(db_path: &Path, session_id: i64) -> Result<PathBuf, std::io::Error> {
-    let retr_dir = db_path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = retr_dir
-        .join("sandbox")
-        .join(format!("session-{session_id}"));
+    let dir = sandbox_dir(db_path, session_id);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn sandbox_dir(db_path: &Path, session_id: i64) -> PathBuf {
+    db_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("sandbox")
+        .join(format!("session-{session_id}"))
+}
+
+/// Удаляет рабочий каталог чата.
+pub fn remove_sandbox_dir(db_path: &Path, session_id: i64) {
+    let _ = std::fs::remove_dir_all(sandbox_dir(db_path, session_id));
 }
 
 /// Слой 4 изоляции (integrity tripwire):

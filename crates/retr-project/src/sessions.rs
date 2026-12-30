@@ -5,8 +5,8 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::error::{ProjectError, Result};
 use crate::model::{
-    BatchChunkRow, BatchJobSummary, ChatMessageRow, ChatSessionRow, MessageRewindPreview,
-    MessageRewindResult,
+    BatchChunkRow, BatchJobSummary, ChatMessageRow, ChatSessionRow, CliSessionRow,
+    MessageRewindPreview, MessageRewindResult,
 };
 use crate::{now_ts, ProjectDb};
 
@@ -21,17 +21,16 @@ fn map_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatSessionRow> {
         driver_kind: r.get(6)?,
         profile_id: r.get(7)?,
         model: r.get(8)?,
-        external_session_id: r.get(9)?,
-        status: r.get(10)?,
-        tokens_in: r.get(11)?,
-        tokens_out: r.get(12)?,
-        context_used: r.get(13)?,
-        context_limit: r.get(14)?,
-        cache_read_tokens: r.get(15)?,
-        compacted_summary: r.get(16)?,
-        compacted_until_msg_id: r.get(17)?,
-        created_at: r.get(18)?,
-        updated_at: r.get(19)?,
+        status: r.get(9)?,
+        tokens_in: r.get(10)?,
+        tokens_out: r.get(11)?,
+        context_used: r.get(12)?,
+        context_limit: r.get(13)?,
+        cache_read_tokens: r.get(14)?,
+        compacted_summary: r.get(15)?,
+        compacted_until_msg_id: r.get(16)?,
+        created_at: r.get(17)?,
+        updated_at: r.get(18)?,
     })
 }
 
@@ -80,7 +79,7 @@ impl ProjectDb {
         self.conn
             .query_row(
                 "SELECT id, title, kind, parent_session_id, batch_job_id, batch_chunk_id,
-                        driver_kind, profile_id, model, external_session_id, status,
+                        driver_kind, profile_id, model, status,
                         tokens_in, tokens_out, context_used, context_limit,
                         cache_read_tokens, compacted_summary, compacted_until_msg_id,
                         created_at, updated_at
@@ -96,7 +95,7 @@ impl ProjectDb {
     pub fn list_chat_sessions(&self) -> Result<Vec<ChatSessionRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, kind, parent_session_id, batch_job_id, batch_chunk_id,
-                    driver_kind, profile_id, model, external_session_id, status,
+                    driver_kind, profile_id, model, status,
                     tokens_in, tokens_out, context_used, context_limit,
                     cache_read_tokens, compacted_summary, compacted_until_msg_id,
                     created_at, updated_at
@@ -136,14 +135,13 @@ impl ProjectDb {
         Ok(n > 0)
     }
 
-    /// Обновляет метаданные драйвера и внешний `external_session_id` (для `--resume` / ACP `session/load`).
+    /// Обновляет метаданные драйвера, которым ведётся чат.
     pub fn set_chat_session_driver_meta(
         &self,
         session_id: i64,
         driver_kind: &str,
         profile_id: Option<&str>,
         model: Option<&str>,
-        external_session_id: Option<&str>,
     ) -> Result<()> {
         let now = now_ts();
         self.conn.execute(
@@ -151,19 +149,84 @@ impl ProjectDb {
              SET driver_kind = ?1,
                  profile_id = COALESCE(?2, profile_id),
                  model = COALESCE(?3, model),
-                 external_session_id = COALESCE(?4, external_session_id),
-                 updated_at = ?5
-             WHERE id = ?6",
+                 updated_at = ?4
+             WHERE id = ?5",
+            params![driver_kind, profile_id, model, now, session_id],
+        )?;
+        Ok(())
+    }
+
+    /// Сессия CLI, в которой этот чат вёлся через подключение `profile_id`.
+    pub fn get_cli_session(
+        &self,
+        session_id: i64,
+        profile_id: &str,
+    ) -> Result<Option<CliSessionRow>> {
+        Ok(self
+            .list_cli_sessions(session_id)?
+            .into_iter()
+            .find(|s| s.profile_id == profile_id))
+    }
+
+    /// Сессии всех CLI, через которые вёлся этот чат.
+    pub fn list_cli_sessions(&self, session_id: i64) -> Result<Vec<CliSessionRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT session_id, profile_id, external_session_id, synced_msg_id
+             FROM chat_cli_sessions WHERE session_id = ?1 ORDER BY profile_id",
+        )?;
+        let rows = stmt
+            .query_map([session_id], |r| {
+                Ok(CliSessionRow {
+                    session_id: r.get(0)?,
+                    profile_id: r.get(1)?,
+                    external_session_id: r.get(2)?,
+                    synced_msg_id: r.get(3)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_cli_session(&self, row: &CliSessionRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO chat_cli_sessions
+                 (session_id, profile_id, external_session_id, synced_msg_id)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(session_id, profile_id) DO UPDATE SET
+                 external_session_id = excluded.external_session_id,
+                 synced_msg_id = excluded.synced_msg_id",
             params![
-                driver_kind,
-                profile_id,
-                model,
-                external_session_id,
-                now,
-                session_id
+                row.session_id,
+                row.profile_id,
+                row.external_session_id,
+                row.synced_msg_id
             ],
         )?;
         Ok(())
+    }
+
+    pub fn delete_cli_session(&self, session_id: i64, profile_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM chat_cli_sessions WHERE session_id = ?1 AND profile_id = ?2",
+            params![session_id, profile_id],
+        )?;
+        Ok(())
+    }
+
+    /// Чат вместе с субагентами и воркерами, которые удалятся с ним.
+    pub fn chat_session_tree(&self, session_id: i64) -> Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare(
+            "WITH RECURSIVE tree(id) AS (
+                 SELECT id FROM chat_sessions WHERE id = ?1
+                 UNION
+                 SELECT s.id FROM chat_sessions s JOIN tree t ON s.parent_session_id = t.id
+             )
+             SELECT id FROM tree",
+        )?;
+        let ids = stmt
+            .query_map([session_id], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(ids)
     }
 
     /// Обновляет статус и счётчики токенов/контекста сессии.
@@ -444,6 +507,11 @@ impl ProjectDb {
                 )?;
             }
         }
+        // CLI помнит и удалённые сообщения: следующий ход начнёт новую сессию с историей из чата.
+        tx.execute(
+            "DELETE FROM chat_cli_sessions WHERE session_id = ?1",
+            [session_id],
+        )?;
         tx.execute(
             "UPDATE chat_sessions SET status = 'idle', updated_at = ?1 WHERE id = ?2",
             params![now, session_id],
@@ -508,6 +576,11 @@ impl ProjectDb {
                 )?;
             }
         }
+        // CLI помнит и удалённые сообщения: следующий ход начнёт новую сессию с историей из чата.
+        tx.execute(
+            "DELETE FROM chat_cli_sessions WHERE session_id = ?1",
+            [session_id],
+        )?;
         tx.execute(
             "UPDATE chat_sessions SET status = 'idle', updated_at = ?1 WHERE id = ?2",
             params![now, session_id],

@@ -5,24 +5,30 @@
 //! - `PiRpcDriver` (`pi -p --mode json --no-builtin-tools`).
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use retr_mcp::{tool_definitions, CallLog, CallRecord, McpHttpServer, McpService, TurnScope};
-use retr_project::ProjectDb;
+use retr_project::{CliSessionRow, ProjectDb};
 use rpy_ai::Reasoning;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStderr, Command};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::handoff::{chat_history, history_budget};
+use crate::harness::cli_sessions::{delete_cli_session, pi_session_exists};
 use crate::harness::{
     agy_profile_gemini_dir, build_profile_cli_command, detect_unauthorized_disk_edits,
     harness_profile_dir, prepare_sandbox_dir, read_codex_rollout_telemetry_for_profile,
-    record_live_harness_quota, resolve_harness_binary, resolve_harness_model_context_limit,
-    split_agy_reasoning_suffix, upsert_live_harness_quota_window, HarnessKind, HarnessProfile,
-    QuotaWindow, AGY_APP_DATA_DIR_NAME,
+    record_live_harness_quota, remove_sandbox_dir, resolve_harness_binary,
+    resolve_harness_model_context_limit, split_agy_reasoning_suffix,
+    upsert_live_harness_quota_window, HarnessKind, HarnessProfile, QuotaWindow,
+    AGY_APP_DATA_DIR_NAME,
 };
 use crate::prompts::SYSTEM_PROMPT_TRANSLATOR;
 use crate::{AgentError, AgentEvent, DriverKind, EntryAttachment};
@@ -39,6 +45,27 @@ pub struct HarnessTurnOutput {
     pub context_used: Option<i64>,
     pub context_limit: Option<i64>,
     pub duration_ms: u64,
+}
+
+/// Сколько ждать, пока программа запустится и ответит в первый раз. Дальше предела нет:
+/// модель может думать долго.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Текст запроса для двух случаев: сессия CLI продолжается или начинается заново.
+struct Prompt<'a> {
+    resumed: &'a str,
+    fresh: &'a str,
+    /// Последнее сообщение чата в этом запросе; `None`, если сессию запоминать не нужно.
+    synced_msg_id: Option<i64>,
+    /// Сказать в ответе, что прошлая сессия не нашлась.
+    announce_lost: bool,
+}
+
+/// Куда записать номер сессии CLI. Пишем сразу, как он стал известен: после остановки
+/// или сбоя следующий ход продолжит ту же сессию.
+struct SessionStore {
+    db_path: PathBuf,
+    synced_msg_id: i64,
 }
 
 /// Начатый программой шаг, на который ещё нет ответа.
@@ -60,6 +87,8 @@ struct TurnAccumulator<'a> {
     tokens_out: i64,
     cache_read_tokens: i64,
     context_used: Option<i64>,
+    /// Вход последнего запроса к модели, к нему прибавляется растущий ответ.
+    context_input: i64,
     context_limit: Option<i64>,
     /// Что на самом деле вызвал агент: записывает наш MCP-сервер.
     log: CallLog,
@@ -70,6 +99,11 @@ struct TurnAccumulator<'a> {
     /// Инструмент программы, в котором ReTR отказал с начала запроса.
     denied: Option<String>,
     system_prompt: &'static str,
+    store: Option<SessionStore>,
+    announce_lost: bool,
+    /// Служебный запрос: просим программу не сохранять сессию.
+    ephemeral: bool,
+    startup_timeout: Duration,
 }
 
 impl<'a> TurnAccumulator<'a> {
@@ -86,6 +120,7 @@ impl<'a> TurnAccumulator<'a> {
             tokens_out: 0,
             cache_read_tokens: 0,
             context_used: None,
+            context_input: 0,
             context_limit: None,
             log: CallLog::default(),
             pending: HashMap::new(),
@@ -93,7 +128,52 @@ impl<'a> TurnAccumulator<'a> {
             last_step: Instant::now(),
             denied: None,
             system_prompt: SYSTEM_PROMPT_TRANSLATOR,
+            store: None,
+            announce_lost: false,
+            ephemeral: false,
+            startup_timeout: STARTUP_TIMEOUT,
         }
+    }
+
+    fn set_session(&mut self, id: &str) {
+        if id.is_empty() || self.external_session_id.as_deref() == Some(id) {
+            return;
+        }
+        self.external_session_id = Some(id.to_string());
+        if let Some(store) = &self.store {
+            let saved = ProjectDb::open(&store.db_path).and_then(|db| {
+                db.set_cli_session(&CliSessionRow {
+                    session_id: self.session_id,
+                    profile_id: self.profile_id.clone(),
+                    external_session_id: id.to_string(),
+                    synced_msg_id: store.synced_msg_id,
+                })
+            });
+            if let Err(e) = saved {
+                tracing::warn!("could not save the CLI session id: {e}");
+            }
+        }
+    }
+
+    /// Прошлая сессия CLI недоступна: дальше идёт новая, с историей чата в запросе.
+    async fn session_lost(&mut self) {
+        self.external_session_id = None;
+        if let Some(store) = &self.store {
+            let _ = ProjectDb::open(&store.db_path)
+                .and_then(|db| db.delete_cli_session(self.session_id, &self.profile_id));
+        }
+        if self.announce_lost {
+            let notice = format!(
+                "> Прошлая сессия {} не нашлась, поэтому агент получил историю этого чата заново.\n\n",
+                self.profile_name
+            );
+            self.push_text(&notice).await;
+        }
+    }
+
+    /// Программа ещё ничего не ответила.
+    fn is_untouched(&self) -> bool {
+        self.timeline_blocks.is_empty()
     }
 
     fn since_start(&self, at: Instant) -> u64 {
@@ -346,7 +426,7 @@ impl ExternalHarnessRunner {
             .filter(|&v| v > 0)
             .or_else(|| resolve_harness_model_context_limit(&profile, &model_name));
 
-        let (prompt, atts, run_id, prev_external_sid) = {
+        let (prompt, fresh_prompt, run_id, prev_external_sid, user_msg_id) = {
             let db = ProjectDb::open(db_path)?;
             let (prompt, atts) = if let Some(msg_id) = reuse_user_message_id {
                 let msg = db.get_chat_message(msg_id)?;
@@ -377,8 +457,9 @@ impl ExternalHarnessRunner {
                 Some(&display_model),
                 Some(&truncate_chars(&prompt, 80)),
             )?;
-            if let Some(msg_id) = reuse_user_message_id {
+            let user_msg_id = if let Some(msg_id) = reuse_user_message_id {
                 db.update_chat_message_run_id(msg_id, run_id)?;
+                msg_id
             } else {
                 let attach_json = if atts.is_empty() {
                     None
@@ -392,18 +473,20 @@ impl ExternalHarnessRunner {
                     &prompt,
                     None,
                     attach_json.as_deref(),
-                )?;
-            }
-
-            let sess = db.get_chat_session(session_id)?;
-            // Переиспользуем `external_session_id` только если эта сессия уже велась тем же harness'ом.
-            let prev_ext = if sess.profile_id.as_deref() == Some(profile.id.as_str())
-                && reuse_user_message_id.is_none()
-            {
-                sess.external_session_id.clone()
-            } else {
-                None
+                )?
+                .id
             };
+
+            // Сессия этого же CLI продолжается. То, что прошло мимо неё (другое подключение,
+            // API), она получает вместе с запросом, а новая сессия получает всю историю.
+            let cli = db.get_cli_session(session_id, &profile.id)?;
+            let budget = history_budget(resolved_ctx_limit);
+            let history = |after| chat_history(&db, session_id, after, user_msg_id, budget);
+            let missed = match &cli {
+                Some(cli) => history(cli.synced_msg_id)?,
+                None => None,
+            };
+            let full = history(0)?;
 
             db.set_chat_session_driver_meta(
                 session_id,
@@ -414,7 +497,6 @@ impl ExternalHarnessRunner {
                 } else {
                     Some(&model_name)
                 },
-                None,
             )?;
             db.update_chat_session_telemetry(session_id, "running", 0, 0, None, None)?;
 
@@ -442,9 +524,15 @@ impl ExternalHarnessRunner {
                 }
             }
 
-            (full_prompt, atts, run_id, prev_ext)
+            let with = |history: Option<String>| history.unwrap_or_default() + &full_prompt;
+            (
+                with(missed),
+                with(full),
+                run_id,
+                cli.map(|c| c.external_session_id),
+                user_msg_id,
+            )
         };
-        let _ = atts;
 
         // Снимок внешне изменённых файлов ДО хода (чтобы tripwire поймал именно новые правки этого хода).
         let pre_modified = tl_dir
@@ -455,7 +543,7 @@ impl ExternalHarnessRunner {
         let res = if cancel.is_cancelled() {
             Err(AgentError::Cancelled)
         } else {
-            Self::run_single_prompt(
+            Self::run_prompt(
                 db_path,
                 mcp,
                 &profile,
@@ -466,9 +554,15 @@ impl ExternalHarnessRunner {
                 },
                 reasoning,
                 session_id,
-                Some(run_id),
+                turn_scope(&profile, Some(run_id)),
+                SYSTEM_PROMPT_TRANSLATOR,
                 prev_external_sid.as_deref(),
-                &prompt,
+                Prompt {
+                    resumed: &prompt,
+                    fresh: &fresh_prompt,
+                    synced_msg_id: Some(user_msg_id),
+                    announce_lost: true,
+                },
                 &events_tx,
                 cancel,
             )
@@ -507,7 +601,7 @@ impl ExternalHarnessRunner {
                     }))
                     .unwrap_or_default(),
                 );
-                db.append_chat_message(
+                let answer = db.append_chat_message(
                     session_id,
                     Some(run_id),
                     "assistant",
@@ -516,17 +610,12 @@ impl ExternalHarnessRunner {
                     None,
                 )?;
                 if let Some(ref ext_sid) = out.external_session_id {
-                    let _ = db.set_chat_session_driver_meta(
+                    db.set_cli_session(&CliSessionRow {
                         session_id,
-                        profile.driver_kind.as_str(),
-                        Some(&profile.id),
-                        if model_name.is_empty() {
-                            None
-                        } else {
-                            Some(&model_name)
-                        },
-                        Some(ext_sid),
-                    );
+                        profile_id: profile.id.clone(),
+                        external_session_id: ext_sid.clone(),
+                        synced_msg_id: answer.id,
+                    })?;
                 }
                 db.finish_agent_run(run_id, "completed", out.tokens_in, out.tokens_out)?;
                 let eff_ctx_used = out.context_used.or_else(|| {
@@ -611,10 +700,39 @@ impl ExternalHarnessRunner {
         events_tx: &mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<HarnessTurnOutput, AgentError> {
-        let mut scope = TurnScope::new(run_id);
-        if profile.resolved_kind() == HarnessKind::Antigravity {
-            scope.max_bytes = AGY_MAX_ANSWER_BYTES;
-        }
+        Self::run_worker_prompt(
+            db_path,
+            mcp,
+            profile,
+            model_override,
+            reasoning,
+            session_id,
+            run_id,
+            external_session_id,
+            prompt,
+            prompt,
+            events_tx,
+            cancel,
+        )
+        .await
+    }
+
+    /// То же, но с отдельным текстом на случай, если прошлая сессия CLI не нашлась.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_worker_prompt(
+        db_path: &Path,
+        mcp: Arc<McpService>,
+        profile: &HarnessProfile,
+        model_override: Option<&str>,
+        reasoning: Reasoning,
+        session_id: i64,
+        run_id: Option<i64>,
+        external_session_id: Option<&str>,
+        prompt: &str,
+        fresh_prompt: &str,
+        events_tx: &mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> Result<HarnessTurnOutput, AgentError> {
         Self::run_prompt(
             db_path,
             mcp,
@@ -622,10 +740,15 @@ impl ExternalHarnessRunner {
             model_override,
             reasoning,
             session_id,
-            scope,
+            turn_scope(profile, run_id),
             SYSTEM_PROMPT_TRANSLATOR,
             external_session_id,
-            prompt,
+            Prompt {
+                resumed: prompt,
+                fresh: fresh_prompt,
+                synced_msg_id: Some(0),
+                announce_lost: false,
+            },
             events_tx,
             cancel,
         )
@@ -661,12 +784,24 @@ impl ExternalHarnessRunner {
             scope,
             system_prompt,
             None,
-            prompt,
+            Prompt {
+                resumed: prompt,
+                fresh: prompt,
+                synced_msg_id: None,
+                announce_lost: false,
+            },
             &tx,
             cancel,
         )
-        .await?;
-        Ok(out.final_text)
+        .await;
+        // Остальные программы не сохраняют такую сессию сами, а в ACP этого не попросить.
+        if let (DriverKind::Acp, Ok(out)) = (profile.driver_kind, &out) {
+            if let Some(id) = &out.external_session_id {
+                delete_cli_session(profile, id).await;
+            }
+        }
+        remove_sandbox_dir(db_path, -session_id);
+        Ok(out?.final_text)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -680,7 +815,7 @@ impl ExternalHarnessRunner {
         scope: TurnScope,
         system_prompt: &'static str,
         external_session_id: Option<&str>,
-        prompt: &str,
+        prompt: Prompt<'_>,
         events_tx: &mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<HarnessTurnOutput, AgentError> {
@@ -710,74 +845,51 @@ impl ExternalHarnessRunner {
             acc.context_limit = Some(lim);
         }
 
-        let driver_res = match profile.driver_kind {
-            DriverKind::Acp => {
-                run_acp_turn(
-                    &binary,
-                    profile,
-                    &sandbox_dir,
-                    &mcp_handle.url,
-                    &mcp_handle.bearer_token,
-                    model_override,
-                    reasoning,
-                    external_session_id,
-                    prompt,
-                    &mut acc,
-                    cancel,
-                )
-                .await
+        acc.ephemeral = prompt.synced_msg_id.is_none();
+        acc.announce_lost = prompt.announce_lost;
+        acc.store = prompt.synced_msg_id.map(|synced_msg_id| SessionStore {
+            db_path: db_path.to_path_buf(),
+            synced_msg_id,
+        });
+
+        let mut resume = external_session_id.filter(|s| !s.trim().is_empty());
+        if let Some(id) = resume {
+            if profile.driver_kind == DriverKind::PiRpc
+                && !pi_session_exists(profile, id, &sandbox_dir)
+            {
+                acc.session_lost().await;
+                resume = None;
             }
-            DriverKind::ClaudeCode => {
-                run_claude_turn(
-                    &binary,
-                    profile,
-                    &sandbox_dir,
-                    &mcp_handle.url,
-                    &mcp_handle.bearer_token,
-                    model_override,
-                    reasoning,
-                    external_session_id,
-                    prompt,
-                    &mut acc,
-                    cancel,
-                )
-                .await
+        }
+        let driver_res = loop {
+            let call = DriverCall {
+                binary: &binary,
+                profile,
+                sandbox_dir: &sandbox_dir,
+                mcp_url: &mcp_handle.url,
+                mcp_token: &mcp_handle.bearer_token,
+                model: model_override.map(str::trim).filter(|m| !m.is_empty()),
+                reasoning,
+                resume,
+                prompt: &prompt,
+                cancel: &cancel,
+            };
+            let res = match profile.driver_kind {
+                DriverKind::Acp => run_acp_turn(call, &mut acc).await,
+                DriverKind::ClaudeCode => run_claude_turn(call, &mut acc).await,
+                DriverKind::Codex => run_codex_turn(call, &mut acc).await,
+                DriverKind::PiRpc => run_pi_turn(call, &mut acc).await,
+                DriverKind::BuiltinApi => Err(AgentError::Other(
+                    "ExternalHarnessRunner cannot execute BuiltinApi driver".into(),
+                )),
+            };
+            match res {
+                Err(e) if resume.is_some() && acc.is_untouched() && is_lost_session(&e) => {
+                    acc.session_lost().await;
+                    resume = None;
+                }
+                other => break other,
             }
-            DriverKind::Codex => {
-                run_codex_turn(
-                    &binary,
-                    profile,
-                    &sandbox_dir,
-                    &mcp_handle.url,
-                    &mcp_handle.bearer_token,
-                    model_override,
-                    reasoning,
-                    external_session_id,
-                    prompt,
-                    &mut acc,
-                    cancel,
-                )
-                .await
-            }
-            DriverKind::PiRpc => {
-                run_pi_turn(
-                    &binary,
-                    profile,
-                    &sandbox_dir,
-                    &mcp_handle.url,
-                    &mcp_handle.bearer_token,
-                    model_override,
-                    reasoning,
-                    external_session_id,
-                    prompt,
-                    &mut acc,
-                    cancel,
-                )
-                .await
-            }
-            DriverKind::BuiltinApi => Err(AgentError::Other(
-                "ExternalHarnessRunner cannot execute BuiltinApi driver".into(),
-            )),
         };
 
         mcp_handle.shutdown();
@@ -818,21 +930,202 @@ impl ExternalHarnessRunner {
     }
 }
 
-/// Драйвер 1: ACP (Agent Client Protocol) — Antigravity (`agy acp`) и OpenCode (`opencode acp`).
-#[allow(clippy::too_many_arguments)]
-async fn run_acp_turn(
-    binary: &Path,
-    profile: &HarnessProfile,
-    sandbox_dir: &Path,
-    mcp_url: &str,
-    mcp_token: &str,
-    model_override: Option<&str>,
+fn turn_scope(profile: &HarnessProfile, run_id: Option<i64>) -> TurnScope {
+    let mut scope = TurnScope::new(run_id);
+    if profile.resolved_kind() == HarnessKind::Antigravity {
+        scope.max_bytes = AGY_MAX_ANSWER_BYTES;
+    }
+    scope
+}
+
+/// Всё, что нужно драйверу для одного запуска программы.
+struct DriverCall<'a> {
+    binary: &'a Path,
+    profile: &'a HarnessProfile,
+    sandbox_dir: &'a Path,
+    mcp_url: &'a str,
+    mcp_token: &'a str,
+    model: Option<&'a str>,
     reasoning: Reasoning,
-    external_session_id: Option<&str>,
-    prompt: &str,
+    resume: Option<&'a str>,
+    prompt: &'a Prompt<'a>,
+    cancel: &'a CancellationToken,
+}
+
+impl DriverCall<'_> {
+    fn text(&self) -> &str {
+        if self.resume.is_some() {
+            self.prompt.resumed
+        } else {
+            self.prompt.fresh
+        }
+    }
+}
+
+/// Так Claude Code и Codex отвечают, когда продолжать нечего. ACP-драйвер узнаёт это сам
+/// по ответу на `session/load`.
+fn is_lost_session(err: &AgentError) -> bool {
+    let text = err.to_string().to_ascii_lowercase();
+    text.contains("no conversation found") || text.contains("no rollout found")
+}
+
+fn startup_error(name: &str, limit: Duration) -> AgentError {
+    AgentError::Other(format!(
+        "{name} не отвечает уже {} с. Проверьте, что программа запускается и вход выполнен.",
+        limit.as_secs()
+    ))
+}
+
+/// Шаг запуска, на который программа обязана ответить быстро.
+async fn startup_step<T>(
+    name: &str,
+    limit: Duration,
+    step: impl Future<Output = Result<T, AgentError>>,
+) -> Result<T, AgentError> {
+    tokio::time::timeout(limit, step)
+        .await
+        .unwrap_or_else(|_| Err(startup_error(name, limit)))
+}
+
+/// Собирает конец stderr: причина сбоя обычно в последних строках.
+fn collect_stderr(stderr: Option<ChildStderr>) -> JoinHandle<String> {
+    const MAX: usize = 4000;
+    tokio::spawn(async move {
+        let mut out = String::new();
+        if let Some(stderr) = stderr {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                out.push_str(&line);
+                out.push('\n');
+                if out.len() > 2 * MAX {
+                    out = last_chars(&out, MAX);
+                }
+            }
+        }
+        last_chars(out.trim(), MAX)
+    })
+}
+
+fn last_chars(s: &str, max: usize) -> String {
+    let skip = s.chars().count().saturating_sub(max);
+    s.chars().skip(skip).collect()
+}
+
+/// Разбор потока JSON-строк от Claude Code, Codex и pi.
+struct CliStream {
+    kind: DriverKind,
+    /// Claude присылает ответ по частям, целые блоки повторять не нужно.
+    saw_deltas: bool,
+    err: Option<String>,
+    /// Программа сообщила, что ход завершён. Без этого ответ считается оборванным.
+    finished: bool,
+}
+
+impl CliStream {
+    fn new(kind: DriverKind) -> Self {
+        Self {
+            kind,
+            saw_deltas: false,
+            err: None,
+            finished: false,
+        }
+    }
+
+    async fn feed(&mut self, v: &Value, acc: &mut TurnAccumulator<'_>) {
+        match self.kind {
+            DriverKind::ClaudeCode => parse_claude_stream_event(v, self, acc).await,
+            DriverKind::Codex => parse_codex_event(v, self, acc).await,
+            DriverKind::PiRpc => parse_pi_event(v, self, acc).await,
+            DriverKind::Acp | DriverKind::BuiltinApi => {}
+        }
+    }
+}
+
+/// Запускает программу, которая печатает события хода JSON-строками, и читает их до конца.
+async fn run_json_lines(
+    mut cmd: Command,
+    name: &str,
+    kind: DriverKind,
+    input: &str,
     acc: &mut TurnAccumulator<'_>,
-    cancel: CancellationToken,
+    cancel: &CancellationToken,
 ) -> Result<(), AgentError> {
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| AgentError::Other(format!("не удалось запустить {name}: {e}")))?;
+    // Пишем отдельно от чтения: большой запрос иначе мог бы упереться в заполненный вывод.
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = input.to_string();
+        tokio::spawn(async move {
+            let _ = stdin.write_all(input.as_bytes()).await;
+            let _ = stdin.shutdown().await;
+        });
+    }
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| AgentError::Other(format!("{name}: stdout unavailable")))?;
+    let stderr_task = collect_stderr(child.stderr.take());
+
+    let mut lines = BufReader::new(stdout).lines();
+    let mut stream = CliStream::new(kind);
+    let startup = tokio::time::sleep(acc.startup_timeout);
+    tokio::pin!(startup);
+    let mut answered = false;
+    let read = loop {
+        let line = tokio::select! {
+            _ = cancel.cancelled() => break Err(AgentError::Cancelled),
+            _ = &mut startup, if !answered => break Err(startup_error(name, acc.startup_timeout)),
+            line = lines.next_line() => line,
+        };
+        match line {
+            Ok(Some(line)) => {
+                if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
+                    answered = true;
+                    stream.feed(&v, acc).await;
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(AgentError::Other(format!("{name}: stdout read: {e}"))),
+        }
+    };
+    if let Err(e) = read {
+        let _ = child.kill().await;
+        return Err(e);
+    }
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| AgentError::Other(format!("{name}: wait: {e}")))?;
+    let stderr = stderr_task.await.unwrap_or_default();
+    if let Some(err) = stream.err {
+        return Err(AgentError::Other(err));
+    }
+    if stream.finished {
+        return Ok(());
+    }
+    let what = if acc.is_untouched() {
+        "завершился без ответа"
+    } else {
+        "оборвал ответ на середине"
+    };
+    let code = status
+        .code()
+        .map_or_else(|| "неизвестен".to_string(), |c| c.to_string());
+    let mut msg = format!("{name} {what} (код {code})");
+    if !stderr.is_empty() {
+        msg.push_str(&format!(": {}", last_chars(&stderr, 400)));
+    }
+    Err(AgentError::Other(msg))
+}
+
+/// Драйвер 1: ACP (Agent Client Protocol) — Antigravity (`agy acp`) и OpenCode (`opencode acp`).
+async fn run_acp_turn(
+    call: DriverCall<'_>,
+    acc: &mut TurnAccumulator<'_>,
+) -> Result<(), AgentError> {
+    let profile = call.profile;
     let mut args = vec!["acp".to_string()];
     if profile.resolved_kind() == HarnessKind::Antigravity {
         let pdir = harness_profile_dir(&profile.id);
@@ -848,11 +1141,11 @@ async fn run_acp_turn(
     }
     args.extend(profile.extra_args.iter().cloned());
 
-    let mut cmd = build_profile_cli_command(binary, profile, &args);
-    cmd.current_dir(sandbox_dir);
+    let mut cmd = build_profile_cli_command(call.binary, profile, &args);
+    cmd.current_dir(call.sandbox_dir);
     let ask_builtin_tools = profile.strict_isolation
         && profile.resolved_kind() == HarnessKind::Opencode
-        && is_opencode_zen_model(model_override.unwrap_or(&profile.default_model));
+        && is_opencode_zen_model(call.model.unwrap_or(&profile.default_model));
     if ask_builtin_tools {
         cmd.env(
             "OPENCODE_CONFIG_CONTENT",
@@ -871,38 +1164,26 @@ async fn run_acp_turn(
         .stdout
         .take()
         .ok_or_else(|| AgentError::Other("ACP stdout unavailable".into()))?;
-    let stderr = child.stderr.take();
-    let stderr_task = tokio::spawn(async move {
-        let mut out = String::new();
-        if let Some(s) = stderr {
-            let mut r = BufReader::new(s).lines();
-            while let Ok(Some(l)) = r.next_line().await {
-                if out.len() < 4000 {
-                    out.push_str(&l);
-                    out.push('\n');
-                }
-            }
-        }
-        out
-    });
+    let stderr_task = collect_stderr(child.stderr.take());
 
     let mut lines = BufReader::new(stdout).lines();
     let is_opencode = profile.resolved_kind() == HarnessKind::Opencode;
-    let cwd = sandbox_dir.to_string_lossy().into_owned();
+    let cwd = call.sandbox_dir.to_string_lossy().into_owned();
     let mcp_servers = json!([{
         "type": "http",
         "name": "retr",
-        "url": mcp_url,
-        "headers": [{ "name": "Authorization", "value": format!("Bearer {mcp_token}") }]
+        "url": call.mcp_url,
+        "headers": [{ "name": "Authorization", "value": format!("Bearer {}", call.mcp_token) }]
     }]);
 
-    let warned_prompt;
-    let prompt = if ask_builtin_tools {
-        warned_prompt = format!("{BUILTIN_TOOLS_WARNING}\n\n{prompt}");
-        warned_prompt.as_str()
-    } else {
-        prompt
+    let warn = |text: &str| {
+        if ask_builtin_tools {
+            format!("{BUILTIN_TOOLS_WARNING}\n\n{text}")
+        } else {
+            text.to_string()
+        }
     };
+    let (resumed, fresh) = (warn(call.prompt.resumed), warn(call.prompt.fresh));
     let res = run_acp_protocol(
         &mut lines,
         &mut stdin,
@@ -910,12 +1191,13 @@ async fn run_acp_turn(
         profile.strict_isolation,
         &cwd,
         &mcp_servers,
-        model_override,
-        reasoning,
-        external_session_id,
-        prompt,
+        call.model,
+        call.reasoning,
+        call.resume,
+        &resumed,
+        &fresh,
         acc,
-        &cancel,
+        call.cancel,
     )
     .await;
 
@@ -951,7 +1233,8 @@ async fn run_acp_protocol<R, W>(
     model_override: Option<&str>,
     reasoning: Reasoning,
     external_session_id: Option<&str>,
-    prompt: &str,
+    resumed_prompt: &str,
+    fresh_prompt: &str,
     acc: &mut TurnAccumulator<'_>,
     cancel: &CancellationToken,
 ) -> Result<(), AgentError>
@@ -973,16 +1256,22 @@ where
             }
         }
     });
+    let limit = acc.startup_timeout;
+    let name = acc.profile_name.clone();
     write_ndjson(stdin, &init_req).await?;
     let mut latest_config_options: Option<Value> = None;
-    let _init_resp = wait_acp_response(
-        lines,
-        stdin,
-        1,
-        strict_isolation,
-        acc,
-        &mut latest_config_options,
-        cancel,
+    let _init_resp = startup_step(
+        &name,
+        limit,
+        wait_acp_response(
+            lines,
+            stdin,
+            1,
+            strict_isolation,
+            acc,
+            &mut latest_config_options,
+            cancel,
+        ),
     )
     .await?;
 
@@ -1004,24 +1293,28 @@ where
         drop(sink);
         let mut replay = TurnAccumulator::new(acc.session_id, &discard);
         latest_config_options = None;
-        match wait_acp_response(
-            lines,
-            stdin,
-            next_id,
-            strict_isolation,
-            &mut replay,
-            &mut latest_config_options,
-            cancel,
+        let loaded = tokio::time::timeout(
+            limit,
+            wait_acp_response(
+                lines,
+                stdin,
+                next_id,
+                strict_isolation,
+                &mut replay,
+                &mut latest_config_options,
+                cancel,
+            ),
         )
         .await
-        {
+        .map_err(|_| startup_error(&name, limit))?;
+        match loaded {
             Ok(mut response) => {
                 merge_config_options(&mut response, &latest_config_options);
                 resumed = true;
                 session = Some((prev_id.to_string(), response));
             }
             Err(AgentError::Cancelled) => return Err(AgentError::Cancelled),
-            Err(_) => {}
+            Err(_) => acc.session_lost().await,
         }
         next_id += 1;
     }
@@ -1040,14 +1333,18 @@ where
             }),
         )
         .await?;
-        let mut resp = wait_acp_response(
-            lines,
-            stdin,
-            next_id,
-            strict_isolation,
-            acc,
-            &mut latest_config_options,
-            cancel,
+        let mut resp = startup_step(
+            &name,
+            limit,
+            wait_acp_response(
+                lines,
+                stdin,
+                next_id,
+                strict_isolation,
+                acc,
+                &mut latest_config_options,
+                cancel,
+            ),
         )
         .await?;
         merge_config_options(&mut resp, &latest_config_options);
@@ -1057,7 +1354,7 @@ where
             .ok_or_else(|| AgentError::Other("ACP session/new did not return sessionId".into()))?;
         (sid.to_string(), resp)
     };
-    acc.external_session_id = Some(acp_session_id.clone());
+    acc.set_session(&acp_session_id);
 
     // 3. Явный выбор модели и уровня рассуждения строго ДО session/prompt (отказ без генерации!).
     let requested_model = model_override.map(str::trim).filter(|m| !m.is_empty());
@@ -1110,14 +1407,18 @@ where
             };
             latest_config_options = None;
             write_ndjson(stdin, &request).await?;
-            let mut response = wait_acp_response(
-                lines,
-                stdin,
-                next_id,
-                strict_isolation,
-                acc,
-                &mut latest_config_options,
-                cancel,
+            let mut response = startup_step(
+                &name,
+                limit,
+                wait_acp_response(
+                    lines,
+                    stdin,
+                    next_id,
+                    strict_isolation,
+                    acc,
+                    &mut latest_config_options,
+                    cancel,
+                ),
             )
             .await?;
             merge_config_options(&mut response, &latest_config_options);
@@ -1177,10 +1478,10 @@ where
 
     // 4. session/prompt
     let full_text_prompt = if resumed {
-        prompt.to_string()
+        resumed_prompt.to_string()
     } else {
         format!(
-            "{}\n\n---\nЗапрос пользователя:\n{prompt}",
+            "{}\n\n---\nЗапрос пользователя:\n{fresh_prompt}",
             acc.system_prompt
         )
     };
@@ -1304,14 +1605,19 @@ where
         )
         .await?;
         let mut updated_cfg: Option<Value> = None;
-        let mut response = wait_acp_response(
-            lines,
-            stdin,
-            req_id,
-            strict_isolation,
-            acc,
-            &mut updated_cfg,
-            cancel,
+        let (name, limit) = (acc.profile_name.clone(), acc.startup_timeout);
+        let mut response = startup_step(
+            &name,
+            limit,
+            wait_acp_response(
+                lines,
+                stdin,
+                req_id,
+                strict_isolation,
+                acc,
+                &mut updated_cfg,
+                cancel,
+            ),
         )
         .await?;
         merge_config_options(&mut response, &updated_cfg);
@@ -1625,33 +1931,32 @@ async fn handle_acp_update(params: &Value, acc: &mut TurnAccumulator<'_>) {
                 .await;
             }
         }
+        "usage_update" => {
+            if let Some(used) = upd.get("used").and_then(Value::as_i64).filter(|n| *n > 0) {
+                acc.context_used = Some(used);
+            }
+            if let Some(size) = upd.get("size").and_then(Value::as_i64).filter(|n| *n > 0) {
+                acc.context_limit = Some(size);
+            }
+        }
         _ => {}
     }
 }
 
 /// Драйвер 2: Claude Code (`claude -p --output-format stream-json --strict-mcp-config --tools ""`).
-#[allow(clippy::too_many_arguments)]
 async fn run_claude_turn(
-    binary: &Path,
-    profile: &HarnessProfile,
-    sandbox_dir: &Path,
-    mcp_url: &str,
-    mcp_token: &str,
-    model_override: Option<&str>,
-    reasoning: Reasoning,
-    external_session_id: Option<&str>,
-    prompt: &str,
+    call: DriverCall<'_>,
     acc: &mut TurnAccumulator<'_>,
-    cancel: CancellationToken,
 ) -> Result<(), AgentError> {
-    let mcp_cfg_path = sandbox_dir.join(".retr-claude-mcp.json");
+    let profile = call.profile;
+    let mcp_cfg_path = call.sandbox_dir.join(".retr-claude-mcp.json");
     let mcp_cfg = json!({
         "mcpServers": {
             "retr": {
                 "type": "http",
-                "url": mcp_url,
+                "url": call.mcp_url,
                 "headers": {
-                    "Authorization": format!("Bearer {mcp_token}")
+                    "Authorization": format!("Bearer {}", call.mcp_token)
                 }
             }
         }
@@ -1681,119 +1986,67 @@ async fn run_claude_turn(
         args.push("--tools".to_string());
         args.push(String::new());
     }
-    if let Some(m) = model_override.map(str::trim).filter(|s| !s.is_empty()) {
+    if acc.ephemeral {
+        args.push("--no-session-persistence".to_string());
+    }
+    if let Some(m) = call.model {
         args.push("--model".to_string());
         args.push(m.to_string());
     }
-    if let Some(eff) = map_claude_effort(reasoning) {
+    if let Some(eff) = map_claude_effort(call.reasoning) {
         args.push("--effort".to_string());
         args.push(eff.to_string());
     }
-    if let Some(ext) = external_session_id.filter(|s| !s.trim().is_empty()) {
+    if let Some(id) = call.resume {
         args.push("--resume".to_string());
-        args.push(ext.to_string());
+        args.push(id.to_string());
     }
     args.extend(profile.extra_args.iter().cloned());
 
-    let mut cmd = build_profile_cli_command(binary, profile, &args);
-    cmd.current_dir(sandbox_dir);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AgentError::Other(format!("не удалось запустить claude: {e}")))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(prompt.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    }
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::Other("claude stdout unavailable".into()))?;
-    let stderr = child.stderr.take();
-    let stderr_task = tokio::spawn(async move {
-        let mut out = String::new();
-        if let Some(s) = stderr {
-            let mut r = BufReader::new(s).lines();
-            while let Ok(Some(l)) = r.next_line().await {
-                if out.len() < 4000 {
-                    out.push_str(&l);
-                    out.push('\n');
-                }
-            }
-        }
-        out
-    });
-
-    let mut lines = BufReader::new(stdout).lines();
-    let mut saw_stream_deltas = false;
-    let mut result_err: Option<String> = None;
-
-    loop {
-        let line_opt = tokio::select! {
-            _ = cancel.cancelled() => {
-                let _ = child.kill().await;
-                let _ = std::fs::remove_file(&mcp_cfg_path);
-                return Err(AgentError::Cancelled);
-            }
-            l = lines.next_line() => l.map_err(|e| AgentError::Other(format!("claude stdout read: {e}")))?,
-        };
-        let Some(line) = line_opt else {
-            break;
-        };
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        parse_claude_stream_event(&v, &mut saw_stream_deltas, &mut result_err, acc).await;
-    }
-
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| AgentError::Other(format!("claude wait: {e}")))?;
-    let stderr_str = stderr_task.await.unwrap_or_default();
+    let mut cmd = build_profile_cli_command(call.binary, profile, &args);
+    cmd.current_dir(call.sandbox_dir);
+    let res = run_json_lines(
+        cmd,
+        "Claude Code",
+        DriverKind::ClaudeCode,
+        call.text(),
+        acc,
+        call.cancel,
+    )
+    .await;
     let _ = std::fs::remove_file(&mcp_cfg_path);
-
-    if let Some(err) = result_err {
-        return Err(AgentError::Other(err));
-    }
-    if !status.success() && acc.final_text.trim().is_empty() {
-        let detail = stderr_str.trim();
-        return Err(AgentError::Other(if detail.is_empty() {
-            format!("Claude Code завершился с кодом {:?}", status.code())
-        } else {
-            format!("Claude Code: {}", truncate_chars(detail, 400))
-        }));
-    }
-    Ok(())
+    res
 }
 
 async fn parse_claude_stream_event(
     v: &Value,
-    saw_stream_deltas: &mut bool,
-    result_err: &mut Option<String>,
+    stream: &mut CliStream,
     acc: &mut TurnAccumulator<'_>,
 ) {
-    if let Some(sid) = v.get("session_id").and_then(|s| s.as_str()) {
-        if !sid.is_empty() {
-            acc.external_session_id = Some(sid.to_string());
+    // Если сессия не нашлась, `result` повторяет её номер: такой запоминать нельзя.
+    if v["type"] != "result" {
+        if let Some(sid) = v.get("session_id").and_then(|s| s.as_str()) {
+            acc.set_session(sid);
         }
     }
     match v.get("type").and_then(|t| t.as_str()).unwrap_or("") {
         "stream_event" => {
             if let Some(ev) = v.get("event") {
+                if v["parent_tool_use_id"].is_null() {
+                    track_claude_context(ev, acc);
+                }
                 if ev.get("type").and_then(|t| t.as_str()) == Some("content_block_delta") {
                     if let Some(delta) = ev.get("delta") {
                         match delta.get("type").and_then(|t| t.as_str()).unwrap_or("") {
                             "text_delta" => {
                                 if let Some(txt) = delta.get("text").and_then(|t| t.as_str()) {
-                                    *saw_stream_deltas = true;
+                                    stream.saw_deltas = true;
                                     acc.push_text(txt).await;
                                 }
                             }
                             "thinking_delta" => {
                                 if let Some(txt) = delta.get("thinking").and_then(|t| t.as_str()) {
-                                    *saw_stream_deltas = true;
+                                    stream.saw_deltas = true;
                                     acc.push_reasoning(txt).await;
                                 }
                             }
@@ -1821,12 +2074,12 @@ async fn parse_claude_stream_event(
                             let input = b.get("input").cloned().unwrap_or_else(|| json!({}));
                             acc.push_tool_start(id, name, input).await;
                         }
-                        "text" if !*saw_stream_deltas => {
+                        "text" if !stream.saw_deltas => {
                             if let Some(txt) = b.get("text").and_then(|s| s.as_str()) {
                                 acc.push_text(txt).await;
                             }
                         }
-                        "thinking" if !*saw_stream_deltas => {
+                        "thinking" if !stream.saw_deltas => {
                             if let Some(txt) = b.get("thinking").and_then(|s| s.as_str()) {
                                 acc.push_reasoning(txt).await;
                             }
@@ -1901,6 +2154,7 @@ async fn parse_claude_stream_event(
             }
         }
         "result" => {
+            stream.finished = true;
             if let Some(u) = v.get("usage") {
                 acc.tokens_in += u.get("input_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
                 acc.tokens_out += u.get("output_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
@@ -1910,17 +2164,46 @@ async fn parse_claude_stream_event(
                     .unwrap_or(0);
             }
             if v.get("is_error").and_then(|x| x.as_bool()).unwrap_or(false) {
+                let errors: Vec<&str> = v["errors"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
                 let msg = v
                     .get("result")
                     .and_then(|s| s.as_str())
-                    .unwrap_or("Claude Code error")
-                    .to_string();
-                *result_err = Some(msg);
+                    .map(ToString::to_string)
+                    .or_else(|| (!errors.is_empty()).then(|| errors.join("; ")))
+                    .unwrap_or_else(|| "Claude Code error".to_string());
+                stream.err = Some(msg);
             } else if acc.final_text.trim().is_empty() {
                 if let Some(txt) = v.get("result").and_then(|s| s.as_str()) {
                     acc.push_text(txt).await;
                 }
             }
+        }
+        _ => {}
+    }
+}
+
+/// Сколько контекста занял последний запрос к модели. Почти весь он приходит из кэша,
+/// а итоговый `usage` хода складывает все шаги, поэтому для счётчика не годится.
+fn track_claude_context(ev: &Value, acc: &mut TurnAccumulator<'_>) {
+    let tokens = |v: &Value, key: &str| v[key].as_i64().unwrap_or(0);
+    match ev["type"].as_str() {
+        Some("message_start") => {
+            let u = &ev["message"]["usage"];
+            let input = tokens(u, "input_tokens")
+                + tokens(u, "cache_read_input_tokens")
+                + tokens(u, "cache_creation_input_tokens");
+            if input > 0 {
+                acc.context_input = input;
+                acc.context_used = Some(input);
+            }
+        }
+        Some("message_delta") if acc.context_input > 0 => {
+            acc.context_used = Some(acc.context_input + tokens(&ev["usage"], "output_tokens"));
         }
         _ => {}
     }
@@ -2019,111 +2302,34 @@ fn build_codex_exec_args(
 }
 
 /// Драйвер 3: OpenAI Codex (`codex exec --json --sandbox read-only -c mcp_servers.retr...`).
-#[allow(clippy::too_many_arguments)]
 async fn run_codex_turn(
-    binary: &Path,
-    profile: &HarnessProfile,
-    sandbox_dir: &Path,
-    mcp_url: &str,
-    mcp_token: &str,
-    model_override: Option<&str>,
-    reasoning: Reasoning,
-    external_session_id: Option<&str>,
-    prompt: &str,
+    call: DriverCall<'_>,
     acc: &mut TurnAccumulator<'_>,
-    cancel: CancellationToken,
 ) -> Result<(), AgentError> {
-    let (args, full_prompt) = build_codex_exec_args(
-        profile,
-        sandbox_dir,
-        mcp_url,
-        mcp_token,
-        model_override,
-        reasoning,
-        external_session_id,
+    let (mut args, prompt) = build_codex_exec_args(
+        call.profile,
+        call.sandbox_dir,
+        call.mcp_url,
+        call.mcp_token,
+        call.model,
+        call.reasoning,
+        call.resume,
         acc.system_prompt,
-        prompt,
+        call.text(),
     );
-
-    let mut cmd = build_profile_cli_command(binary, profile, &args);
-    cmd.current_dir(sandbox_dir);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AgentError::Other(format!("не удалось запустить codex: {e}")))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(full_prompt.as_bytes()).await;
-        let _ = stdin.shutdown().await;
+    if acc.ephemeral {
+        args.insert(1, "--ephemeral".to_string());
     }
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::Other("codex stdout unavailable".into()))?;
-    let stderr = child.stderr.take();
-    let stderr_task = tokio::spawn(async move {
-        let mut out = String::new();
-        if let Some(s) = stderr {
-            let mut r = BufReader::new(s).lines();
-            while let Ok(Some(l)) = r.next_line().await {
-                if out.len() < 4000 {
-                    out.push_str(&l);
-                    out.push('\n');
-                }
-            }
-        }
-        out
-    });
-
-    let mut lines = BufReader::new(stdout).lines();
-    let mut turn_err: Option<String> = None;
-
-    loop {
-        let line_opt = tokio::select! {
-            _ = cancel.cancelled() => {
-                let _ = child.kill().await;
-                return Err(AgentError::Cancelled);
-            }
-            l = lines.next_line() => l.map_err(|e| AgentError::Other(format!("codex stdout read: {e}")))?,
-        };
-        let Some(line) = line_opt else {
-            break;
-        };
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        parse_codex_event(&v, &mut turn_err, acc).await;
-    }
-
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| AgentError::Other(format!("codex wait: {e}")))?;
-    let stderr_str = stderr_task.await.unwrap_or_default();
-
-    if let Some(err) = turn_err {
-        return Err(AgentError::Other(err));
-    }
-    if !status.success() && acc.final_text.trim().is_empty() {
-        let detail = stderr_str.trim();
-        return Err(AgentError::Other(if detail.is_empty() {
-            format!("Codex завершился с кодом {:?}", status.code())
-        } else {
-            format!("Codex: {}", truncate_chars(detail, 400))
-        }));
-    }
-    Ok(())
+    let mut cmd = build_profile_cli_command(call.binary, call.profile, &args);
+    cmd.current_dir(call.sandbox_dir);
+    run_json_lines(cmd, "Codex", DriverKind::Codex, &prompt, acc, call.cancel).await
 }
 
-async fn parse_codex_event(
-    v: &Value,
-    turn_err: &mut Option<String>,
-    acc: &mut TurnAccumulator<'_>,
-) {
+async fn parse_codex_event(v: &Value, stream: &mut CliStream, acc: &mut TurnAccumulator<'_>) {
     match v.get("type").and_then(|t| t.as_str()).unwrap_or("") {
         "thread.started" => {
             if let Some(tid) = v.get("thread_id").and_then(|s| s.as_str()) {
-                acc.external_session_id = Some(tid.to_string());
+                acc.set_session(tid);
             }
         }
         "item.started" => {
@@ -2186,6 +2392,9 @@ async fn parse_codex_event(
             }
         }
         "turn.completed" => {
+            stream.finished = true;
+            // `error` приходит и при временном обрыве связи, после которого ход продолжается.
+            stream.err = None;
             if let Some(u) = v.get("usage") {
                 acc.tokens_in += u.get("input_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
                 acc.tokens_out += u.get("output_tokens").and_then(|x| x.as_i64()).unwrap_or(0);
@@ -2202,37 +2411,28 @@ async fn parse_codex_event(
                 .and_then(|s| s.as_str())
                 .unwrap_or("Codex error")
                 .to_string();
-            *turn_err = Some(msg);
+            stream.err = Some(msg);
         }
         _ => {}
     }
 }
 
 /// Драйвер 4: pi (`pi -p --mode json --no-builtin-tools --no-context-files --approve`).
-#[allow(clippy::too_many_arguments)]
 async fn run_pi_turn(
-    binary: &Path,
-    profile: &HarnessProfile,
-    sandbox_dir: &Path,
-    mcp_url: &str,
-    mcp_token: &str,
-    model_override: Option<&str>,
-    reasoning: Reasoning,
-    external_session_id: Option<&str>,
-    prompt: &str,
+    call: DriverCall<'_>,
     acc: &mut TurnAccumulator<'_>,
-    cancel: CancellationToken,
 ) -> Result<(), AgentError> {
-    let pi_dir = sandbox_dir.join(".pi");
+    let profile = call.profile;
+    let pi_dir = call.sandbox_dir.join(".pi");
     std::fs::create_dir_all(&pi_dir)
         .map_err(|e| AgentError::Other(format!("create .pi sandbox dir: {e}")))?;
     let mcp_json_path = pi_dir.join("mcp.json");
     let mcp_cfg = json!({
         "mcpServers": {
             "retr": {
-                "url": mcp_url,
+                "url": call.mcp_url,
                 "headers": {
-                    "Authorization": format!("Bearer {mcp_token}")
+                    "Authorization": format!("Bearer {}", call.mcp_token)
                 },
                 "exposure": "direct"
             }
@@ -2254,12 +2454,12 @@ async fn run_pi_turn(
         // `--no-builtin-tools` отключает read/bash/edit/write в pi, оставляя MCP-инструменты ReTR!
         args.push("--no-builtin-tools".to_string());
     }
-    if let Some(m) = model_override.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(m) = call.model {
         args.push("--model".to_string());
         args.push(m.to_string());
     }
-    if reasoning != Reasoning::Auto {
-        let th = match reasoning {
+    if call.reasoning != Reasoning::Auto {
+        let th = match call.reasoning {
             Reasoning::Off => "off",
             Reasoning::Minimal => "minimal",
             Reasoning::Low => "low",
@@ -2272,98 +2472,34 @@ async fn run_pi_turn(
         args.push("--thinking".to_string());
         args.push(th.to_string());
     }
-    let session_key = external_session_id
-        .map(ToString::to_string)
-        .unwrap_or_else(|| format!("retr-pi-{}", acc.session_id));
-    args.push("--session-id".to_string());
-    args.push(session_key.clone());
-    acc.external_session_id = Some(session_key);
+    if acc.ephemeral {
+        args.push("--no-session".to_string());
+    } else if let Some(id) = call.resume {
+        args.push("--session-id".to_string());
+        args.push(id.to_string());
+    }
 
     args.extend(profile.extra_args.iter().cloned());
 
-    let mut cmd = build_profile_cli_command(binary, profile, &args);
-    cmd.current_dir(sandbox_dir);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AgentError::Other(format!("не удалось запустить pi: {e}")))?;
-
+    let mut cmd = build_profile_cli_command(call.binary, profile, &args);
+    cmd.current_dir(call.sandbox_dir);
     // Запрос идёт через stdin: в аргументах pi принял бы `@…` за имя файла,
     // а длинный запрос не поместился бы в командную строку Windows.
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(prompt.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    }
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::Other("pi stdout unavailable".into()))?;
-    let stderr = child.stderr.take();
-    let stderr_task = tokio::spawn(async move {
-        let mut out = String::new();
-        if let Some(s) = stderr {
-            let mut r = BufReader::new(s).lines();
-            while let Ok(Some(l)) = r.next_line().await {
-                if out.len() < 4000 {
-                    out.push_str(&l);
-                    out.push('\n');
-                }
-            }
-        }
-        out
-    });
-
-    let mut lines = BufReader::new(stdout).lines();
-    let mut pi_err: Option<String> = None;
-
-    loop {
-        let line_opt = tokio::select! {
-            _ = cancel.cancelled() => {
-                let _ = child.kill().await;
-                let _ = std::fs::remove_file(&mcp_json_path);
-                return Err(AgentError::Cancelled);
-            }
-            l = lines.next_line() => l.map_err(|e| AgentError::Other(format!("pi stdout read: {e}")))?,
-        };
-        let Some(line) = line_opt else {
-            break;
-        };
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        parse_pi_event(&v, &mut pi_err, acc).await;
-    }
-
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| AgentError::Other(format!("pi wait: {e}")))?;
-    let stderr_str = stderr_task.await.unwrap_or_default();
+    let res = run_json_lines(cmd, "pi", DriverKind::PiRpc, call.text(), acc, call.cancel).await;
     let _ = std::fs::remove_file(&mcp_json_path);
-
-    if let Some(err) = pi_err {
-        return Err(AgentError::Other(err));
-    }
-    if !status.success() && acc.final_text.trim().is_empty() {
-        let detail = stderr_str.trim();
-        return Err(AgentError::Other(if detail.is_empty() {
-            format!("pi завершился с кодом {:?}", status.code())
-        } else {
-            format!("pi: {}", truncate_chars(detail, 400))
-        }));
-    }
-    Ok(())
+    res
 }
 
-async fn parse_pi_event(v: &Value, pi_err: &mut Option<String>, acc: &mut TurnAccumulator<'_>) {
+async fn parse_pi_event(v: &Value, stream: &mut CliStream, acc: &mut TurnAccumulator<'_>) {
     match v.get("type").and_then(|t| t.as_str()).unwrap_or("") {
         "turn_start" => {
             // Если pi запустил авто-ретрай после временной ошибки, очищаем прошлую ошибку.
-            *pi_err = None;
+            stream.err = None;
+            stream.finished = false;
         }
         "session" => {
             if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
-                acc.external_session_id = Some(id.to_string());
+                acc.set_session(id);
             }
         }
         "message_update" => {
@@ -2417,15 +2553,19 @@ async fn parse_pi_event(v: &Value, pi_err: &mut Option<String>, acc: &mut TurnAc
             )
             .await;
         }
+        "agent_end" | "agent_settled" => stream.finished = true,
         "message_end" => {
             if let Some(u) = v.pointer("/message/usage") {
+                if let Some(total) = u["totalTokens"].as_i64().filter(|n| *n > 0) {
+                    acc.context_used = Some(total);
+                }
                 acc.tokens_in += u.get("input").and_then(|x| x.as_i64()).unwrap_or(0);
                 acc.tokens_out += u.get("output").and_then(|x| x.as_i64()).unwrap_or(0);
                 acc.cache_read_tokens += u.get("cacheRead").and_then(|x| x.as_i64()).unwrap_or(0);
             }
             if let Some(err) = v.pointer("/message/errorMessage").and_then(|s| s.as_str()) {
                 if !err.trim().is_empty() {
-                    *pi_err = Some(err.to_string());
+                    stream.err = Some(err.to_string());
                 }
             }
         }
@@ -2435,7 +2575,7 @@ async fn parse_pi_event(v: &Value, pi_err: &mut Option<String>, acc: &mut TurnAc
                 .and_then(|s| s.as_str())
                 .unwrap_or("pi error")
                 .to_string();
-            *pi_err = Some(msg);
+            stream.err = Some(msg);
         }
         _ => {}
     }
@@ -2616,19 +2756,16 @@ mod tests {
 
         // Claude stream-json
         let mut acc = TurnAccumulator::new(1, &tx);
-        let mut saw = false;
-        let mut err = None;
+        let mut stream = CliStream::new(DriverKind::ClaudeCode);
         parse_claude_stream_event(
             &json!({"type":"stream_event","session_id":"c-1","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"plan"}}}),
-            &mut saw,
-            &mut err,
+            &mut stream,
             &mut acc,
         )
         .await;
         parse_claude_stream_event(
             &json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Готово"}}}),
-            &mut saw,
-            &mut err,
+            &mut stream,
             &mut acc,
         )
         .await;
@@ -2638,28 +2775,28 @@ mod tests {
 
         // Codex JSONL
         let mut acc2 = TurnAccumulator::new(2, &tx);
-        let mut err2 = None;
+        let mut stream2 = CliStream::new(DriverKind::Codex);
         parse_codex_event(
             &json!({"type":"thread.started","thread_id":"th-9"}),
-            &mut err2,
+            &mut stream2,
             &mut acc2,
         )
         .await;
         parse_codex_event(
             &json!({"type":"item.completed","item":{"type":"reasoning","text":"think"}}),
-            &mut err2,
+            &mut stream2,
             &mut acc2,
         )
         .await;
         parse_codex_event(
             &json!({"type":"item.completed","item":{"type":"mcp_tool_call","id":"mc1","tool":"get_bible","status":"completed","error":null}}),
-            &mut err2,
+            &mut stream2,
             &mut acc2,
         )
         .await;
         parse_codex_event(
             &json!({"type":"item.completed","item":{"type":"agent_message","text":"Ответ"}}),
-            &mut err2,
+            &mut stream2,
             &mut acc2,
         )
         .await;
@@ -2672,9 +2809,9 @@ mod tests {
 
         // pi JSON
         let mut acc3 = TurnAccumulator::new(3, &tx);
-        let mut err3 = None;
-        parse_pi_event(&json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"hmm"}}), &mut err3, &mut acc3).await;
-        parse_pi_event(&json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"OK"}}), &mut err3, &mut acc3).await;
+        let mut stream3 = CliStream::new(DriverKind::PiRpc);
+        parse_pi_event(&json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"hmm"}}), &mut stream3, &mut acc3).await;
+        parse_pi_event(&json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"OK"}}), &mut stream3, &mut acc3).await;
         assert_eq!(acc3.final_text, "OK");
 
         // ACP update
@@ -2974,6 +3111,7 @@ mod tests {
             Reasoning::High,
             None,
             "hello",
+            "hello",
             &mut acc,
             &CancellationToken::new(),
         )
@@ -3049,6 +3187,7 @@ mod tests {
                 Reasoning::High,
                 None,
                 "do not generate",
+                "do not generate",
                 &mut acc2,
                 &CancellationToken::new(),
             )
@@ -3122,6 +3261,7 @@ mod tests {
             Reasoning::Auto,
             Some("ses-existing"),
             "follow up",
+            "follow up",
             &mut acc,
             &CancellationToken::new(),
         )
@@ -3180,6 +3320,7 @@ mod tests {
             Some("local/other"),
             Reasoning::Auto,
             Some("ses-missing"),
+            "resumed prompt",
             "fresh prompt",
             &mut acc2,
             &CancellationToken::new(),
@@ -3192,7 +3333,110 @@ mod tests {
         assert_eq!(acc2.external_session_id.as_deref(), Some("ses-fresh"));
         let sent = fallback_prompt.lock().unwrap().clone();
         assert!(sent.contains(SYSTEM_PROMPT_TRANSLATOR));
-        assert!(sent.contains("fresh prompt"));
+        assert!(sent.contains("fresh prompt") && !sent.contains("resumed prompt"));
+    }
+
+    #[tokio::test]
+    async fn context_counter_includes_the_cache_and_only_the_last_request() {
+        let (tx, _rx) = mpsc::channel(32);
+        let mut acc = TurnAccumulator::new(1, &tx);
+        let mut stream = CliStream::new(DriverKind::ClaudeCode);
+        let event = |parent: Value, ev: Value| json!({"type":"stream_event","parent_tool_use_id":parent,"event":ev});
+        let start = |cached: i64| json!({"type":"message_start","message":{"usage":{"input_tokens":12,"cache_read_input_tokens":cached,"cache_creation_input_tokens":3000}}});
+        let end = json!({"type":"message_delta","usage":{"output_tokens":400}});
+        for ev in [
+            event(Value::Null, start(50_000)),
+            event(Value::Null, end.clone()),
+            event(Value::Null, start(90_000)),
+            event(Value::Null, end),
+            // Субагент самой программы живёт в своём контексте.
+            event(json!("toolu_1"), start(5)),
+        ] {
+            stream.feed(&ev, &mut acc).await;
+        }
+        assert_eq!(acc.context_used, Some(93_412));
+
+        let mut acc = TurnAccumulator::new(1, &tx);
+        handle_acp_update(
+            &json!({"update":{"sessionUpdate":"usage_update","used":1200,"size":32000}}),
+            &mut acc,
+        )
+        .await;
+        assert_eq!(
+            (acc.context_used, acc.context_limit),
+            (Some(1200), Some(32000))
+        );
+    }
+
+    #[tokio::test]
+    async fn codex_reconnect_is_not_a_failure_once_the_turn_completes() {
+        let (tx, _rx) = mpsc::channel(32);
+        let mut acc = TurnAccumulator::new(1, &tx);
+        let mut stream = CliStream::new(DriverKind::Codex);
+        stream
+            .feed(
+                &json!({"type":"error","message":"Reconnecting... 1/5"}),
+                &mut acc,
+            )
+            .await;
+        assert!(stream.err.is_some() && !stream.finished);
+        stream
+            .feed(&json!({"type":"turn.completed"}), &mut acc)
+            .await;
+        assert!(stream.err.is_none() && stream.finished);
+    }
+
+    #[tokio::test]
+    async fn silent_acp_server_is_reported_instead_of_waiting_forever() {
+        let (client_io, _server_io) = tokio::io::duplex(1024);
+        let (c_read, mut c_write) = tokio::io::split(client_io);
+        let (tx, _rx) = mpsc::channel(32);
+        let mut acc = TurnAccumulator::new(1, &tx);
+        acc.startup_timeout = Duration::from_millis(50);
+        let err = run_acp_protocol(
+            &mut BufReader::new(c_read).lines(),
+            &mut c_write,
+            true,
+            true,
+            "/sandbox",
+            &json!([]),
+            None,
+            Reasoning::Auto,
+            None,
+            "x",
+            "x",
+            &mut acc,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("не отвечает"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn silent_cli_is_stopped_and_reported() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "30", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let (tx, _rx) = mpsc::channel(32);
+        let mut acc = TurnAccumulator::new(1, &tx);
+        acc.startup_timeout = Duration::from_millis(200);
+        let started = Instant::now();
+        let cancel = CancellationToken::new();
+        let err = run_json_lines(cmd, "Codex", DriverKind::Codex, "", &mut acc, &cancel)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Codex не отвечает"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// Так `agy` ведёт себя на самом деле: отказ в разрешении обрывает весь ход.
@@ -3272,6 +3516,7 @@ mod tests {
                 None,
                 Reasoning::Auto,
                 None,
+                "проанализируй мод",
                 "проанализируй мод",
                 &mut acc,
                 &CancellationToken::new(),

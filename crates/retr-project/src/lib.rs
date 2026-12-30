@@ -1079,6 +1079,69 @@ translate russian strings:
     }
 
     #[test]
+    fn cli_sessions_move_to_their_own_table_once() {
+        let dir = std::env::temp_dir().join(format!("retr_cli_sessions_{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let path = dir.join("project.db");
+        let (chat, last) = {
+            let db = ProjectDb::open(&path).unwrap();
+            let chat = db
+                .create_chat_session("t", "main", None, None, None, None, Some("codex"), None)
+                .unwrap()
+                .id;
+            let msg = db.append_chat_message(chat, None, "user", "x", None, None);
+            // Так номер сессии хранили прошлые версии.
+            db.conn
+                .execute("UPDATE chat_sessions SET external_session_id = 'old'", [])
+                .unwrap();
+            (chat, msg.unwrap().id)
+        };
+        let db = ProjectDb::open(&path).unwrap();
+        let moved = db.get_cli_session(chat, "codex").unwrap().unwrap();
+        assert_eq!(
+            (moved.external_session_id.as_str(), moved.synced_msg_id),
+            ("old", last)
+        );
+        assert!(db.get_cli_session(chat, "claude").unwrap().is_none());
+
+        db.delete_cli_session(chat, "codex").unwrap();
+        drop(db);
+        let db = ProjectDb::open(&path).unwrap();
+        assert!(db.list_cli_sessions(chat).unwrap().is_empty());
+        drop(db);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn deleting_a_chat_covers_its_subagents() {
+        let db = ProjectDb::open_in_memory().unwrap();
+        let chat = |parent| {
+            db.create_chat_session("t", "main", parent, None, None, None, None, None)
+                .unwrap()
+                .id
+        };
+        let root = chat(None);
+        let child = chat(Some(root));
+        let grandchild = chat(Some(child));
+        let other = chat(None);
+        for id in [grandchild, other] {
+            db.set_cli_session(&CliSessionRow {
+                session_id: id,
+                profile_id: "codex".into(),
+                external_session_id: format!("s-{id}"),
+                synced_msg_id: 0,
+            })
+            .unwrap();
+        }
+        let mut tree = db.chat_session_tree(root).unwrap();
+        tree.sort_unstable();
+        assert_eq!(tree, [root, child, grandchild]);
+        assert!(db.delete_chat_session(root).unwrap());
+        assert!(db.list_cli_sessions(grandchild).unwrap().is_empty());
+        assert_eq!(db.list_cli_sessions(other).unwrap().len(), 1);
+    }
+
+    #[test]
     fn edit_and_delete_chat_messages_handle_pending_staged_edits_selectively() {
         let dir = temp_dir("chat-rewind");
         let tl_dir = dir.join("game/tl/russian");

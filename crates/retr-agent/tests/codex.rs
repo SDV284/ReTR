@@ -1,8 +1,9 @@
 //! Optional real CLI smoke test. Uses a temporary isolated Codex profile and a loopback mock provider.
 //! No personal accounts, no cloud keys, no external model calls.
 use retr_agent::harness::{
-    check_harness_auth, harness_profile_dir, list_harness_models, set_harness_profiles_base_dir,
-    ExternalHarnessRunner, HarnessAuthStatus, HarnessKind, HarnessProfile,
+    check_harness_auth, delete_cli_session, harness_profile_dir, list_harness_models,
+    set_harness_profiles_base_dir, ExternalHarnessRunner, HarnessAuthStatus, HarnessKind,
+    HarnessProfile,
 };
 use retr_mcp::McpService;
 use retr_project::{EntryFilter, ProjectDb};
@@ -186,6 +187,35 @@ async fn codex_local_model_and_mcp() {
         assert_eq!(row.pending_staged[0].proposed_text, "Привет");
         assert_eq!(row.pending_staged[0].run_id, Some(run));
     }
+
+    // Удалённая сессия не мешает чату: начинается новая, и запрос для неё свой.
+    let old = sid.unwrap();
+    delete_cli_session(&profile, &old).await;
+    seen.lock().unwrap().clear();
+    let turn = tokio::time::timeout(
+        Duration::from_secs(40),
+        ExternalHarnessRunner::run_worker_prompt(
+            &path,
+            Arc::new(McpService::from_db_path(path.clone())),
+            &profile,
+            Some(models[0].id.as_str()),
+            Reasoning::Auto,
+            1,
+            Some(run),
+            Some(&old),
+            "RESUMED",
+            "FRESH",
+            &tx,
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("новая сессия не началась вовремя")
+    .unwrap();
+    assert_eq!(turn.final_text.trim(), "mock-ok");
+    assert_ne!(turn.external_session_id.unwrap(), old);
+    let first = seen.lock().unwrap()[0].to_string();
+    assert!(first.contains("FRESH") && !first.contains("RESUMED"));
 
     server.abort();
     drop(db);

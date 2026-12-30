@@ -1528,9 +1528,8 @@ async fn run_harness_autonomous_file_worker(
             ctx_lim,
         )?;
         let ext_sid = db
-            .get_chat_session(sid)
-            .ok()
-            .and_then(|s| s.external_session_id);
+            .get_cli_session(sid, &profile.id)?
+            .map(|s| s.external_session_id);
         let (tm_count, _) = if cfg.prefill_tm {
             prefill_exact_tm_for_file(
                 &mut db,
@@ -1664,25 +1663,13 @@ async fn run_harness_autonomous_file_worker(
                     tools_json.as_deref(),
                     None,
                 )?;
-                if let Some(ref ext) = active_ext_sid {
-                    let _ = db.set_chat_session_driver_meta(
-                        worker_session_id,
-                        profile.driver_kind.as_str(),
-                        Some(&profile.id),
-                        Some(&display_model),
-                        Some(ext),
-                    );
-                }
                 db.update_chat_session_telemetry(
                     worker_session_id,
                     "running",
                     out.tokens_in,
                     out.tokens_out,
-                    if out.tokens_in > 0 {
-                        Some(out.tokens_in + out.tokens_out)
-                    } else {
-                        None
-                    },
+                    out.context_used
+                        .or((out.tokens_in > 0).then_some(out.tokens_in + out.tokens_out)),
                     None,
                 )?;
                 let _ = db.add_session_cache_read_tokens(worker_session_id, out.cache_read_tokens);
@@ -1798,9 +1785,8 @@ async fn run_harness_pipeline_file_worker(
             ctx_lim,
         )?;
         let ext_sid = db
-            .get_chat_session(sid)
-            .ok()
-            .and_then(|s| s.external_session_id);
+            .get_cli_session(sid, &profile.id)?
+            .map(|s| s.external_session_id);
         let (tm_count, tm_ids) = if cfg.prefill_tm {
             prefill_exact_tm_for_file(
                 &mut db,
@@ -1924,24 +1910,22 @@ async fn run_harness_pipeline_file_worker(
             } else {
                 build_pipeline_qa_retry_prompt(&active_entries, &qa_feedback)
             };
-            let prompt = if !sent_intro {
-                format!("{file_intro}\n{body}")
-            } else {
-                body
-            };
+            // Если прошлая сессия CLI не найдётся, новой нужно и вступление.
+            let fresh_prompt = format!("{file_intro}\n{body}");
+            let prompt = if sent_intro { &body } else { &fresh_prompt };
             {
                 let db = ProjectDb::open(db_path)?;
                 db.append_chat_message(
                     worker_session_id,
                     Some(run_id),
                     "user",
-                    &prompt,
+                    prompt,
                     None,
                     None,
                 )?;
             }
 
-            let out = match ExternalHarnessRunner::run_single_prompt(
+            let out = match ExternalHarnessRunner::run_worker_prompt(
                 db_path,
                 mcp.clone(),
                 &profile,
@@ -1954,7 +1938,8 @@ async fn run_harness_pipeline_file_worker(
                 worker_session_id,
                 Some(run_id),
                 active_ext_sid.as_deref(),
-                &prompt,
+                prompt,
+                &fresh_prompt,
                 &events_tx,
                 cancel.clone(),
             )
@@ -1994,15 +1979,6 @@ async fn run_harness_pipeline_file_worker(
                     None,
                     None,
                 )?;
-                if let Some(ref ext) = active_ext_sid {
-                    let _ = db.set_chat_session_driver_meta(
-                        worker_session_id,
-                        profile.driver_kind.as_str(),
-                        Some(&profile.id),
-                        Some(&display_model),
-                        Some(ext),
-                    );
-                }
             }
 
             qa_feedback = {

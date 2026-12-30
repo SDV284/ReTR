@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::error::Result;
 
-pub const SCHEMA_VERSION: &str = "4";
+pub const SCHEMA_VERSION: &str = "5";
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS project_meta (
@@ -241,6 +241,16 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id);
+
+-- Сессии внешних CLI. Главная история лежит в `chat_messages`, а сессия CLI служит кэшем:
+-- `synced_msg_id` показывает, до какого сообщения чата она дочитала.
+CREATE TABLE IF NOT EXISTS chat_cli_sessions (
+    session_id          INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    profile_id          TEXT NOT NULL,
+    external_session_id TEXT NOT NULL,
+    synced_msg_id       INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (session_id, profile_id)
+);
 "#;
 
 pub fn configure_and_migrate(conn: &Connection) -> Result<()> {
@@ -305,6 +315,18 @@ pub fn configure_and_migrate(conn: &Connection) -> Result<()> {
             [],
         )?;
     }
+    // Миграция v4 -> v5: номер сессии CLI переезжает из `chat_sessions` в `chat_cli_sessions`.
+    // Старую колонку очищаем, чтобы удалённая запись не вернулась при следующем открытии.
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO chat_cli_sessions
+             (session_id, profile_id, external_session_id, synced_msg_id)
+         SELECT s.id, s.profile_id, s.external_session_id,
+                COALESCE((SELECT MAX(m.id) FROM chat_messages m WHERE m.session_id = s.id), 0)
+         FROM chat_sessions s
+         WHERE s.external_session_id IS NOT NULL AND s.profile_id IS NOT NULL;
+         UPDATE chat_sessions SET external_session_id = NULL
+         WHERE external_session_id IS NOT NULL;",
+    )?;
     conn.execute(
         "INSERT INTO project_meta (key, value) VALUES ('schema_version', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -759,7 +759,6 @@ export interface ChatSessionRow {
   driver_kind: string | null;
   profile_id: string | null;
   model: string | null;
-  external_session_id: string | null;
   status: string;
   tokens_in: number;
   tokens_out: number;

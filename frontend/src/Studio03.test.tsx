@@ -120,7 +120,6 @@ function mkSession(overrides: Partial<ChatSessionRow> & { id: number; title: str
     driver_kind: "builtin_api",
     profile_id: "ep1",
     model: "gpt-5.4-mini",
-    external_session_id: null,
     status: "idle",
     tokens_in: 0,
     tokens_out: 0,

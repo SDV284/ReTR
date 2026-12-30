@@ -1,8 +1,9 @@
 //! Optional real CLI smoke test. Uses a temporary isolated OpenCode profile and a loopback mock provider.
 //! No personal accounts, no cloud keys, no external network calls.
 use retr_agent::harness::{
-    check_harness_auth, harness_profile_dir, list_harness_models, set_harness_profiles_base_dir,
-    ExternalHarnessRunner, HarnessAuthStatus, HarnessKind, HarnessProfile,
+    check_harness_auth, delete_cli_session, harness_profile_dir, list_harness_models,
+    set_harness_profiles_base_dir, ExternalHarnessRunner, HarnessAuthStatus, HarnessKind,
+    HarnessProfile,
 };
 use retr_mcp::McpService;
 use retr_project::{EntryFilter, ProjectDb};
@@ -299,6 +300,8 @@ async fn opencode_acp_local_model_and_mcp() {
     }
 
     // 6. Неудачный session/load: переход на новую сессию с системными инструкциями.
+    let deleted = sid.unwrap();
+    delete_cli_session(&profile, &deleted).await;
     let before_sys = saw_system_prompt.load(Ordering::SeqCst);
     let fallback_turn = tokio::time::timeout(
         Duration::from_secs(35),
@@ -310,7 +313,7 @@ async fn opencode_acp_local_model_and_mcp() {
             Reasoning::High,
             1,
             Some(run),
-            Some("ses_nonexistent_id_0000"),
+            Some(&deleted),
             "Check again after lost session.",
             &tx,
             CancellationToken::new(),
@@ -322,7 +325,7 @@ async fn opencode_acp_local_model_and_mcp() {
     assert_eq!(fallback_turn.final_text.trim(), "mock-ok");
     assert_ne!(
         fallback_turn.external_session_id.as_deref(),
-        Some("ses_nonexistent_id_0000")
+        Some(deleted.as_str())
     );
     assert!(
         saw_system_prompt.load(Ordering::SeqCst) > before_sys,

@@ -626,7 +626,6 @@ pub struct ChatSessionRow {
     pub driver_kind: Option<String>,
     pub profile_id: Option<String>,
     pub model: Option<String>,
-    pub external_session_id: Option<String>,
     pub status: String,
     pub tokens_in: i64,
     pub tokens_out: i64,
@@ -640,6 +639,16 @@ pub struct ChatSessionRow {
     pub compacted_until_msg_id: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// Сессия внешнего CLI, в которой ведётся чат (`chat_cli_sessions`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliSessionRow {
+    pub session_id: i64,
+    pub profile_id: String,
+    pub external_session_id: String,
+    /// Последнее сообщение чата, которое эта сессия уже видела.
+    pub synced_msg_id: i64,
 }
 
 /// Сообщение в истории сессии / чата субагента (`chat_messages`).
