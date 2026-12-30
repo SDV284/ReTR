@@ -96,20 +96,21 @@ fn pi_session_file(profile_dir: &Path, id: &str) -> Option<PathBuf> {
         })
 }
 
+pub(super) fn same_dir(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    norm(a) == norm(b)
+}
+
 /// Продолжит ли pi эту сессию. Если её нет или она велась в другой папке, pi молча начнёт
 /// пустую с тем же номером, и модель забудет весь разговор.
 pub(super) fn pi_session_exists(profile: &HarnessProfile, id: &str, cwd: &Path) -> bool {
     let header = pi_session_file(&harness_profile_dir(&profile.id), id)
         .and_then(|file| fs::read_to_string(file).ok())
         .and_then(|text| serde_json::from_str::<Value>(text.lines().next()?).ok());
-    let same = |a: &str, b: &str| {
-        let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_lowercase();
-        norm(a) == norm(b)
-    };
     header.is_some_and(|h| {
         h["cwd"]
             .as_str()
-            .is_some_and(|dir| same(dir, &cwd.to_string_lossy()))
+            .is_some_and(|dir| same_dir(dir, &cwd.to_string_lossy()))
     })
 }
 

@@ -29,8 +29,8 @@ pub enum Delivery {
 impl Delivery {
     pub fn for_harness(profile: &HarnessProfile) -> Self {
         match profile.resolved_kind() {
-            HarnessKind::ClaudeCode | HarnessKind::Pi => Delivery::Step,
-            HarnessKind::Codex | HarnessKind::Opencode | HarnessKind::Antigravity => Delivery::Turn,
+            HarnessKind::ClaudeCode | HarnessKind::Pi | HarnessKind::Opencode => Delivery::Step,
+            HarnessKind::Codex | HarnessKind::Antigravity => Delivery::Turn,
         }
     }
 }

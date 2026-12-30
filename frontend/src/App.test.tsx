@@ -925,7 +925,7 @@ describe("ReTR", () => {
       },
       {
         id: "opencode",
-        name: "OpenCode (ACP)",
+        name: "OpenCode",
         driver_kind: "acp" as const,
         installed: true,
         binary_path: "C:/scoop/shims/opencode.exe",

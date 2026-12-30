@@ -49,11 +49,11 @@ export const HARNESS_STATIC_PRESETS: ReadonlyArray<StaticHarnessPreset> = [
   {
     kind: "opencode",
     driver_kind: "acp",
-    default_name: "OpenCode (ACP)",
+    default_name: "OpenCode",
     default_binary: "opencode",
     install_hint: "Установите OpenCode CLI (`opencode`) и добавьте в PATH",
     login_mode: "interactive",
-    desc: "OpenCode 2 · выбор провайдера и модели через ACP",
+    desc: "OpenCode 2 · выбор провайдера и модели",
   },
   {
     kind: "pi",

@@ -12,7 +12,9 @@ pub mod stdio_bridge;
 pub mod tools;
 
 pub use call_log::{CallLog, CallRecord};
-pub use http_server::{McpHttpHandle, McpHttpServer, RunCell, StepHook, TurnScope};
+pub use http_server::{
+    generate_session_token, McpHttpHandle, McpHttpServer, RunCell, StepHook, TurnScope,
+};
 pub use service::{
     BatchTriggerFn, BatchTriggerRequest, CallCtx, McpService, SubagentCancelFn, SubagentTriggerFn,
     SubagentTriggerRequest,

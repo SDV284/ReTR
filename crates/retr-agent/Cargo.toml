@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 chrono = { workspace = true }
+reqwest = { workspace = true }
 retr-mcp = { workspace = true }
 retr-project = { workspace = true }
 retr-qa = { workspace = true }

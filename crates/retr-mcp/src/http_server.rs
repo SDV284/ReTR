@@ -128,7 +128,7 @@ impl McpHttpServer {
     }
 }
 
-fn generate_session_token() -> String {
+pub fn generate_session_token() -> String {
     let mut bytes = [0u8; 32];
     if getrandom::getrandom(&mut bytes).is_ok() {
         return format!("retr_{}", hex::encode(bytes));

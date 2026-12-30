@@ -1,6 +1,6 @@
 //! Подключение внешних CLI/ACP harness'ов:
 //! автодетект в `PATH`, профили настроек, изолированный `sandbox` + integrity tripwire
-//! и драйверы для Antigravity (`agy acp`), OpenCode (`opencode acp`), Claude Code, Codex и pi.
+//! и драйверы для Antigravity (`agy acp`), OpenCode (`opencode serve`), Claude Code, Codex и pi.
 
 mod claude_usage;
 mod cli_sessions;
@@ -73,7 +73,7 @@ impl HarnessKind {
     pub fn default_name(self) -> &'static str {
         match self {
             HarnessKind::Antigravity => "Antigravity (agy)",
-            HarnessKind::Opencode => "OpenCode (ACP)",
+            HarnessKind::Opencode => "OpenCode",
             HarnessKind::ClaudeCode => "Claude Code",
             HarnessKind::Codex => "OpenAI Codex",
             HarnessKind::Pi => "pi (Coding Agent)",
@@ -95,7 +95,7 @@ impl HarnessKind {
     fn min_version(self) -> [u32; 3] {
         match self {
             HarnessKind::Antigravity => [1, 5, 22],
-            HarnessKind::Opencode => [2, 0, 18],
+            HarnessKind::Opencode => [2, 2, 6],
             HarnessKind::ClaudeCode => [2, 1, 280],
             HarnessKind::Codex => [0, 156, 0],
             HarnessKind::Pi => [1, 0, 0],
@@ -623,15 +623,12 @@ pub fn build_profile_cli_command(
             effective_args.extend(args.iter().cloned());
         }
         HarnessKind::Opencode => {
-            // OpenCode 2 runs ACP in its own process and rejects --standalone.
-            if args.first().map(String::as_str) == Some("acp") {
-                effective_args.extend(args.iter().filter(|arg| *arg != "--standalone").cloned());
-            } else {
-                if !args.iter().any(|a| a == "--standalone") {
-                    effective_args.push("--standalone".to_string());
-                }
-                effective_args.extend(args.iter().cloned());
+            // `serve` сам и есть отдельный сервер. Остальные команды без `--standalone` пошли бы
+            // в общий фоновый сервер пользователя.
+            if args.first().map(String::as_str) != Some("serve") {
+                effective_args.push("--standalone".to_string());
             }
+            effective_args.extend(args.iter().cloned());
         }
         HarnessKind::Pi => {
             if !args.iter().any(|a| a == "--agent-dir") {
@@ -651,12 +648,6 @@ pub fn build_profile_cli_command(
     }
     if kind == HarnessKind::Opencode {
         cmd.current_dir(&dir);
-        if profile.strict_isolation && args.first().map(String::as_str) == Some("acp") {
-            cmd.env(
-                "OPENCODE_CONFIG_CONTENT",
-                r#"{"permission":{"*":"deny","retr_*":"allow"}}"#,
-            );
-        }
     }
     for (k, v) in profile_env_vars_for_dir(kind, &dir) {
         cmd.env(k, v);
@@ -673,6 +664,7 @@ pub const STRIPPED_ENV_KEYS: &[&str] = &[
     "OPENCODE_AUTH_CONTENT",
     "OPENCODE_SERVER_URL",
     "OPENCODE_SERVER_PASSWORD",
+    "OPENCODE_PASSWORD",
     "OPENCODE_DATABASE",
     "OPENCODE_TEST_HOME",
     "OPENCODE_API_KEY",
@@ -1928,16 +1920,10 @@ fn opencode_auth(json: &[u8]) -> Option<HarnessAuthInfo> {
     })
 }
 
-fn opencode_models(json: &[u8]) -> Vec<HarnessModelInfo> {
-    // model.list also contains provider settings. Only read catalog metadata.
-    let Ok(response) = serde_json::from_slice::<serde_json::Value>(json) else {
-        return Vec::new();
-    };
-    let Some(rows) = response["data"].as_array() else {
-        return Vec::new();
-    };
+fn opencode_models(catalog: &Value) -> Vec<HarnessModelInfo> {
+    // The catalogue also contains provider settings. Only read model metadata.
     let mut result = Vec::new();
-    for row in rows {
+    for row in catalog.as_array().into_iter().flatten() {
         let (Some(provider), Some(id)) = (row["providerID"].as_str(), row["id"].as_str()) else {
             continue;
         };
@@ -2217,18 +2203,14 @@ pub async fn list_harness_models(
 
     match profile.resolved_kind() {
         HarnessKind::Opencode => {
-            let mut catalog =
-                build_profile_cli_command(&bin, profile, &["api".into(), "model.list".into()]);
-            catalog.stdin(Stdio::null());
-            if let Ok(Ok(out)) =
-                tokio::time::timeout(Duration::from_secs(12), catalog.output()).await
-            {
-                if out.status.success() {
-                    let models = opencode_models(&out.stdout);
+            match runner::read_opencode_catalog(&bin, profile).await {
+                Ok(catalog) => {
+                    let models = opencode_models(&catalog);
                     if !models.is_empty() {
                         return Ok(models);
                     }
                 }
+                Err(e) => tracing::warn!("could not read the OpenCode catalogue: {e}"),
             }
             let mut cmd = build_profile_cli_command(&bin, profile, &["models".to_string()]);
             cmd.stdin(Stdio::null());
@@ -4217,10 +4199,10 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
 
     #[test]
     fn opencode_catalog_exposes_only_model_metadata() {
-        let data = serde_json::json!({"data":[{"id":"demo","providerID":"mock","name":"Demo",
+        let data = serde_json::json!([{"id":"demo","providerID":"mock","name":"Demo",
             "settings":{"apiKey":"not-for-ui"},"variants":[{"id":"low"},{"id":"high"},{"id":"unknown"}],
-            "limit":{"context":8192}}, {"id":"other","providerID":"mock","enabled":false}]});
-        let models = opencode_models(&serde_json::to_vec(&data).unwrap());
+            "limit":{"context":8192}}, {"id":"other","providerID":"mock","enabled":false}]);
+        let models = opencode_models(&data);
         assert_eq!(models[0].id, "mock/demo");
         assert_eq!(models[0].context_limit, Some(8192));
         assert_eq!(
@@ -4297,7 +4279,7 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
         let win_script = render_windows_login_cmd_script(
             Path::new(r"C:\Users\dev\scoop\shims\opencode.exe"),
             "--standalone auth login",
-            "ReTR Login - OpenCode (ACP)",
+            "ReTR Login - OpenCode",
             &[("XDG_CONFIG_HOME".into(), r"C:\Users\dev\cfg".into())],
             &["OPENCODE_CONFIG", "OPENAI_API_KEY"],
         );
@@ -4341,21 +4323,14 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
         assert!(oc_env.iter().any(|(k, _)| k == "XDG_STATE_HOME"));
         assert!(oc_env.iter().any(|(k, _)| k == "XDG_CACHE_HOME"));
 
-        // Проверяем аргументы и изоляцию команд OpenCode: acp без --standalone, остальные с --standalone.
         let oc_profile = HarnessProfile::from_kind(HarnessKind::Opencode, "opencode-unit", "OC");
-        let acp_cmd =
-            build_profile_cli_command(Path::new("opencode.exe"), &oc_profile, &["acp".to_string()]);
-        let acp_args: Vec<String> = acp_cmd
-            .as_std()
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(acp_args, vec!["acp"]);
-        assert!(acp_cmd.as_std().get_envs().any(|(k, v)| {
-            k == "OPENCODE_CONFIG_CONTENT"
-                && v.is_some_and(|val| val.to_string_lossy().contains("retr_*"))
-        }));
-        assert!(acp_cmd
+        let serve_cmd = build_profile_cli_command(
+            Path::new("opencode.exe"),
+            &oc_profile,
+            &["serve".to_string()],
+        );
+        assert!(serve_cmd.as_std().get_args().eq(["serve"]));
+        assert!(serve_cmd
             .as_std()
             .get_envs()
             .any(|(k, v)| k == "OPENAI_API_KEY" && v.is_none()));
