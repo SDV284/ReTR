@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use retr_mcp::{tool_definitions, McpService};
+use retr_mcp::{tool_definitions, McpService, RunCell};
 use retr_project::{EntryRow, ProjectDb, StageEditInput, StageEditsReport};
 use rpy_ai::{AiError, ApiEndpoint, EndpointClient, LlmMessage};
 use serde::{Deserialize, Serialize};
@@ -12,8 +12,10 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::inbox::{prompt_text, Inbox, TurnLog};
 use crate::prompts::{
-    build_compaction_prompt, build_inline_edit_prompt, extract_json_array, SYSTEM_PROMPT_TRANSLATOR,
+    attached_lines, build_compaction_prompt, build_inline_edit_prompt, extract_json_array,
+    SYSTEM_PROMPT_TRANSLATOR,
 };
 use crate::{AgentError, AgentEvent, EntryAttachment};
 
@@ -116,6 +118,7 @@ impl BuiltinApiDriver {
             attachments,
             None,
             AgentRunConfig::default(),
+            Inbox::default(),
             events_tx,
             cancel,
         )
@@ -135,6 +138,7 @@ impl BuiltinApiDriver {
         attachments: Vec<EntryAttachment>,
         reuse_user_message_id: Option<i64>,
         config: AgentRunConfig,
+        inbox: Inbox,
         events_tx: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<String, AgentError> {
@@ -173,6 +177,7 @@ impl BuiltinApiDriver {
             atts,
             reuse_user_message_id,
             config,
+            inbox,
             events_tx,
             cancel,
         )
@@ -204,6 +209,7 @@ impl BuiltinApiDriver {
             Vec::new(),
             Some(existing_user_message_id),
             AgentRunConfig::default(),
+            Inbox::default(),
             events_tx,
             cancel,
         )
@@ -305,6 +311,7 @@ impl BuiltinApiDriver {
         attachments: Vec<EntryAttachment>,
         reuse_user_message_id: Option<i64>,
         config: AgentRunConfig,
+        inbox: Inbox,
         events_tx: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<String, AgentError> {
@@ -398,27 +405,10 @@ impl BuiltinApiDriver {
             }
 
             // Если прикреплены конкретные строки (`@file #row` из Workbench), добавляем их компактно в последнее user-сообщение.
-            if !attachments.is_empty() {
-                let mut ctx_lines = Vec::new();
-                for att in &attachments {
-                    if let Ok(row) = db.get_entry(att.entry_id) {
-                        ctx_lines.push(format!(
-                            "- entry_id={} (rev={}, file_id={}, scene={:?}, speaker={:?}): orig={:?} | cur={:?}",
-                            row.id,
-                            row.rev,
-                            row.file_id,
-                            row.scene_label,
-                            row.speaker_tag,
-                            row.original_text,
-                            row.current_text
-                        ));
-                    }
-                }
-                if !ctx_lines.is_empty() {
-                    if let Some(LlmMessage::User { content }) = msgs.last_mut() {
-                        content.push_str("\n\n[Прикреплённая реплика из Редактора]\n");
-                        content.push_str(&ctx_lines.join("\n"));
-                    }
+            let attached = attached_lines(&db, &attachments);
+            if !attached.is_empty() {
+                if let Some(LlmMessage::User { content }) = msgs.last_mut() {
+                    content.push_str(&attached);
                 }
             }
 
@@ -428,7 +418,15 @@ impl BuiltinApiDriver {
         let client = EndpointClient::new(endpoint.clone(), api_key.clone());
         let tools = tool_definitions();
         let session_key = format!("chat_session:{session_id}");
-        let turn_started = std::time::Instant::now();
+        let mut turn_started = std::time::Instant::now();
+        let log = TurnLog {
+            db_path: db_path.to_path_buf(),
+            session_id,
+            run: RunCell::new(Some(run_id)),
+            driver: "builtin_api",
+            run_model: model_name.clone(),
+            model_label: model_name.clone(),
+        };
         let mut total_in = 0i64;
         let mut total_out = 0i64;
         let mut total_cache_read = 0i64;
@@ -452,6 +450,7 @@ impl BuiltinApiDriver {
                     break;
                 }
                 step += 1;
+                let run_id = log.run.get().unwrap_or(run_id);
 
                 if cancel.is_cancelled() {
                     return Err(AgentError::Cancelled);
@@ -655,10 +654,24 @@ impl BuiltinApiDriver {
                         content: d.content,
                     });
                 }
+
+                let messages = inbox.take_for_step();
+                if !messages.is_empty() {
+                    let content = prompt_text(&ProjectDb::open(db_path)?, &messages);
+                    llm_messages.push(LlmMessage::User { content });
+                    let ms = turn_started.elapsed().as_millis() as u64;
+                    log.messages_read(messages, &final_text, &timeline_blocks, ms, &events_tx)
+                        .await?;
+                    final_text.clear();
+                    timeline_blocks.clear();
+                    turn_started = std::time::Instant::now();
+                }
             }
             Ok(())
         }
         .await;
+        inbox.close();
+        let run_id = log.run.get().unwrap_or(run_id);
 
         let duration_ms = turn_started.elapsed().as_millis() as u64;
         let db = ProjectDb::open(db_path)?;

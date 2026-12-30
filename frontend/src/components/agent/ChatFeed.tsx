@@ -16,9 +16,7 @@ export function useChat() {
   const activeSessionId = useRetrStore((s) => s.activeSessionId);
   const loaded = useRetrStore(
     (s) =>
-      s.activeSessionId !== null &&
-      s.messagesSessionId === s.activeSessionId &&
-      !s.messagesLoading,
+      s.activeSessionId !== null && s.messagesSessionId === s.activeSessionId && !s.messagesLoading,
   );
   const allMessages = useRetrStore((s) => s.messages);
   const liveStream = useRetrStore((s) =>
@@ -65,6 +63,13 @@ export function useChat() {
 
 export type Chat = ReturnType<typeof useChat>;
 
+/** Сообщение прочитано посреди работы: перед ним ответ, который продолжается после него. */
+function readDuringTurn(messages: ChatMessageRow[], at: number): boolean {
+  let i = at - 1;
+  while (messages[i]?.role === "user") i--;
+  return messages[i]?.tool_calls_json?.includes('"continues":true') ?? false;
+}
+
 /** Лента чата. `empty` показывается в новом чате, `after` под последним ответом. */
 export function ChatFeed({
   chat,
@@ -103,7 +108,7 @@ export function ChatFeed({
     <div ref={feedRef} className="chat-feed" data-testid={testId} onScroll={onScroll}>
       <div className="chat-column">
         {chat.isEmpty && empty}
-        {messages.map((msg) => {
+        {messages.map((msg, i) => {
           if (msg.role === "compaction") {
             return (
               <details key={msg.id} className="compaction" data-testid="compaction-divider">
@@ -113,7 +118,14 @@ export function ChatFeed({
             );
           }
           if (msg.role === "user") {
-            return <UserMessage key={msg.id} message={msg} editable={isMain && !streaming} />;
+            return (
+              <UserMessage
+                key={msg.id}
+                message={msg}
+                editable={isMain && !streaming}
+                inserted={readDuringTurn(messages, i)}
+              />
+            );
           }
           const parsed = parseMessageTimeline(msg.content, msg.tool_calls_json);
           return (

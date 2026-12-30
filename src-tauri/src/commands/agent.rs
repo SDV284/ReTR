@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use retr_agent::harness::{resolve_harness_binary, resolve_harness_model_context_limit};
+use retr_agent::inbox::{Delivery, Inbox, QueuedMessage};
 use retr_agent::prompts::build_bible_prompt;
 use retr_agent::titles::{is_default_title, title_by_api, title_by_harness};
 use retr_agent::{
@@ -1758,6 +1759,7 @@ fn build_subagent_trigger<R: Runtime>(
                         Vec::new(),
                         None,
                         run_cfg_child,
+                        Inbox::default(),
                         child_tx,
                         child_cancel,
                     )
@@ -1779,6 +1781,7 @@ fn build_subagent_trigger<R: Runtime>(
                         task_run,
                         Vec::new(),
                         None,
+                        Inbox::default(),
                         child_tx,
                         child_cancel,
                     )
@@ -1930,9 +1933,12 @@ fn spawn_chat_turn<R: Runtime>(
 
     // Отменяем предыдущий незавершённый ход в этой же сессии (в пределах той же БД), если он был.
     let cancel = CancellationToken::new();
-    let mut turn = state
-        .chat_turns
-        .begin((db_scope_key(&ctx.db_path), session_id), cancel.clone());
+    let inbox = Inbox::open(Delivery::Step);
+    let mut turn = state.chat_turns.begin_chat(
+        (db_scope_key(&ctx.db_path), session_id),
+        cancel.clone(),
+        inbox.clone(),
+    );
 
     let (tx, mut rx) = mpsc::channel::<AgentEvent>(128);
     let app_emit = app.clone();
@@ -1981,6 +1987,7 @@ fn spawn_chat_turn<R: Runtime>(
             attachments,
             reuse_user_message_id,
             run_cfg,
+            inbox,
             tx,
             cancel,
         )
@@ -2133,9 +2140,12 @@ fn spawn_harness_chat_turn<R: Runtime>(
     };
 
     let cancel = CancellationToken::new();
-    let mut turn = state
-        .chat_turns
-        .begin((db_scope_key(&ctx.db_path), session_id), cancel.clone());
+    let inbox = Inbox::open(Delivery::for_harness(&profile));
+    let mut turn = state.chat_turns.begin_chat(
+        (db_scope_key(&ctx.db_path), session_id),
+        cancel.clone(),
+        inbox.clone(),
+    );
 
     let (tx, mut rx) = mpsc::channel::<AgentEvent>(128);
     let app_emit = app.clone();
@@ -2186,6 +2196,7 @@ fn spawn_harness_chat_turn<R: Runtime>(
             prompt,
             attachments,
             reuse_user_message_id,
+            inbox,
             tx,
             cancel,
         )
@@ -2372,6 +2383,41 @@ pub async fn retr_agent_compact_session<R: Runtime>(
             retr_agent::AgentError::Project(p) => AppError::from(p),
             other => AppError::Internal(other.to_string()),
         })
+}
+
+/// Сообщение работающему агенту. `None`, если ход уже закончился: тогда его отправляют обычным.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retr_agent_queue(
+    state: State<'_, AppState>,
+    session_id: i64,
+    message_id: String,
+    prompt: String,
+    attachments: Option<Vec<EntryAttachment>>,
+    expected_project_key: Option<String>,
+) -> Result<Option<Delivery>, AppError> {
+    let ctx = active_project_context(&state, expected_project_key.as_deref())?;
+    let key = (db_scope_key(&ctx.db_path), session_id);
+    Ok(state.chat_turns.inbox(&key).and_then(|inbox| {
+        inbox.push(QueuedMessage {
+            id: message_id,
+            text: prompt,
+            attachments: attachments.unwrap_or_default(),
+        })
+    }))
+}
+
+/// Забирает сообщение обратно. `false`, если агент его уже получил или ход закончился.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retr_agent_unqueue(
+    state: State<'_, AppState>,
+    session_id: i64,
+    message_id: String,
+    expected_project_key: Option<String>,
+) -> Result<bool, AppError> {
+    let ctx = active_project_context(&state, expected_project_key.as_deref())?;
+    let key = (db_scope_key(&ctx.db_path), session_id);
+    let inbox = state.chat_turns.inbox(&key);
+    Ok(inbox.is_some_and(|inbox| inbox.remove(&message_id)))
 }
 
 #[tauri::command(rename_all = "snake_case")]

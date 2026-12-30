@@ -10,6 +10,7 @@ import {
 import { IconClose, IconSend } from "../common/Icons";
 import { ContextQuotaPopover } from "./ContextQuotaPopover";
 import { ModelPickerPopover } from "./ModelPickerPopover";
+import { QueuedMessages } from "./QueuedMessages";
 import { filterSlashCommands, type SlashCommandDef, SlashCommandMenu } from "./SlashCommandMenu";
 
 export const COMPOSER_ID = "agent-ask";
@@ -157,6 +158,12 @@ export function AgentComposer({
 
   return (
     <div className="ask-wrap" data-testid={compact ? "editor-composer" : "agent-bottom-composer"}>
+      <QueuedMessages
+        onReturn={(returned) => {
+          if (!text.trim()) setText(returned);
+          field.current?.focus();
+        }}
+      />
       <div className="ask">
         <SlashCommandMenu
           items={commands}
@@ -186,7 +193,7 @@ export function AgentComposer({
             !project
               ? "Сначала откройте игру"
               : streaming
-                ? "Новое сообщение прервёт текущую работу"
+                ? "Можно писать, агент не остановится"
                 : entry
                   ? `Спросить о реплике ${entry.order_index + 1}`
                   : "Что делаем дальше?"
@@ -202,7 +209,11 @@ export function AgentComposer({
           data-testid="agent-composer-input"
         />
         <div className="ask-bar">
-          <ModelPickerPopover preferredPlacement="top" testIdPrefix="agent-model-picker" compact={compact} />
+          <ModelPickerPopover
+            preferredPlacement="top"
+            testIdPrefix="agent-model-picker"
+            compact={compact}
+          />
           <span className="ask-gap" />
           <ContextQuotaPopover testIdPrefix="composer-context" compact={compact} />
           {streaming && hasText && (

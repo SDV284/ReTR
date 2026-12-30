@@ -392,6 +392,11 @@
   margin-top: 26px;
 }
 
+/* Прочитанное сообщение стоит между частями журнала. */
+.reply + .user-msg.is-inserted {
+  margin: 16px 0 16px auto;
+}
+
 .user-msg p {
   --c: var(--outline-strong);
   --len: 10px;
@@ -1111,6 +1116,62 @@ button.decision-row:hover {
 .ask-send:disabled {
   opacity: 1;
   color: var(--text-dim);
+}
+
+/* Сообщения, отправленные во время работы агента. */
+.ask-queue {
+  display: grid;
+  gap: 6px;
+  max-width: var(--column);
+  margin: 0 auto 8px;
+}
+
+/* Пунктир: агент этого ещё не видел. */
+.queued {
+  display: grid;
+  grid-template-columns: 11px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  padding: 7px 6px 8px 14px;
+  border: 1px dashed var(--outline-strong);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.queued > .state-mark {
+  border-style: dashed;
+}
+
+.queued p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.queued small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.queued-actions {
+  display: flex;
+  align-items: center;
+}
+
+/* В узком чате «Редактора» кнопки встают под текст. */
+.chat.is-panel .queued {
+  grid-template-columns: 11px minmax(0, 1fr);
+}
+
+.chat.is-panel .queued-actions {
+  grid-column: 2;
+  justify-content: space-between;
+  margin: 3px 0 0 -13px;
 }
 
 .slash-menu {

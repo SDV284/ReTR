@@ -75,7 +75,8 @@
 }
 
 .model-picker-popover,
-.ctx-popover {
+.ctx-popover,
+.queued {
   animation: rise 160ms var(--ease);
 }
 

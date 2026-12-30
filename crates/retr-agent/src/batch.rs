@@ -1419,6 +1419,7 @@ async fn run_api_autonomous_file_worker(
             Vec::new(),
             None,
             run_cfg,
+            crate::inbox::Inbox::default(),
             events_tx.clone(),
             cancel.clone(),
         )
@@ -2885,6 +2886,88 @@ translate russian scene_b_c3d4e5f6:
             .unwrap()
             .contains("project_overview"));
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn builtin_driver_reads_messages_between_steps() {
+        let dir = std::env::temp_dir().join(format!("retr-agent-inbox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db_path = dir.join("project.db");
+        let db = ProjectDb::open(&db_path).unwrap();
+        let chat = db
+            .create_chat_session("t", "main", None, None, None, None, None, None)
+            .unwrap()
+            .id;
+        let call = |id: &str| {
+            format!("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"{id}\",\"function\":{{\"name\":\"get_bible\",\"arguments\":\"{{}}\"}}}}]}}}}]}}\n\ndata: [DONE]\n\n")
+        };
+        let end = "data: {\"choices\":[{\"delta\":{\"content\":\"Учёл.\"}}]}\n\ndata: [DONE]\n\n";
+        let (url, bodies) = spawn_scripted_openai_server(vec![call("c1"), end.to_string()]).await;
+        let ep = ApiEndpoint {
+            id: "mock".into(),
+            name: "Mock".into(),
+            protocol: ApiProtocol::OpenAiCompat,
+            base_url: url,
+            default_model: "test-m".into(),
+            reasoning: Reasoning::Auto,
+            max_concurrency: 1,
+            request_delay_ms: 0,
+            context_limit: None,
+        };
+        let inbox = crate::inbox::Inbox::open(crate::inbox::Delivery::Step);
+        inbox.push(crate::inbox::QueuedMessage {
+            id: "card".into(),
+            text: "УТОЧНЕНИЕ".into(),
+            attachments: Vec::new(),
+        });
+        let (tx, mut rx) = mpsc::channel(64);
+        let reply = BuiltinApiDriver::run_chat_turn_with_config(
+            &db_path,
+            Arc::new(McpService::from_db_path(db_path.clone())),
+            ep,
+            None,
+            None,
+            chat,
+            "ЗАДАНИЕ".into(),
+            Vec::new(),
+            None,
+            AgentRunConfig::default(),
+            inbox,
+            tx,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply, "Учёл.");
+        {
+            let bodies = bodies.lock().unwrap();
+            assert!(!bodies[0].contains("УТОЧНЕНИЕ") && bodies[1].contains("УТОЧНЕНИЕ"));
+        }
+
+        let rows = db.list_chat_messages(chat).unwrap();
+        let roles: Vec<_> = rows.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
+        assert!(rows[1]
+            .tool_calls_json
+            .as_ref()
+            .unwrap()
+            .contains("get_bible"));
+        assert!(!rows[3]
+            .tool_calls_json
+            .as_ref()
+            .unwrap()
+            .contains("get_bible"));
+
+        let mut read = None;
+        while let Some(ev) = rx.recv().await {
+            if let AgentEvent::MessagesRead { ids, messages, .. } = ev {
+                read = Some((ids, messages));
+            }
+        }
+        let (ids, messages) = read.unwrap();
+        assert_eq!(ids, ["card"]);
+        assert_eq!(messages, rows[1..3]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

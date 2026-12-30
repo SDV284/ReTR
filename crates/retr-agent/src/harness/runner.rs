@@ -2,7 +2,7 @@
 //! - `AcpDriver` (`agy acp`, `opencode acp`);
 //! - `ClaudeCodeDriver` (`claude -p --output-format stream-json`);
 //! - `CodexDriver` (`codex exec --json`);
-//! - `PiRpcDriver` (`pi -p --mode json --no-builtin-tools`).
+//! - `PiRpcDriver` (`pi --mode rpc --no-builtin-tools`).
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -10,13 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use retr_mcp::{tool_definitions, CallLog, CallRecord, McpHttpServer, McpService, TurnScope};
+use retr_mcp::{
+    tool_definitions, CallLog, CallRecord, McpHttpServer, McpService, RunCell, StepHook, TurnScope,
+};
 use retr_project::{CliSessionRow, ProjectDb};
 use rpy_ai::Reasoning;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStderr, Command};
-use tokio::sync::mpsc;
+use tokio::process::{ChildStderr, ChildStdin, Command};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -30,7 +32,8 @@ use crate::harness::{
     upsert_live_harness_quota_window, HarnessKind, HarnessProfile, QuotaWindow,
     AGY_APP_DATA_DIR_NAME,
 };
-use crate::prompts::SYSTEM_PROMPT_TRANSLATOR;
+use crate::inbox::{prompt_text, Delivery, Inbox, QueuedMessage, TurnLog};
+use crate::prompts::{attached_lines, SYSTEM_PROMPT_TRANSLATOR};
 use crate::{AgentError, AgentEvent, DriverKind, EntryAttachment};
 
 /// Результат одного прогона внешнего harness'а (используется и в чате, и в `HarnessBatchWorker`).
@@ -59,6 +62,41 @@ struct Prompt<'a> {
     synced_msg_id: Option<i64>,
     /// Сказать в ответе, что прошлая сессия не нашлась.
     announce_lost: bool,
+    /// Чат, в который можно писать во время работы.
+    live: Option<LiveChat>,
+}
+
+struct LiveChat {
+    inbox: Inbox,
+    log: TurnLog,
+}
+
+/// Сообщения, которые нужно передать программе между шагами.
+struct Steer {
+    messages: Vec<QueuedMessage>,
+    /// Срабатывает, когда текст ушёл в программу.
+    sent: oneshot::Sender<()>,
+}
+
+/// Дольше ответ инструмента из-за сообщения не задерживаем.
+const STEER_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Передаёт сообщения из очереди в драйвер, пока программа ждёт ответа инструмента: так они
+/// попадут в следующий же запрос к модели.
+fn steer_hook(inbox: Inbox, tx: mpsc::Sender<Steer>) -> StepHook {
+    Arc::new(move || {
+        let (inbox, tx) = (inbox.clone(), tx.clone());
+        Box::pin(async move {
+            let messages = inbox.take_for_step();
+            if messages.is_empty() {
+                return;
+            }
+            let (sent, done) = oneshot::channel();
+            if tx.send(Steer { messages, sent }).await.is_ok() {
+                let _ = tokio::time::timeout(STEER_TIMEOUT, done).await;
+            }
+        })
+    })
 }
 
 /// Куда записать номер сессии CLI. Пишем сразу, как он стал известен: после остановки
@@ -104,6 +142,12 @@ struct TurnAccumulator<'a> {
     /// Служебный запрос: просим программу не сохранять сессию.
     ephemeral: bool,
     startup_timeout: Duration,
+    log_to: Option<TurnLog>,
+    steers: Option<mpsc::Receiver<Steer>>,
+    /// Переданы программе, но она ещё не закончила шаг, после которого их прочитает.
+    unread: Vec<QueuedMessage>,
+    /// Номер, под которым pi откроет сессию, когда примет запрос.
+    planned_session: Option<String>,
 }
 
 impl<'a> TurnAccumulator<'a> {
@@ -132,6 +176,46 @@ impl<'a> TurnAccumulator<'a> {
             announce_lost: false,
             ephemeral: false,
             startup_timeout: STARTUP_TIMEOUT,
+            log_to: None,
+            steers: None,
+            unread: Vec::new(),
+            planned_session: None,
+        }
+    }
+
+    /// Программа дошла до переданных сообщений: всё, что было до них, становится отдельным ответом.
+    async fn settle_messages(&mut self) {
+        if self.unread.is_empty() || !self.pending.is_empty() {
+            return;
+        }
+        let messages = std::mem::take(&mut self.unread);
+        let Some(log) = &self.log_to else {
+            return;
+        };
+        let ms = self.since_start(Instant::now());
+        let read = log
+            .messages_read(
+                messages,
+                &self.final_text,
+                &self.timeline_blocks,
+                ms,
+                self.events_tx,
+            )
+            .await;
+        match read {
+            Ok(last) => {
+                self.final_text.clear();
+                self.timeline_blocks.clear();
+                self.started = Instant::now();
+                self.last_step = self.started;
+                if let Some(store) = &mut self.store {
+                    store.synced_msg_id = last;
+                }
+                if let Some(id) = self.external_session_id.take() {
+                    self.set_session(&id);
+                }
+            }
+            Err(e) => tracing::warn!("could not save messages read by the agent: {e}"),
         }
     }
 
@@ -171,6 +255,13 @@ impl<'a> TurnAccumulator<'a> {
         }
     }
 
+    fn db_path(&self) -> PathBuf {
+        self.log_to
+            .as_ref()
+            .map(|log| log.db_path.clone())
+            .unwrap_or_default()
+    }
+
     /// Программа ещё ничего не ответила.
     fn is_untouched(&self) -> bool {
         self.timeline_blocks.is_empty()
@@ -190,6 +281,7 @@ impl<'a> TurnAccumulator<'a> {
         if delta.is_empty() {
             return;
         }
+        self.settle_messages().await;
         self.final_text.push_str(delta);
         if let Some(last) = self.timeline_blocks.last_mut() {
             if last.get("type").and_then(|v| v.as_str()) == Some("text") {
@@ -218,6 +310,7 @@ impl<'a> TurnAccumulator<'a> {
         if delta.is_empty() {
             return;
         }
+        self.settle_messages().await;
         let is_reasoning =
             |b: &&mut Value| b.get("type").and_then(|v| v.as_str()) == Some("reasoning");
         let ms = self.last_step.elapsed().as_millis() as u64;
@@ -280,6 +373,11 @@ impl<'a> TurnAccumulator<'a> {
     }
 
     async fn push_tool_result(&mut self, call_id: String, name: String, ok: bool, summary: String) {
+        self.close_step(call_id, name, ok, summary).await;
+        self.settle_messages().await;
+    }
+
+    async fn close_step(&mut self, call_id: String, name: String, ok: bool, summary: String) {
         let call = self.pending.remove(&call_id).unwrap_or(PendingCall {
             name: retr_tool_name(&name).to_string(),
             args: Value::Null,
@@ -412,6 +510,7 @@ impl ExternalHarnessRunner {
         user_prompt: String,
         attachments: Vec<EntryAttachment>,
         reuse_user_message_id: Option<i64>,
+        inbox: Inbox,
         events_tx: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<String, AgentError> {
@@ -426,6 +525,16 @@ impl ExternalHarnessRunner {
             .filter(|&v| v > 0)
             .or_else(|| resolve_harness_model_context_limit(&profile, &model_name));
 
+        let display_model = if model_name.is_empty() {
+            profile.name.clone()
+        } else {
+            format!("{}:{}", profile.id, model_name)
+        };
+        let model_label = if model_name.is_empty() {
+            profile.name.clone()
+        } else {
+            format!("{} · {}", profile.name, model_name)
+        };
         let (prompt, fresh_prompt, run_id, prev_external_sid, user_msg_id) = {
             let db = ProjectDb::open(db_path)?;
             let (prompt, atts) = if let Some(msg_id) = reuse_user_message_id {
@@ -447,11 +556,6 @@ impl ExternalHarnessRunner {
                 (user_prompt, attachments)
             };
 
-            let display_model = if model_name.is_empty() {
-                profile.name.clone()
-            } else {
-                format!("{}:{}", profile.id, model_name)
-            };
             let run_id = db.start_agent_run(
                 profile.driver_kind.as_str(),
                 Some(&display_model),
@@ -500,30 +604,7 @@ impl ExternalHarnessRunner {
             )?;
             db.update_chat_session_telemetry(session_id, "running", 0, 0, None, None)?;
 
-            // Добавляем контекст прикреплённых строк из Workbench к промпту.
-            let mut full_prompt = prompt;
-            if !atts.is_empty() {
-                let mut ctx_lines = Vec::new();
-                for att in &atts {
-                    if let Ok(row) = db.get_entry(att.entry_id) {
-                        ctx_lines.push(format!(
-                            "- entry_id={} (rev={}, file_id={}, scene={:?}, speaker={:?}): orig={:?} | cur={:?}",
-                            row.id,
-                            row.rev,
-                            row.file_id,
-                            row.scene_label,
-                            row.speaker_tag,
-                            row.original_text,
-                            row.current_text
-                        ));
-                    }
-                }
-                if !ctx_lines.is_empty() {
-                    full_prompt.push_str("\n\n[Прикреплённая реплика из Редактора]\n");
-                    full_prompt.push_str(&ctx_lines.join("\n"));
-                }
-            }
-
+            let full_prompt = prompt + &attached_lines(&db, &atts);
             let with = |history: Option<String>| history.unwrap_or_default() + &full_prompt;
             (
                 with(missed),
@@ -539,6 +620,7 @@ impl ExternalHarnessRunner {
             .map(|d| detect_unauthorized_disk_edits(db_path, d))
             .unwrap_or_default();
 
+        let run = RunCell::new(Some(run_id));
         // Ход могли остановить, пока он ждал завершения предыдущего: тогда CLI не запускаем.
         let res = if cancel.is_cancelled() {
             Err(AgentError::Cancelled)
@@ -554,7 +636,7 @@ impl ExternalHarnessRunner {
                 },
                 reasoning,
                 session_id,
-                turn_scope(&profile, Some(run_id)),
+                turn_scope(&profile, run.clone()),
                 SYSTEM_PROMPT_TRANSLATOR,
                 prev_external_sid.as_deref(),
                 Prompt {
@@ -562,12 +644,26 @@ impl ExternalHarnessRunner {
                     fresh: &fresh_prompt,
                     synced_msg_id: Some(user_msg_id),
                     announce_lost: true,
+                    live: Some(LiveChat {
+                        inbox: inbox.clone(),
+                        log: TurnLog {
+                            db_path: db_path.to_path_buf(),
+                            session_id,
+                            run: run.clone(),
+                            driver: profile.driver_kind.as_str(),
+                            run_model: display_model,
+                            model_label: model_label.clone(),
+                        },
+                    }),
                 },
                 &events_tx,
                 cancel,
             )
             .await
         };
+
+        inbox.close();
+        let run_id = run.get().unwrap_or(run_id);
 
         // Слой 4 изоляции: проверяем при любом исходе — отменённый или упавший harness
         // тоже мог успеть изменить файлы.
@@ -587,11 +683,6 @@ impl ExternalHarnessRunner {
                         .push(json!({ "type": "text", "text": warn }));
                 }
 
-                let model_label = if model_name.is_empty() {
-                    profile.name.clone()
-                } else {
-                    format!("{} · {}", profile.name, model_name)
-                };
                 let tools_json = Some(
                     serde_json::to_string(&json!({
                         "version": 2,
@@ -740,7 +831,7 @@ impl ExternalHarnessRunner {
             model_override,
             reasoning,
             session_id,
-            turn_scope(profile, run_id),
+            turn_scope(profile, RunCell::new(run_id)),
             SYSTEM_PROMPT_TRANSLATOR,
             external_session_id,
             Prompt {
@@ -748,6 +839,7 @@ impl ExternalHarnessRunner {
                 fresh: fresh_prompt,
                 synced_msg_id: Some(0),
                 announce_lost: false,
+                live: None,
             },
             events_tx,
             cancel,
@@ -789,6 +881,7 @@ impl ExternalHarnessRunner {
                 fresh: prompt,
                 synced_msg_id: None,
                 announce_lost: false,
+                live: None,
             },
             &tx,
             cancel,
@@ -812,10 +905,10 @@ impl ExternalHarnessRunner {
         model_override: Option<&str>,
         reasoning: Reasoning,
         session_id: i64,
-        scope: TurnScope,
+        mut scope: TurnScope,
         system_prompt: &'static str,
         external_session_id: Option<&str>,
-        prompt: Prompt<'_>,
+        mut prompt: Prompt<'_>,
         events_tx: &mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<HarnessTurnOutput, AgentError> {
@@ -828,12 +921,21 @@ impl ExternalHarnessRunner {
         let sandbox_dir = prepare_sandbox_dir(db_path, session_id)
             .map_err(|e| AgentError::Other(format!("не удалось создать sandbox-каталог: {e}")))?;
 
+        let live = prompt
+            .live
+            .take()
+            .filter(|_| Delivery::for_harness(profile) == Delivery::Step)
+            .map(|chat| {
+                let (tx, rx) = mpsc::channel(1);
+                scope.before_answer = Some(steer_hook(chat.inbox, tx));
+                (chat.log, rx)
+            });
+
         let log = scope.log.clone();
         let mut mcp_handle = McpHttpServer::start_for_turn(mcp, scope)
             .await
             .map_err(|e| AgentError::Other(format!("не удалось запустить ReTR MCP HTTP: {e}")))?;
 
-        let started = Instant::now();
         let mut acc =
             TurnAccumulator::new(session_id, events_tx).with_profile(&profile.id, &profile.name);
         acc.log = log;
@@ -845,6 +947,10 @@ impl ExternalHarnessRunner {
             acc.context_limit = Some(lim);
         }
 
+        if let Some((log, steers)) = live {
+            acc.log_to = Some(log);
+            acc.steers = Some(steers);
+        }
         acc.ephemeral = prompt.synced_msg_id.is_none();
         acc.announce_lost = prompt.announce_lost;
         acc.store = prompt.synced_msg_id.map(|synced_msg_id| SessionStore {
@@ -925,13 +1031,14 @@ impl ExternalHarnessRunner {
             cache_read_tokens: acc.cache_read_tokens,
             context_used: acc.context_used,
             context_limit: acc.context_limit,
-            duration_ms: started.elapsed().as_millis() as u64,
+            duration_ms: acc.started.elapsed().as_millis() as u64,
         })
     }
 }
 
-fn turn_scope(profile: &HarnessProfile, run_id: Option<i64>) -> TurnScope {
-    let mut scope = TurnScope::new(run_id);
+fn turn_scope(profile: &HarnessProfile, run: RunCell) -> TurnScope {
+    let mut scope = TurnScope::new(None);
+    scope.run = run;
     if profile.resolved_kind() == HarnessKind::Antigravity {
         scope.max_bytes = AGY_MAX_ANSWER_BYTES;
     }
@@ -1006,6 +1113,12 @@ fn collect_stderr(stderr: Option<ChildStderr>) -> JoinHandle<String> {
     })
 }
 
+fn unix_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
+
 fn last_chars(s: &str, max: usize) -> String {
     let skip = s.chars().count().saturating_sub(max);
     s.chars().skip(skip).collect()
@@ -1041,6 +1154,55 @@ impl CliStream {
     }
 }
 
+/// Сколько ждать выхода программы, которая уже закончила ход.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Сообщение для программы, которая читает их со stdin по одному. Codex читает весь ввод
+/// как один запрос, поэтому дописать ему нельзя.
+fn stdin_message(kind: DriverKind, text: &str, first: bool) -> Option<String> {
+    let msg = match kind {
+        DriverKind::ClaudeCode => json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "text", "text": text }] }
+        }),
+        DriverKind::PiRpc => {
+            json!({ "type": if first { "prompt" } else { "steer" }, "message": text })
+        }
+        DriverKind::Codex | DriverKind::Acp | DriverKind::BuiltinApi => return None,
+    };
+    Some(format!("{msg}\n"))
+}
+
+type StdinLine = (String, Option<oneshot::Sender<()>>);
+
+/// Пишет в stdin отдельно от чтения: большой запрос иначе мог бы упереться в заполненный вывод.
+/// Ввод закрывается, когда закрыт канал.
+fn write_stdin(stdin: Option<ChildStdin>) -> mpsc::UnboundedSender<StdinLine> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<StdinLine>();
+    tokio::spawn(async move {
+        let Some(mut stdin) = stdin else { return };
+        while let Some((text, sent)) = rx.recv().await {
+            if stdin.write_all(text.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                return;
+            }
+            if let Some(sent) = sent {
+                let _ = sent.send(());
+            }
+        }
+        let _ = stdin.shutdown().await;
+    });
+    tx
+}
+
+async fn next_steer(steers: &mut Option<mpsc::Receiver<Steer>>) -> Steer {
+    if let Some(rx) = steers {
+        if let Some(steer) = rx.recv().await {
+            return steer;
+        }
+    }
+    std::future::pending().await
+}
+
 /// Запускает программу, которая печатает события хода JSON-строками, и читает их до конца.
 async fn run_json_lines(
     mut cmd: Command,
@@ -1053,13 +1215,13 @@ async fn run_json_lines(
     let mut child = cmd
         .spawn()
         .map_err(|e| AgentError::Other(format!("не удалось запустить {name}: {e}")))?;
-    // Пишем отдельно от чтения: большой запрос иначе мог бы упереться в заполненный вывод.
-    if let Some(mut stdin) = child.stdin.take() {
-        let input = input.to_string();
-        tokio::spawn(async move {
-            let _ = stdin.write_all(input.as_bytes()).await;
-            let _ = stdin.shutdown().await;
-        });
+    let first = stdin_message(kind, input, true);
+    let mut stdin = Some(write_stdin(child.stdin.take()));
+    if let Some(tx) = &stdin {
+        let _ = tx.send((first.clone().unwrap_or_else(|| input.to_string()), None));
+    }
+    if first.is_none() {
+        stdin = None;
     }
     let stdout = child
         .stdout
@@ -1069,14 +1231,36 @@ async fn run_json_lines(
 
     let mut lines = BufReader::new(stdout).lines();
     let mut stream = CliStream::new(kind);
+    let mut steers = acc.steers.take();
     let startup = tokio::time::sleep(acc.startup_timeout);
     tokio::pin!(startup);
+    let exit = tokio::time::sleep(EXIT_TIMEOUT);
+    tokio::pin!(exit);
     let mut answered = false;
+    let mut leaving = false;
     let read = loop {
         let line = tokio::select! {
+            // Сначала дочитываем вывод: начатый шаг должен быть виден раньше сообщения.
+            biased;
             _ = cancel.cancelled() => break Err(AgentError::Cancelled),
-            _ = &mut startup, if !answered => break Err(startup_error(name, acc.startup_timeout)),
             line = lines.next_line() => line,
+            steer = next_steer(&mut steers), if stdin.is_some() => {
+                let text = ProjectDb::open(&acc.db_path())
+                    .map(|db| prompt_text(&db, &steer.messages))
+                    .ok()
+                    .and_then(|text| stdin_message(kind, &text, false));
+                if let (Some(text), Some(tx)) = (text, &stdin) {
+                    if tx.send((text, Some(steer.sent))).is_ok() {
+                        acc.unread.extend(steer.messages);
+                    }
+                }
+                continue;
+            }
+            _ = &mut startup, if !answered => break Err(startup_error(name, acc.startup_timeout)),
+            _ = &mut exit, if leaving => {
+                let _ = child.kill().await;
+                break Ok(());
+            }
         };
         match line {
             Ok(Some(line)) => {
@@ -1088,7 +1272,14 @@ async fn run_json_lines(
             Ok(None) => break Ok(()),
             Err(e) => break Err(AgentError::Other(format!("{name}: stdout read: {e}"))),
         }
+        // Ввод держали открытым ради новых сообщений, без этого программа не выйдет.
+        if stream.finished && stdin.take().is_some() && acc.unread.is_empty() {
+            leaving = true;
+            exit.as_mut()
+                .reset(tokio::time::Instant::now() + EXIT_TIMEOUT);
+        }
     };
+    acc.steers = steers;
     if let Err(e) = read {
         let _ = child.kill().await;
         return Err(e);
@@ -1966,6 +2157,8 @@ async fn run_claude_turn(
 
     let mut args = vec![
         "-p".to_string(),
+        "--input-format".to_string(),
+        "stream-json".to_string(),
         "--output-format".to_string(),
         "stream-json".to_string(),
         "--verbose".to_string(),
@@ -2417,7 +2610,7 @@ async fn parse_codex_event(v: &Value, stream: &mut CliStream, acc: &mut TurnAccu
     }
 }
 
-/// Драйвер 4: pi (`pi -p --mode json --no-builtin-tools --no-context-files --approve`).
+/// Драйвер 4: pi (`pi --mode rpc --no-builtin-tools --no-context-files --approve`).
 async fn run_pi_turn(
     call: DriverCall<'_>,
     acc: &mut TurnAccumulator<'_>,
@@ -2442,9 +2635,8 @@ async fn run_pi_turn(
         .map_err(|e| AgentError::Other(format!("write .pi/mcp.json: {e}")))?;
 
     let mut args = vec![
-        "-p".to_string(),
         "--mode".to_string(),
-        "json".to_string(),
+        "rpc".to_string(),
         "--no-context-files".to_string(),
         "--approve".to_string(),
         "--system-prompt".to_string(),
@@ -2474,9 +2666,15 @@ async fn run_pi_turn(
     }
     if acc.ephemeral {
         args.push("--no-session".to_string());
-    } else if let Some(id) = call.resume {
+    } else {
+        // В режиме `rpc` pi не сообщает номер сессии, поэтому новой даём свой.
+        let id = call.resume.map_or_else(
+            || format!("retr-{}-{}", acc.session_id, unix_millis()),
+            ToString::to_string,
+        );
         args.push("--session-id".to_string());
-        args.push(id.to_string());
+        args.push(id.clone());
+        acc.planned_session = Some(id);
     }
 
     args.extend(profile.extra_args.iter().cloned());
@@ -2497,9 +2695,14 @@ async fn parse_pi_event(v: &Value, stream: &mut CliStream, acc: &mut TurnAccumul
             stream.err = None;
             stream.finished = false;
         }
-        "session" => {
-            if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
-                acc.set_session(id);
+        "response" if v["success"] == false => {
+            let msg = v["error"].as_str().unwrap_or("pi error");
+            stream.err = Some(msg.to_string());
+            stream.finished = true;
+        }
+        "response" if v["command"] == "prompt" => {
+            if let Some(id) = acc.planned_session.take() {
+                acc.set_session(&id);
             }
         }
         "message_update" => {
@@ -2553,7 +2756,8 @@ async fn parse_pi_event(v: &Value, stream: &mut CliStream, acc: &mut TurnAccumul
             )
             .await;
         }
-        "agent_end" | "agent_settled" => stream.finished = true,
+        // После `agent_end` pi ещё может повторить запрос сам.
+        "agent_settled" => stream.finished = true,
         "message_end" => {
             if let Some(u) = v.pointer("/message/usage") {
                 if let Some(total) = u["totalTokens"].as_i64().filter(|n| *n > 0) {

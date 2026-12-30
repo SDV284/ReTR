@@ -398,6 +398,8 @@ pub fn run() {
             commands::agent::retr_agent_send,
             commands::agent::retr_agent_retry,
             commands::agent::retr_agent_compact_session,
+            commands::agent::retr_agent_queue,
+            commands::agent::retr_agent_unqueue,
             commands::agent::retr_agent_cancel,
             commands::agent::retr_agent_build_bible,
             commands::agent::retr_agent_inline_edit,

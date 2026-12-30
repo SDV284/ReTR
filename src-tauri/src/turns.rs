@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use retr_agent::inbox::Inbox;
 use tokio_util::sync::CancellationToken;
 
 use crate::lock;
@@ -23,6 +24,7 @@ struct Turn {
     cancel: CancellationToken,
     /// Срабатывает, когда ход полностью завершён.
     finished: CancellationToken,
+    inbox: Inbox,
 }
 
 #[derive(Default)]
@@ -39,6 +41,12 @@ impl ChatTurns {
     /// Запись живёт, пока жив возвращённый `TurnGuard`.
     #[must_use = "ход считается завершённым, как только TurnGuard уничтожен"]
     pub fn begin(&self, key: TurnKey, cancel: CancellationToken) -> TurnGuard {
+        self.begin_chat(key, cancel, Inbox::default())
+    }
+
+    /// То же для хода, которому можно писать, пока он работает.
+    #[must_use = "ход считается завершённым, как только TurnGuard уничтожен"]
+    pub fn begin_chat(&self, key: TurnKey, cancel: CancellationToken, inbox: Inbox) -> TurnGuard {
         let mut inner = lock(&self.0);
         inner.next_id += 1;
         let id = inner.next_id;
@@ -49,6 +57,7 @@ impl ChatTurns {
                 id,
                 cancel,
                 finished: finished.clone(),
+                inbox,
             },
         );
         TurnGuard {
@@ -78,6 +87,15 @@ impl ChatTurns {
     /// Сработает, когда текущий ход чата полностью завершится. `None`, если хода нет.
     pub fn finished(&self, key: &TurnKey) -> Option<CancellationToken> {
         lock(&self.0).turns.get(key).map(|t| t.finished.clone())
+    }
+
+    /// Очередь сообщений работающего хода. У остановленного её уже нет.
+    pub fn inbox(&self, key: &TurnKey) -> Option<Inbox> {
+        lock(&self.0)
+            .turns
+            .get(key)
+            .filter(|turn| !turn.cancel.is_cancelled())
+            .map(|turn| turn.inbox.clone())
     }
 
     pub fn cancel_all(&self) {
@@ -168,6 +186,29 @@ mod tests {
         assert_eq!(turns.active_count(), 0);
         drop(guard);
         assert!(!turns.cancel(&key()));
+    }
+
+    #[test]
+    fn only_a_working_turn_takes_messages() {
+        use retr_agent::inbox::{Delivery, QueuedMessage};
+        let message = || QueuedMessage {
+            id: "a".into(),
+            text: "x".into(),
+            attachments: Vec::new(),
+        };
+        let turns = ChatTurns::default();
+        assert!(turns.inbox(&key()).is_none());
+
+        let guard = turns.begin_chat(key(), CancellationToken::new(), Inbox::open(Delivery::Step));
+        let inbox = turns.inbox(&key()).unwrap();
+        assert_eq!(inbox.push(message()), Some(Delivery::Step));
+        turns.cancel(&key());
+        assert!(turns.inbox(&key()).is_none());
+        drop(guard);
+
+        // Субагентам писать нельзя.
+        let _guard = turns.begin(key(), CancellationToken::new());
+        assert_eq!(turns.inbox(&key()).unwrap().push(message()), None);
     }
 
     #[tokio::test]

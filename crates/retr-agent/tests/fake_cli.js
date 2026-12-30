@@ -17,7 +17,21 @@ const resumed = codex
     : null;
 const out = (event) => fs.writeSync(1, JSON.stringify(event) + "\n");
 
-const prompt = fs.readFileSync(0, "utf8");
+// Codex читает весь ввод, а Claude по одному сообщению на строку, ввод при этом остаётся открытым.
+let input = "";
+const readLine = () => {
+  const buf = Buffer.alloc(65536);
+  while (!input.includes("\n")) {
+    const n = fs.readSync(0, buf, 0, buf.length, null);
+    if (!n) return null;
+    input += buf.toString("latin1", 0, n);
+  }
+  const at = input.indexOf("\n");
+  const line = Buffer.from(input.slice(0, at), "latin1").toString("utf8");
+  input = input.slice(at + 1);
+  return JSON.parse(line).message.content[0].text;
+};
+const prompt = codex ? fs.readFileSync(0, "utf8") : readLine();
 const calls = path.join(__dirname, "calls.jsonl");
 fs.appendFileSync(calls, JSON.stringify({ codex, resumed, prompt, args }) + "\n");
 
@@ -48,7 +62,23 @@ if (mode === "lost" && resumed) {
     const delta = { type: "text_delta", text };
     out({ type: "stream_event", session_id: id, event: { type: "content_block_delta", delta } });
   }
-  if (mode === "hang") {
+  if (mode === "step") {
+    // Шаг с инструментом ReTR: к его ответу сообщение пользователя должно уже лежать в stdin.
+    const config = JSON.parse(fs.readFileSync(args[args.indexOf("--mcp-config") + 1], "utf8"));
+    const { url, headers } = config.mcpServers.retr;
+    const block = { type: "tool_use", id: "t1", name: "mcp__retr__project_overview", input: {} };
+    out({ type: "assistant", message: { content: [block] } });
+    const params = { name: "project_overview", arguments: {} };
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+    fetch(url, { method: "POST", headers, body }).then(async (r) => {
+      await r.text();
+      const read = readLine();
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1" }] } });
+      const delta = { type: "text_delta", text: "read: " + read };
+      out({ type: "stream_event", session_id: id, event: { type: "content_block_delta", delta } });
+      out({ type: "result", is_error: false, session_id: id });
+    });
+  } else if (mode === "hang") {
     setTimeout(() => {}, 60000);
   } else if (mode === "crash") {
     process.exit(3);

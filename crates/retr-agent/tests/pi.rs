@@ -5,6 +5,7 @@ use retr_agent::harness::{
     set_harness_profiles_base_dir, ExternalHarnessRunner, HarnessAuthStatus, HarnessKind,
     HarnessProfile,
 };
+use retr_agent::inbox::{Delivery, Inbox, QueuedMessage};
 use retr_mcp::McpService;
 use retr_project::{EntryFilter, ProjectDb};
 use rpy_ai::Reasoning;
@@ -257,6 +258,54 @@ async fn pi_local_model_and_mcp() {
     assert_ne!(turn.external_session_id.unwrap(), old);
     let first = seen.lock().unwrap()[0].to_string();
     assert!(first.contains("FRESH") && !first.contains("RESUMED"));
+
+    // Сообщение, отправленное во время шага, попадает в следующий же запрос к модели.
+    seen.lock().unwrap().clear();
+    let chat = db
+        .create_chat_session("t", "main", None, None, None, None, None, None)
+        .unwrap()
+        .id;
+    let inbox = Inbox::open(Delivery::for_harness(&profile));
+    inbox.push(QueuedMessage {
+        id: "a".into(),
+        text: "LATER".into(),
+        attachments: Vec::new(),
+    });
+    let answer = tokio::time::timeout(
+        Duration::from_secs(40),
+        ExternalHarnessRunner::run_chat_turn(
+            &path,
+            None,
+            Arc::new(McpService::from_db_path(path.clone())),
+            profile.clone(),
+            Some("retr-local/demo".into()),
+            None,
+            None,
+            chat,
+            "ЗАДАНИЕ".into(),
+            Vec::new(),
+            None,
+            inbox,
+            tx.clone(),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("pi не ответил вовремя")
+    .unwrap();
+    assert_eq!(answer.trim(), "mock-ok");
+    {
+        let requests = seen.lock().unwrap();
+        assert!(!requests[0].to_string().contains("LATER"));
+        assert!(requests[1].to_string().contains("LATER"));
+    }
+    let roles: Vec<_> = db
+        .list_chat_messages(chat)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.role)
+        .collect();
+    assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
 
     server.abort();
     drop(db);

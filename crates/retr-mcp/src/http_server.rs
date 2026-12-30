@@ -3,6 +3,9 @@
 //! Реализован напрямую поверх `tokio::net::TcpListener` (без тяжёлых web-фреймворков),
 //! поддерживает JSON-RPC 2.0 `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -36,24 +39,47 @@ impl Drop for McpHttpHandle {
     }
 }
 
+/// Номер текущего запуска агента. Посреди хода меняется, когда агент прочитал новое сообщение.
+#[derive(Clone, Default)]
+pub struct RunCell(Arc<AtomicI64>);
+
+impl RunCell {
+    pub fn new(run_id: Option<i64>) -> Self {
+        Self(Arc::new(AtomicI64::new(run_id.unwrap_or(0))))
+    }
+
+    pub fn get(&self) -> Option<i64> {
+        Some(self.0.load(Ordering::SeqCst)).filter(|id| *id > 0)
+    }
+
+    pub fn set(&self, run_id: i64) {
+        self.0.store(run_id, Ordering::SeqCst);
+    }
+}
+
+/// Выполняется, когда инструмент закончил, но агент ещё не получил ответ.
+pub type StepHook = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
 /// Ход, к которому относятся вызовы инструментов.
 #[derive(Clone)]
 pub struct TurnScope {
-    pub run_id: Option<i64>,
+    pub run: RunCell,
     /// Ответ какого размера программа отдаёт модели целиком.
     pub max_bytes: usize,
     pub log: CallLog,
     /// Для служебных запросов инструменты не объявляем: они только занимают контекст.
     pub tools: bool,
+    pub before_answer: Option<StepHook>,
 }
 
 impl TurnScope {
     pub fn new(run_id: Option<i64>) -> Self {
         Self {
-            run_id,
+            run: RunCell::new(run_id),
             max_bytes: DEFAULT_MAX_BYTES,
             log: CallLog::default(),
             tools: true,
+            before_answer: None,
         }
     }
 }
@@ -221,6 +247,10 @@ async fn handle_connection(
 
     let svc_blocking = service.clone();
     let sid_blocking = session_id.clone();
+    let hook = scope
+        .before_answer
+        .clone()
+        .filter(|_| req["method"] == "tools/call");
     let response = tokio::task::spawn_blocking(move || {
         dispatch_for_turn(&svc_blocking, &sid_blocking, &scope, &req)
     })
@@ -232,6 +262,9 @@ async fn handle_connection(
             "error": { "code": -32603, "message": format!("MCP worker panicked: {e}") }
         })
     });
+    if let Some(hook) = hook {
+        hook().await;
+    }
     write_http(&mut stream, 200, &response.to_string(), Some(&session_id)).await?;
     Ok(())
 }
@@ -348,7 +381,7 @@ pub fn dispatch_for_turn(
                 .unwrap_or_else(|| json!({}));
             let ctx = CallCtx {
                 session_key,
-                run_id: scope.run_id,
+                run_id: scope.run.get(),
                 max_bytes: scope.max_bytes,
             };
             let started = Instant::now();

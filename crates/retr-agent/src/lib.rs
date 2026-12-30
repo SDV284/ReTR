@@ -8,9 +8,11 @@ pub mod batch;
 pub mod builtin_driver;
 mod handoff;
 pub mod harness;
+pub mod inbox;
 pub mod prompts;
 pub mod titles;
 
+use retr_project::ChatMessageRow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -92,6 +94,13 @@ pub enum AgentEvent {
     TitleSuggested {
         session_id: i64,
         title: String,
+    },
+    /// Агент прочитал сообщения, отправленные во время работы. `messages` — записи чата:
+    /// сделанное до них и сами сообщения.
+    MessagesRead {
+        session_id: i64,
+        ids: Vec<String>,
+        messages: Vec<ChatMessageRow>,
     },
     UsageUpdate {
         session_id: i64,

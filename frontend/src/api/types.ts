@@ -859,6 +859,7 @@ export type AgentEvent = {
       ms?: number;
     }
   | { type: "title_suggested"; session_id: number; title: string }
+  | { type: "messages_read"; session_id: number; ids: string[]; messages: ChatMessageRow[] }
   | {
       type: "usage_update";
       session_id: number;

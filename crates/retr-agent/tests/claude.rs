@@ -10,6 +10,7 @@ use retr_agent::harness::{
     delete_cli_session, harness_profile_dir, set_harness_profiles_base_dir, ExternalHarnessRunner,
     HarnessKind, HarnessProfile,
 };
+use retr_agent::inbox::{Delivery, Inbox, QueuedMessage};
 use retr_mcp::McpService;
 use retr_project::ProjectDb;
 use rpy_ai::Reasoning;
@@ -51,18 +52,33 @@ async fn serve(listener: TcpListener, seen: Arc<Mutex<Vec<Value>>>) {
         };
         let usage = json!({ "input_tokens": 12, "cache_read_input_tokens": 90_000,
             "cache_creation_input_tokens": 3000, "output_tokens": 1 });
+        // На «STEP» модель сначала вызывает инструмент ReTR.
+        let messages = request["messages"].to_string();
+        let step = messages.contains("STEP") && !messages.contains("tool_result");
+        let (block, delta, stop) = if step {
+            (
+                json!({ "type": "tool_use", "id": "toolu_1",
+                    "name": "mcp__retr__project_overview", "input": {} }),
+                json!({ "type": "input_json_delta", "partial_json": "{}" }),
+                "tool_use",
+            )
+        } else {
+            (
+                json!({ "type": "text", "text": "" }),
+                json!({ "type": "text_delta", "text": "mock-ok" }),
+                "end_turn",
+            )
+        };
         let mut body = String::new();
         for ev in [
             json!({ "type": "message_start", "message": { "id": "msg_1", "type": "message",
                 "role": "assistant", "model": request["model"], "content": [],
                 "stop_reason": null, "stop_sequence": null, "usage": usage } }),
-            json!({ "type": "content_block_start", "index": 0,
-                "content_block": { "type": "text", "text": "" } }),
-            json!({ "type": "content_block_delta", "index": 0,
-                "delta": { "type": "text_delta", "text": "mock-ok" } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": block }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": delta }),
             json!({ "type": "content_block_stop", "index": 0 }),
             json!({ "type": "message_delta", "usage": { "output_tokens": 400 },
-                "delta": { "stop_reason": "end_turn", "stop_sequence": null } }),
+                "delta": { "stop_reason": stop, "stop_sequence": null } }),
             json!({ "type": "message_stop" }),
         ] {
             let name = ev["type"].as_str().unwrap();
@@ -144,6 +160,56 @@ async fn claude_local_model_keeps_and_replaces_the_session() {
     assert_eq!(third.final_text, "mock-ok");
     assert_ne!(third.external_session_id.unwrap(), id);
     assert!(sent().contains("FRESH") && !sent().contains("RESUMED"));
+
+    // Сообщение, отправленное во время шага, попадает в следующий же запрос к модели.
+    seen.lock().unwrap().clear();
+    let chat = db
+        .create_chat_session("t", "main", None, None, None, None, None, None)
+        .unwrap()
+        .id;
+    let inbox = Inbox::open(Delivery::for_harness(&profile));
+    inbox.push(QueuedMessage {
+        id: "a".into(),
+        text: "LATER".into(),
+        attachments: Vec::new(),
+    });
+    let answer = tokio::time::timeout(
+        Duration::from_secs(40),
+        ExternalHarnessRunner::run_chat_turn(
+            &path,
+            None,
+            Arc::new(McpService::from_db_path(path.clone())),
+            profile.clone(),
+            Some("sonnet".into()),
+            None,
+            None,
+            chat,
+            "STEP".into(),
+            Vec::new(),
+            None,
+            inbox,
+            tx.clone(),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("claude не ответил вовремя")
+    .unwrap();
+    assert_eq!(answer, "mock-ok");
+    {
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 2, "ход не должен начинаться заново");
+        assert!(!requests[0]["messages"].to_string().contains("LATER"));
+        let second = requests[1]["messages"].to_string();
+        assert!(second.contains("tool_result") && second.contains("LATER"));
+    }
+    let roles: Vec<_> = db
+        .list_chat_messages(chat)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.role)
+        .collect();
+    assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
 
     server.abort();
     drop(db);

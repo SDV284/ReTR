@@ -12,13 +12,24 @@ interface Rewind {
 }
 
 /** Сообщение пользователя. Изменение и удаление раскрываются на месте и сразу показывают последствия. */
-export function UserMessage({ message, editable }: { message: ChatMessageRow; editable: boolean }) {
+export function UserMessage({
+  message,
+  editable,
+  inserted = false,
+}: {
+  message: ChatMessageRow;
+  editable: boolean;
+  /** Агент прочитал его посреди работы: стоит между двумя частями журнала. */
+  inserted?: boolean;
+}) {
   const previewRewind = useRetrStore((s) => s.previewMessageRewind);
   const deleteMessage = useRetrStore((s) => s.deleteChatMessage);
   const editMessage = useRetrStore((s) => s.editChatMessage);
   const [rewind, setRewind] = useState<Rewind | null>(null);
   const [proposals, setProposals] = useState<"keep" | "discard">("keep");
   const [busy, setBusy] = useState(false);
+  // Прочитанное сообщение приходит из карточки над полем ввода, а в старом чате уже стоит на месте.
+  const [fresh] = useState(() => inserted && Date.now() / 1000 - message.created_at < 3);
 
   const start = async (mode: RewindMode) => {
     const preview = await previewRewind(message.session_id, message.id, mode);
@@ -29,7 +40,9 @@ export function UserMessage({ message, editable }: { message: ChatMessageRow; ed
 
   if (!rewind) {
     return (
-      <div className={`user-msg ${message.id < 0 ? "is-sent" : ""}`}>
+      <div
+        className={`user-msg ${inserted ? "is-inserted" : ""} ${message.id < 0 || fresh ? "is-sent" : ""}`}
+      >
         <p>{message.content}</p>
         {editable && message.id > 0 && (
           <div className="user-msg-actions">

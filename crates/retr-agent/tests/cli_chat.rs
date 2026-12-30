@@ -8,6 +8,7 @@ use std::{
 };
 
 use retr_agent::harness::{set_harness_profiles_base_dir, HarnessKind, HarnessProfile};
+use retr_agent::inbox::{Delivery, Inbox, QueuedMessage};
 use retr_agent::{AgentError, AgentEvent, ExternalHarnessRunner};
 use retr_mcp::McpService;
 use retr_project::{CliSessionRow, ProjectDb};
@@ -80,6 +81,18 @@ impl Chat {
         prompt: &str,
         retry: Option<i64>,
     ) -> Result<String, AgentError> {
+        self.turn_with(mode, profile, prompt, retry, Inbox::default())
+            .await
+    }
+
+    async fn turn_with(
+        &self,
+        mode: &str,
+        profile: &HarnessProfile,
+        prompt: &str,
+        retry: Option<i64>,
+        inbox: Inbox,
+    ) -> Result<String, AgentError> {
         fs::write(self.dir.join("mode.txt"), mode).unwrap();
         let path = self.dir.join("project.db");
         let (tx, mut rx) = mpsc::channel(64);
@@ -107,6 +120,7 @@ impl Chat {
                 prompt.into(),
                 Vec::new(),
                 retry,
+                inbox,
                 tx,
                 cancel,
             ),
@@ -241,4 +255,51 @@ async fn deleted_messages_are_forgotten_by_the_cli_too() {
     let (resumed, prompt) = chat.last_call();
     assert_eq!(resumed, None);
     assert!(prompt.contains("ОСТАНЕТСЯ") && !prompt.contains("УДАЛЯТ"));
+}
+
+#[tokio::test]
+async fn message_sent_during_a_turn_is_read_between_steps() {
+    let chat = Chat::new("steer");
+    let inbox = Inbox::open(Delivery::for_harness(&chat.claude));
+    let queued = |id: &str, text: &str| QueuedMessage {
+        id: id.into(),
+        text: text.into(),
+        attachments: Vec::new(),
+    };
+    inbox.push(queued("a", "УТОЧНЕНИЕ"));
+    inbox.push(queued("b", "ЕЩЁ"));
+    let answer = chat
+        .turn_with("step", &chat.claude, "ЗАДАНИЕ", None, inbox.clone())
+        .await
+        .unwrap();
+    assert_eq!(answer, "read: УТОЧНЕНИЕ\n\nЕЩЁ");
+    assert_eq!(inbox.push(queued("c", "поздно")), None);
+
+    let rows = chat.db.list_chat_messages(chat.id).unwrap();
+    let short: Vec<_> = rows
+        .iter()
+        .map(|m| (m.role.as_str(), m.content.as_str()))
+        .collect();
+    assert_eq!(
+        short,
+        [
+            ("user", "ЗАДАНИЕ"),
+            ("assistant", "answer-1"),
+            ("user", "УТОЧНЕНИЕ"),
+            ("user", "ЕЩЁ"),
+            ("assistant", answer.as_str()),
+        ]
+    );
+    // Шаг, после которого сообщение прочитано, остаётся в первой части.
+    let log: Value = serde_json::from_str(rows[1].tool_calls_json.as_ref().unwrap()).unwrap();
+    assert_eq!(log["continues"], true);
+    assert_eq!(log["blocks"][1]["name"], "project_overview");
+    // Откат к уточнению не должен задеть предложения, сделанные до него.
+    assert_eq!(rows[0].run_id, rows[1].run_id);
+    assert_eq!(rows[2].run_id, rows[4].run_id);
+    assert_ne!(rows[1].run_id, rows[2].run_id);
+
+    // Сессия видела весь разговор: повторять его в следующем запросе незачем.
+    chat.turn("ok", &chat.claude, "ДАЛЬШЕ", None).await.unwrap();
+    assert_eq!(chat.last_call().1, "ДАЛЬШЕ");
 }

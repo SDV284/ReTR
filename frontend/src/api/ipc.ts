@@ -380,6 +380,21 @@ export const api = {
       endpoint_id: opts?.endpointId ?? null,
       model: opts?.model ?? null,
     }),
+  /** `step`: агент увидит между шагами, `turn`: после ответа, `null`: ход уже закончился. */
+  retrAgentQueue: (
+    sessionId: number,
+    messageId: string,
+    prompt: string,
+    attachments: EntryAttachment[],
+  ) =>
+    callScoped<"step" | "turn" | null>("retr_agent_queue", {
+      session_id: sessionId,
+      message_id: messageId,
+      prompt,
+      attachments,
+    }),
+  retrAgentUnqueue: (sessionId: number, messageId: string) =>
+    callScoped<boolean>("retr_agent_unqueue", { session_id: sessionId, message_id: messageId }),
   retrAgentCancel: (sessionId: number) =>
     callScoped<boolean>("retr_agent_cancel", { session_id: sessionId }),
   retrAgentBuildBible: (

@@ -136,6 +136,32 @@ export interface SessionStreamState {
   startedAt?: number;
 }
 
+/** Сообщение, отправленное, пока агент работает: ждёт над полем ввода, пока он его не прочитает. */
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  attachments: EntryAttachment[];
+  /** Когда агент его увидит: между шагами или после ответа. */
+  delivery: "step" | "turn" | null;
+  /** Ход закончился, сообщение начинает следующий. */
+  sending?: boolean;
+}
+
+let queuedSeq = 0;
+
+/**
+ * Только что отправленные сообщения, которых ещё нет в загруженном списке: их запись в базу
+ * могла не успеть к чтению.
+ */
+function withSent(loaded: ChatMessageRow[], shown: ChatMessageRow[]): ChatMessageRow[] {
+  const known = Math.max(0, ...shown.map((m) => m.id));
+  const sent = shown.filter(
+    (m) =>
+      m.id < 0 && !loaded.some((l) => l.id > known && l.role === "user" && l.content === m.content),
+  );
+  return sent.length > 0 ? [...loaded, ...sent] : loaded;
+}
+
 /** Под этим названием чат ждёт, пока ему придумают своё (см. `titles.rs`). */
 const NEW_CHAT = "Новый чат";
 
@@ -454,6 +480,7 @@ interface RetrState {
   messagesSessionId: number | null;
   messagesLoading: boolean;
   streamingBySession: Record<number, SessionStreamState>;
+  queuedBySession: Record<number, QueuedMessage[]>;
   lastErrorBySession: Record<number, string | null>;
   qaRules: QaSuppressionRuleRow[];
   batchJobs: BatchJobSummary[];
@@ -597,7 +624,17 @@ interface RetrState {
   renameSession: (sessionId: number, title: string) => Promise<boolean>;
   deleteSession: (sessionId: number) => Promise<void>;
 
-  sendAgentPrompt: (prompt: string, attachments?: EntryAttachment[]) => Promise<boolean>;
+  sendAgentPrompt: (
+    prompt: string,
+    attachments?: EntryAttachment[],
+    sessionId?: number,
+  ) => Promise<boolean>;
+  /** Сообщение работающему агенту: он прочитает его, не останавливаясь. */
+  queueMessage: (sessionId: number, text: string, attachments?: EntryAttachment[]) => Promise<void>;
+  /** `false`, если агент сообщение уже получил. */
+  unqueueMessage: (sessionId: number, id: string) => Promise<boolean>;
+  /** Отправляет ждущие сообщения сейчас, прерывая работу, если она идёт. */
+  sendQueued: (sessionId: number) => Promise<void>;
   retryLastPrompt: (sessionId?: number | null) => Promise<void>;
   compactSession: (sessionId?: number | null) => Promise<boolean>;
   clearSessionError: (sessionId: number) => void;
@@ -715,6 +752,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   messagesSessionId: null,
   messagesLoading: false,
   streamingBySession: {},
+  queuedBySession: {},
   lastErrorBySession: {},
   qaRules: [],
   batchJobs: [],
@@ -991,6 +1029,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         messagesSessionId: null,
         messagesLoading: false,
         streamingBySession: {},
+        queuedBySession: {},
         lastErrorBySession: {},
         compactingSessionId: null,
         batchJobs: [],
@@ -2048,6 +2087,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       return true;
     }
 
+    const sid = get().activeSessionId;
+    if (sid !== null && (get().streamingBySession[sid] || get().queuedBySession[sid]?.length)) {
+      const idle = !get().streamingBySession[sid];
+      await get().queueMessage(sid, trimmed, attachments);
+      // Агент стоит, а над полем остались неотправленные: уходят все вместе.
+      if (idle) await get().sendQueued(sid);
+      return true;
+    }
     return get().sendAgentPrompt(trimmed, attachments);
   },
 
@@ -3027,7 +3074,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         ) {
           return;
         }
-        set({ messages: msgs, messagesSessionId: nextActive, messagesLoading: false });
+        set((s) => ({
+          messages:
+            s.messagesSessionId === nextActive && s.streamingBySession[nextActive]
+              ? withSent(msgs, s.messages)
+              : msgs,
+          messagesSessionId: nextActive,
+          messagesLoading: false,
+        }));
       }
     } catch {
       set({ messagesLoading: false });
@@ -3110,6 +3164,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       await api.retrDeleteSession(sessionId);
       if (makeProjectKey(get().project) !== projKey) return;
       const next = get().sessions.filter((s) => s.id !== sessionId && s.parent_session_id !== sessionId);
+      // Номер удалённого чата может достаться новому.
+      set((s) => ({ queuedBySession: { ...s.queuedBySession, [sessionId]: [] } }));
       const active =
         get().activeSessionId === sessionId
           ? (next.find((s) => s.kind === "main")?.id ?? next[0]?.id ?? null)
@@ -3146,7 +3202,71 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     }
   },
 
-  sendAgentPrompt: async (prompt, attachments = []) => {
+  queueMessage: async (sessionId, text, attachments = []) => {
+    const id = `${Date.now()}-${++queuedSeq}`;
+    const change = (update: (list: QueuedMessage[]) => QueuedMessage[]) =>
+      set((s) => ({
+        queuedBySession: {
+          ...s.queuedBySession,
+          [sessionId]: update(s.queuedBySession[sessionId] ?? []),
+        },
+      }));
+    change((list) => [...list, { id, text, attachments, delivery: null }]);
+    if (!get().streamingBySession[sessionId]) return;
+    try {
+      const delivery = await api.retrAgentQueue(sessionId, id, text, attachments);
+      change((list) => list.map((m) => (m.id === id ? { ...m, delivery } : m)));
+      // Ход закончился, пока сообщение шло, и его `done` карточки ещё не видел.
+      const left = get().queuedBySession[sessionId]?.some((m) => m.id === id);
+      if (delivery === null && left && !get().streamingBySession[sessionId]) {
+        await get().sendQueued(sessionId);
+      }
+    } catch (e) {
+      useUiStore.getState().pushToast("error", errMsg(e));
+    }
+  },
+
+  unqueueMessage: async (sessionId, id) => {
+    if (get().streamingBySession[sessionId]) {
+      const card = get().queuedBySession[sessionId]?.find((m) => m.id === id);
+      // Без `delivery` очередь хода сообщения не приняла, забирать его не у кого.
+      if (card?.delivery && !(await api.retrAgentUnqueue(sessionId, id).catch(() => false))) {
+        return false;
+      }
+    }
+    set((s) => ({
+      queuedBySession: {
+        ...s.queuedBySession,
+        [sessionId]: (s.queuedBySession[sessionId] ?? []).filter((m) => m.id !== id),
+      },
+    }));
+    return true;
+  },
+
+  sendQueued: async (sessionId) => {
+    const ready: QueuedMessage[] = [];
+    for (const m of get().queuedBySession[sessionId] ?? []) {
+      if (await get().unqueueMessage(sessionId, m.id)) ready.push(m);
+    }
+    if (ready.length === 0) return;
+    const sent = await get().sendAgentPrompt(
+      ready.map((m) => m.text).join("\n\n"),
+      ready.flatMap((m) => m.attachments),
+      sessionId,
+    );
+    if (sent) return;
+    set((s) => ({
+      queuedBySession: {
+        ...s.queuedBySession,
+        [sessionId]: [
+          ...ready.map((m) => ({ ...m, delivery: null, sending: false })),
+          ...(s.queuedBySession[sessionId] ?? []),
+        ],
+      },
+    }));
+  },
+
+  sendAgentPrompt: async (prompt, attachments = [], target) => {
     const trimmed = prompt.trim();
     if (!trimmed || !get().project) return false;
     const activeHarnessId = get().activeHarnessId;
@@ -3174,7 +3294,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       get().setSettingsOpen(true, "connections");
       return false;
     }
-    let sessionId = get().activeSessionId;
+    let sessionId = target ?? get().activeSessionId;
     if (sessionId === null) {
       const created = await get().createSession();
       sessionId = created?.id ?? null;
@@ -3791,6 +3911,25 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           };
         });
         break;
+      case "messages_read":
+        set((s) => {
+          const sid = ev.session_id;
+          const shown = s.messagesSessionId === sid;
+          return {
+            messages: shown
+              ? [...s.messages.filter((m) => !ev.messages.some((r) => r.id === m.id)), ...ev.messages]
+              : s.messages,
+            queuedBySession: {
+              ...s.queuedBySession,
+              [sid]: (s.queuedBySession[sid] ?? []).filter((m) => !ev.ids.includes(m.id)),
+            },
+            // Дальше пишется новый ответ. Остановленный ход заново не начинаем.
+            streamingBySession: s.streamingBySession[sid]
+              ? { ...s.streamingBySession, [sid]: newStream() }
+              : s.streamingBySession,
+          };
+        });
+        break;
       case "title_suggested":
         set((s) => ({
           sessions: s.sessions.map((sess) =>
@@ -3910,6 +4049,20 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         if (finishedSess?.kind === "batch_worker") {
           if (get().activeSessionId === ev.session_id) void get().loadSessions();
           break;
+        }
+        if (get().queuedBySession[ev.session_id]?.length) {
+          // Агент закончил раньше, чем прочитал: сообщение начинает следующий ход.
+          const sid = ev.session_id;
+          set((s) => ({
+            queuedBySession: {
+              ...s.queuedBySession,
+              [sid]: s.queuedBySession[sid].map((m) => ({ ...m, sending: true })),
+            },
+          }));
+          // Сначала готовый ответ, чтобы он встал над новым сообщением.
+          void get()
+            .loadSessions()
+            .then(() => get().sendQueued(sid));
         }
         void get().refreshProjectState();
         void get().reloadEntries();

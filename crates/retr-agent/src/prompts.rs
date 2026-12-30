@@ -1,6 +1,35 @@
 //! Системные промпты переводчика Ren'Py, авто-сборки Библии, inline `Ctrl+K` и батч-чанков.
 
-use retr_project::{BibleSnapshot, EntryRow, TmMatch};
+use retr_project::{BibleSnapshot, EntryRow, ProjectDb, TmMatch};
+
+use crate::EntryAttachment;
+
+/// Реплики, прикреплённые к сообщению из «Редактора», одной строкой каждая.
+pub(crate) fn attached_lines(db: &ProjectDb, attachments: &[EntryAttachment]) -> String {
+    let lines: Vec<String> = attachments
+        .iter()
+        .filter_map(|att| db.get_entry(att.entry_id).ok())
+        .map(|row| {
+            format!(
+                "- entry_id={} (rev={}, file_id={}, scene={:?}, speaker={:?}): orig={:?} | cur={:?}",
+                row.id,
+                row.rev,
+                row.file_id,
+                row.scene_label,
+                row.speaker_tag,
+                row.original_text,
+                row.current_text
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n[Прикреплённая реплика из Редактора]\n{}",
+        lines.join("\n")
+    )
+}
 
 pub const SYSTEM_PROMPT_TRANSLATOR: &str = r#"Ты — профессиональный локализатор визуальных новелл на движке Ren'Py, работающий внутри ReTR (Integrated Translation Environment).
 
