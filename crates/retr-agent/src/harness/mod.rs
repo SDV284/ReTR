@@ -15,8 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use retr_project::ProjectDb;
 use rpy_ai::Reasoning;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio_util::sync::CancellationToken;
 
 use crate::DriverKind;
@@ -1097,13 +1098,11 @@ fn is_claude_short_alias(id: &str) -> bool {
     )
 }
 
-/// Парсит ответ JSON-RPC `model/list` от `codex app-server` (`result.data[]`).
-fn parse_codex_app_server_models_response(
-    raw_line: &str,
+/// Модели из ответов `model/list` (`result.data[]` всех страниц).
+fn parse_codex_model_list(
+    arr: &[Value],
     cached_limits: &HashMap<String, i64>,
 ) -> Option<Vec<HarnessModelInfo>> {
-    let v: serde_json::Value = serde_json::from_str(raw_line.trim()).ok()?;
-    let arr = v.pointer("/result/data").and_then(|d| d.as_array())?;
     let mut out = Vec::new();
     let mut default_id: Option<String> = None;
 
@@ -1220,46 +1219,93 @@ fn parse_codex_app_server_models_response(
     }
 }
 
-/// Запрашивает живой каталог моделей Codex через официальный `codex app-server` (`model/list`)
-/// строго в изолированном `CODEX_HOME` профиля (заодно прогревает `models_cache.json`).
+/// `codex app-server` на время нескольких служебных запросов, строго в `CODEX_HOME` профиля.
+struct CodexAppServer {
+    child: Child,
+    stdin: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+    next_id: i64,
+}
+
+impl CodexAppServer {
+    async fn start(bin: &Path, profile: &HarnessProfile) -> Option<Self> {
+        let mut cmd = build_profile_cli_command(bin, profile, &["app-server".to_string()]);
+        let mut child = cmd.spawn().ok()?;
+        let stdin = child.stdin.take()?;
+        let lines = BufReader::new(child.stdout.take()?).lines();
+        let mut server = Self {
+            child,
+            stdin,
+            lines,
+            next_id: 1,
+        };
+        let client =
+            json!({ "clientInfo": { "name": "retr", "version": env!("CARGO_PKG_VERSION") } });
+        server.request("initialize", client).await?;
+        server
+            .send(json!({ "jsonrpc": "2.0", "method": "initialized" }))
+            .await?;
+        Some(server)
+    }
+
+    async fn send(&mut self, msg: Value) -> Option<()> {
+        self.stdin
+            .write_all(format!("{msg}\n").as_bytes())
+            .await
+            .ok()?;
+        self.stdin.flush().await.ok()
+    }
+
+    /// Ответ целиком, вместе с `error`, если сервер отказал.
+    async fn request(&mut self, method: &str, params: Value) -> Option<Value> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+            .await?;
+        loop {
+            let line = self.lines.next_line().await.ok()??;
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if v["id"] == id && v["method"].is_null() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+
+    async fn stop(mut self) {
+        let _ = self.child.kill().await;
+    }
+}
+
+/// Живой каталог моделей Codex (`model/list`), все страницы. Заодно обновляется `models_cache.json`.
 async fn fetch_codex_models_live(
     bin: &Path,
     profile: &HarnessProfile,
 ) -> Option<Vec<HarnessModelInfo>> {
-    let mut cmd = build_profile_cli_command(bin, profile, &["app-server".to_string()]);
-    let mut child = cmd.spawn().ok()?;
-    let mut stdin = child.stdin.take()?;
-    let stdout = child.stdout.take()?;
-
-    let init_payload = concat!(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"retr","version":"1.0.0"}}}"#,
-        "\n",
-        r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#,
-        "\n",
-        r#"{"jsonrpc":"2.0","id":2,"method":"model/list","params":{}}"#,
-        "\n"
-    );
-    if stdin.write_all(init_payload.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
-        let _ = child.kill().await;
-        return None;
-    }
-
-    let mut lines = BufReader::new(stdout).lines();
-    let mut resp_line: Option<String> = None;
-    let read_res = tokio::time::timeout(Duration::from_secs(10), async {
-        while let Ok(Some(line)) = lines.next_line().await {
-            if line.contains("\"id\":2") || line.contains("\"id\": 2") {
-                resp_line = Some(line);
+    let models = tokio::time::timeout(Duration::from_secs(15), async {
+        let mut server = CodexAppServer::start(bin, profile).await?;
+        let mut models: Vec<Value> = Vec::new();
+        let mut cursor = Value::Null;
+        loop {
+            let params = if cursor.is_null() {
+                json!({})
+            } else {
+                json!({ "cursor": cursor })
+            };
+            let reply = server.request("model/list", params).await?;
+            let page = reply["result"]["data"].as_array()?;
+            models.extend(page.iter().cloned());
+            let next = reply["result"]["nextCursor"].clone();
+            if next.is_null() || next == cursor {
                 break;
             }
+            cursor = next;
         }
+        server.stop().await;
+        Some(models)
     })
-    .await;
-
-    drop(stdin);
-    let _ = child.kill().await;
-    read_res.ok()?;
-    let raw = resp_line?;
+    .await
+    .ok()??;
 
     // `codex app-server` попутно обновляет `models_cache.json` — подтягиваем оттуда точные `context_window`.
     let dir = harness_profile_dir(&profile.id);
@@ -1267,7 +1313,7 @@ async fn fetch_codex_models_live(
         .into_iter()
         .filter_map(|m| m.context_limit.map(|lim| (m.id, lim)))
         .collect();
-    parse_codex_app_server_models_response(&raw, &cached_limits)
+    parse_codex_model_list(&models, &cached_limits)
 }
 
 /// Читает каталог моделей Codex строго из изолированного профиля ReTR (`<profile_dir>/models_cache.json`).
@@ -1477,10 +1523,9 @@ fn read_claude_models_for_profile(profile: &HarnessProfile) -> Vec<HarnessModelI
     read_claude_models_from_dir(&harness_profile_dir(&profile.id))
 }
 
-/// Парсит ответ `claude` на управляющий запрос `initialize` (`response.response.models[]`).
-fn parse_claude_initialize_models(raw_line: &str) -> Option<Vec<HarnessModelInfo>> {
-    let v: serde_json::Value = serde_json::from_str(raw_line.trim()).ok()?;
-    let rows = v.pointer("/response/response/models")?.as_array()?;
+/// Модели из ответа `claude` на управляющий запрос `initialize` (`models[]`).
+fn parse_claude_initialize_models(reply: &Value) -> Option<Vec<HarnessModelInfo>> {
+    let rows = reply["models"].as_array()?;
     let text = |m: &serde_json::Value, key: &str| {
         m.get(key)
             .and_then(|s| s.as_str())
@@ -1549,12 +1594,9 @@ fn parse_claude_initialize_models(raw_line: &str) -> Option<Vec<HarnessModelInfo
     (!out.is_empty()).then_some(out)
 }
 
-/// Спрашивает у `claude` список моделей аккаунта управляющим запросом `initialize`:
-/// сообщение модели не отправляется, лимиты не тратятся.
-async fn fetch_claude_models_live(
-    bin: &Path,
-    profile: &HarnessProfile,
-) -> Option<Vec<HarnessModelInfo>> {
+/// Отправляет `claude` управляющий запрос и возвращает ответ на него. Сообщения модели при этом
+/// нет, поэтому лимиты не тратятся.
+async fn claude_control(bin: &Path, profile: &HarnessProfile, request: Value) -> Option<Value> {
     let args = [
         "-p",
         "--input-format",
@@ -1563,6 +1605,7 @@ async fn fetch_claude_models_live(
         "stream-json",
         "--verbose",
         "--strict-mcp-config",
+        "--no-session-persistence",
     ]
     .map(ToString::to_string);
     let mut cmd = build_profile_cli_command(bin, profile, &args);
@@ -1570,30 +1613,39 @@ async fn fetch_claude_models_live(
     let mut child = cmd.spawn().ok()?;
     let mut stdin = child.stdin.take()?;
     let stdout = child.stdout.take()?;
-    let request = concat!(
-        r#"{"type":"control_request","request_id":"retr-models","request":{"subtype":"initialize"}}"#,
-        "\n"
-    );
-    let models = if stdin.write_all(request.as_bytes()).await.is_ok() && stdin.flush().await.is_ok()
-    {
+    let answer = async {
         let mut lines = BufReader::new(stdout).lines();
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while let Ok(Some(line)) = lines.next_line().await {
-                if line.contains("control_response") {
-                    return parse_claude_initialize_models(&line);
+        // Остальные запросы CLI принимает только после `initialize`.
+        let initialize = json!({ "subtype": "initialize" });
+        let mut steps = vec![initialize.clone()];
+        if request != initialize {
+            steps.push(request);
+        }
+        let mut reply = None;
+        for (n, step) in steps.into_iter().enumerate() {
+            let id = format!("retr-{n}");
+            let msg = json!({ "type": "control_request", "request_id": id, "request": step });
+            stdin.write_all(format!("{msg}\n").as_bytes()).await.ok()?;
+            stdin.flush().await.ok()?;
+            reply = loop {
+                let line = lines.next_line().await.ok()??;
+                let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                if v["type"] == "control_response" && v["response"]["request_id"] == id.as_str() {
+                    let ok = v["response"]["subtype"] == "success";
+                    break Some(ok.then(|| v["response"]["response"].clone())?);
                 }
-            }
-            None
-        })
+            };
+        }
+        reply
+    };
+    let reply = tokio::time::timeout(Duration::from_secs(10), answer)
         .await
         .ok()
-        .flatten()
-    } else {
-        None
-    };
-    drop(stdin);
+        .flatten();
     let _ = child.kill().await;
-    models
+    reply
 }
 
 /// Объединяет живой список с кэшем каталога: кэш подробнее (точный контекст, старые модели),
@@ -2232,7 +2284,9 @@ pub async fn list_harness_models(
             Ok(parse_agy_models_output(&stdout))
         }
         HarnessKind::ClaudeCode => {
-            let live = fetch_claude_models_live(&bin, profile).await;
+            let live = claude_control(&bin, profile, json!({ "subtype": "initialize" }))
+                .await
+                .and_then(|reply| parse_claude_initialize_models(&reply));
             let cached = read_claude_models_for_profile(profile);
             Ok(match live {
                 Some(live) => merge_claude_models(live, cached),
@@ -2553,11 +2607,7 @@ fn parse_codex_rate_limits_snapshot(
 }
 
 /// Парсит ответ JSON-RPC `account/rateLimits/read` от `codex app-server`.
-fn parse_codex_app_server_rate_limits_response(
-    raw_line: &str,
-    updated_at: i64,
-) -> Option<HarnessQuotaInfo> {
-    let v: serde_json::Value = serde_json::from_str(raw_line.trim()).ok()?;
+fn parse_codex_rate_limits_reply(v: &Value, updated_at: i64) -> Option<HarnessQuotaInfo> {
     if let Some(err) = v.get("error") {
         let msg = err
             .get("message")
@@ -2590,42 +2640,16 @@ fn parse_codex_app_server_rate_limits_response(
 /// Запрашивает живые квоты Codex сразу после авторизации (до первого хода в чате)
 /// через официальный `codex app-server` (`account/rateLimits/read`) в изолированном `CODEX_HOME`.
 async fn fetch_codex_quotas_live(bin: &Path, profile: &HarnessProfile) -> Option<HarnessQuotaInfo> {
-    let mut cmd = build_profile_cli_command(bin, profile, &["app-server".to_string()]);
-    let mut child = cmd.spawn().ok()?;
-    let mut stdin = child.stdin.take()?;
-    let stdout = child.stdout.take()?;
-
-    let payload = concat!(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"retr","version":"1.0.0"}}}"#,
-        "\n",
-        r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#,
-        "\n",
-        r#"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read","params":null}"#,
-        "\n"
-    );
-    if stdin.write_all(payload.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
-        let _ = child.kill().await;
-        return None;
-    }
-
-    let mut lines = BufReader::new(stdout).lines();
-    let mut resp_line: Option<String> = None;
-    let read_res = tokio::time::timeout(Duration::from_secs(8), async {
-        while let Ok(Some(line)) = lines.next_line().await {
-            if line.contains("\"id\":2") || line.contains("\"id\": 2") {
-                resp_line = Some(line);
-                break;
-            }
-        }
+    let reply = tokio::time::timeout(Duration::from_secs(8), async {
+        let mut server = CodexAppServer::start(bin, profile).await?;
+        let reply = server.request("account/rateLimits/read", Value::Null).await;
+        server.stop().await;
+        reply
     })
-    .await;
+    .await
+    .ok()??;
 
-    drop(stdin);
-    let _ = child.kill().await;
-    read_res.ok()?;
-    let raw = resp_line?;
-
-    let mut q = parse_codex_app_server_rate_limits_response(&raw, now_unix_secs())?;
+    let mut q = parse_codex_rate_limits_reply(&reply, now_unix_secs())?;
     q.harness_id = profile.id.clone();
     q.harness_name = profile.name.clone();
     if !q.windows.is_empty() {
@@ -2750,31 +2774,8 @@ fn read_codex_rollout_telemetry_from_dir(
 }
 
 fn parse_rfc3339_utc_secs(raw: &str) -> Option<i64> {
-    let s = raw.trim();
-    let base = s.strip_suffix('Z').or_else(|| s.strip_suffix('z'))?;
-    let (date_part, time_part) = base.split_once('T')?;
-    let mut d = date_part.split('-');
-    let year: i64 = d.next()?.parse().ok()?;
-    let month: i64 = d.next()?.parse().ok()?;
-    let day: i64 = d.next()?.parse().ok()?;
-    let time_clean = time_part.split('.').next()?;
-    let mut t = time_clean.split(':');
-    let hour: i64 = t.next()?.parse().ok()?;
-    let min: i64 = t.next()?.parse().ok()?;
-    let sec: i64 = t.next()?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    // Алгоритм Ховарда Хиннанта: количество дней с 1970-01-01 UTC.
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m = month;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let ts = days * 86_400 + hour * 3_600 + min * 60 + sec;
-    (ts > 0).then_some(ts)
+    let time = chrono::DateTime::parse_from_rfc3339(raw.trim()).ok()?;
+    Some(time.timestamp()).filter(|ts| *ts > 0)
 }
 
 fn short_agy_group_name(raw: &str) -> String {
@@ -4279,8 +4280,8 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
 
         let mut limits = HashMap::new();
         limits.insert("gpt-6.2-astra".to_string(), 272_000);
-        let live_codex = parse_codex_app_server_models_response(
-            r#"{"id":2,"result":{"data":[{"id":"gpt-hidden","hidden":true},{"id":"gpt-6.2-astra","displayName":"GPT-6.2-Astra","hidden":false,"isDefault":false,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fast"},{"reasoningEffort":"ultra","description":"Deep"}]},{"id":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","hidden":false,"isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]}]}}"#,
+        let live_codex = parse_codex_model_list(
+            serde_json::from_str::<Vec<Value>>(r#"[{"id":"gpt-hidden","hidden":true},{"id":"gpt-6.2-astra","displayName":"GPT-6.2-Astra","hidden":false,"isDefault":false,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fast"},{"reasoningEffort":"ultra","description":"Deep"}]},{"id":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","hidden":false,"isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]}]"#).unwrap().as_slice(),
             &limits,
         )
         .unwrap();
@@ -4379,13 +4380,13 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
 
     #[test]
     fn claude_models_come_from_the_cli_with_versions_and_merge_with_the_cache() {
-        let raw = r#"{"type":"control_response","response":{"subtype":"success","request_id":"retr-models","response":{"models":[
+        let reply = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+        let raw = r#"{"models":[
             {"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","description":"Use the default model"},
             {"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"Opus 5.6 · For complex work · $4/$20","supportsEffort":true,"supportedEffortLevels":["low","high","max"]},
             {"value":"sonnet[1m]","resolvedModel":"claude-sonnet-4-6[1m]","displayName":"Sonnet (1M)","description":"For long sessions"},
-            {"value":"custom","displayName":"Custom"}]}}}"#
-            .replace('\n', "");
-        let live = parse_claude_initialize_models(&raw).unwrap();
+            {"value":"custom","displayName":"Custom"}]}"#;
+        let live = parse_claude_initialize_models(&reply(raw)).unwrap();
         let ids: Vec<_> = live.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["claude-opus-5-6", "claude-sonnet-4-6[1m]", "custom"]);
         assert_eq!(live[0].display_name.as_deref(), Some("Opus 5.6"));
@@ -4395,12 +4396,12 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
         assert_eq!(live[1].context_limit, Some(1_000_000));
 
         // Модель аккаунта, которой нет в списке отдельно, не теряется.
-        let only_default = r#"{"response":{"response":{"models":[{"value":"default","resolvedModel":"claude-x"}]}}}"#;
+        let only_default = r#"{"models":[{"value":"default","resolvedModel":"claude-x"}]}"#;
         assert_eq!(
-            parse_claude_initialize_models(only_default).unwrap()[0].id,
+            parse_claude_initialize_models(&reply(only_default)).unwrap()[0].id,
             "claude-x"
         );
-        assert!(parse_claude_initialize_models(r#"{"type":"control_response"}"#).is_none());
+        assert!(parse_claude_initialize_models(&reply("{}")).is_none());
 
         let mut exact = HarnessModelInfo::simple("claude-opus-5-6");
         exact.context_limit = Some(777);
@@ -4593,7 +4594,8 @@ exit 1
     #[test]
     fn codex_app_server_rate_limits_and_claude_plan_parsers_work_before_first_turn() {
         let raw = r#"{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"planType":"plus","primary":{"usedPercent":14,"windowDurationMins":300,"resetsAt":1800000000},"secondary":{"usedPercent":5,"windowDurationMins":10080,"resetsAt":1800500000},"credits":{"hasCredits":true,"unlimited":false,"balance":"12.50"}}}}"#;
-        let parsed = parse_codex_app_server_rate_limits_response(raw, 1700000000).unwrap();
+        let reply = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+        let parsed = parse_codex_rate_limits_reply(&reply(raw), 1700000000).unwrap();
         assert_eq!(parsed.plan.as_deref(), Some("Plus"));
         assert_eq!(parsed.windows.len(), 3);
         assert_eq!(parsed.windows[0].label, "5ч лимит");
@@ -4602,8 +4604,8 @@ exit 1
         assert_eq!(parsed.windows[1].used_percent, Some(5.0));
         assert_eq!(parsed.windows[2].detail.as_deref(), Some("12.50"));
 
-        let unauth = parse_codex_app_server_rate_limits_response(
-            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Unauthorized: please login first"}}"#,
+        let unauth = parse_codex_rate_limits_reply(
+            &reply(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Unauthorized: please login first"}}"#),
             1700000000,
         )
         .unwrap();
