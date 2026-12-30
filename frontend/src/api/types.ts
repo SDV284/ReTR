@@ -636,6 +636,7 @@ export interface HarnessDetectedInfo {
   installed: boolean;
   binary_path: string | null;
   version: string | null;
+  version_warning?: string | null;
   auth_status?: HarnessAuthStatus;
   auth_account?: string | null;
   auth_detail?: string | null;

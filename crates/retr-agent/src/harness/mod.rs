@@ -90,6 +90,34 @@ impl HarnessKind {
         }
     }
 
+    /// Версии старее не проверялись: в них может не быть команд и параметров, которыми
+    /// пользуется ReTR.
+    fn min_version(self) -> [u32; 3] {
+        match self {
+            HarnessKind::Antigravity => [1, 5, 22],
+            HarnessKind::Opencode => [2, 0, 18],
+            HarnessKind::ClaudeCode => [2, 1, 280],
+            HarnessKind::Codex => [0, 156, 0],
+            HarnessKind::Pi => [1, 0, 0],
+        }
+    }
+
+    /// Предупреждение для карточки подключения, если программа слишком старая.
+    pub fn version_warning(self, version: &str) -> Option<String> {
+        let parts: Vec<u32> = version
+            .split(['.', '-', '+', ' '])
+            .take(3)
+            .map_while(|p| p.parse().ok())
+            .collect();
+        let min = self.min_version();
+        (parts.len() == 3 && parts.as_slice() < min.as_slice()).then(|| {
+            format!(
+                "Версия {version} старая, нужна {}.{}.{} или новее. Обновите программу, иначе возможны ошибки.",
+                min[0], min[1], min[2]
+            )
+        })
+    }
+
     pub fn install_hint(self) -> &'static str {
         match self {
             HarnessKind::Antigravity => "Установите Antigravity CLI (`agy`) и добавьте его в PATH",
@@ -282,6 +310,8 @@ pub struct HarnessDetectedInfo {
     pub installed: bool,
     pub binary_path: Option<String>,
     pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_warning: Option<String>,
     pub auth_status: HarnessAuthStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_account: Option<String>,
@@ -1006,6 +1036,7 @@ pub async fn detect_single_harness(
         driver_kind: profile.driver_kind,
         installed: bin.is_some(),
         binary_path: bin.map(|p| p.to_string_lossy().to_string()),
+        version_warning: version.as_deref().and_then(|v| kind.version_warning(v)),
         version,
         auth_status: auth.status,
         auth_account: auth.account,
@@ -4422,6 +4453,16 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
             ]
         );
         assert_eq!(merged[0].context_limit, Some(777));
+    }
+
+    #[test]
+    fn only_really_old_versions_are_warned_about() {
+        let warned = |kind: HarnessKind, v: &str| kind.version_warning(v).is_some();
+        assert!(warned(HarnessKind::ClaudeCode, "2.1.279"));
+        assert!(warned(HarnessKind::Codex, "0.155.9"));
+        for v in ["2.1.280", "2.2.0", "3.0.1-beta", "", "unknown", "2.1"] {
+            assert!(!warned(HarnessKind::ClaudeCode, v), "{v}");
+        }
     }
 
     #[test]

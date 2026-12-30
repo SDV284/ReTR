@@ -555,6 +555,7 @@ fn build_fast_detected_info(
         driver_kind: profile.driver_kind,
         installed,
         binary_path,
+        version_warning: version.as_deref().and_then(|v| kind.version_warning(v)),
         version,
         auth_status: if installed {
             HarnessAuthStatus::Unauthenticated

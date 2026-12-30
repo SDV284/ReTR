@@ -180,6 +180,7 @@ function ConnectionRow({
   name,
   detail,
   note,
+  noteTitle,
   warning,
   active,
   disabled,
@@ -192,6 +193,7 @@ function ConnectionRow({
   name: string;
   detail: string;
   note: string;
+  noteTitle?: string;
   warning?: boolean;
   active: boolean;
   disabled?: boolean;
@@ -215,7 +217,9 @@ function ConnectionRow({
           <strong title={name}>{name}</strong>
           <small title={detail}>{detail}</small>
         </span>
-        <small className={warning ? "is-warning" : ""}>{note}</small>
+        <small className={warning ? "is-warning" : ""} title={noteTitle}>
+          {note}
+        </small>
       </button>
       <ActionMenu label={`Действия: ${name}`} items={menu} testId={menuTestId} />
       {limits}
@@ -341,6 +345,7 @@ function HarnessItem({
   const preset = presetForKind(kind);
   const login = needsLogin(h);
   const signedIn = h.auth_status === "authenticated";
+  const outdated = h.version_warning ?? undefined;
   const detail = h.installed
     ? [h.default_model ? modelLabel(h.default_model, h.id) : "модель программы", h.auth_account]
         .filter(Boolean)
@@ -415,11 +420,14 @@ function HarnessItem({
             ? "не установлена"
             : login
               ? "нужен вход"
-              : active
-                ? "выбрано"
-                : "программа"
+              : outdated
+                ? "старая версия"
+                : active
+                  ? "выбрано"
+                  : "программа"
         }
-        warning={login || !h.installed}
+        noteTitle={outdated}
+        warning={login || !h.installed || Boolean(outdated)}
         active={active}
         disabled={!h.installed}
         selectTestId={`harness-activate-${h.id}`}

@@ -84,7 +84,9 @@ export function CliForm({
         testId={`harness-strict-${h.id}`}
       />
       <div className="panel-foot">
-        <span className="work-note">{h.version ? `Версия ${h.version}` : ""}</span>
+        <span className="work-note">
+          {h.version_warning ?? (h.version ? `Версия ${h.version}` : "")}
+        </span>
         <span className="btn-row">
           <button type="button" className="btn is-quiet" onClick={onClose}>
             Отмена
