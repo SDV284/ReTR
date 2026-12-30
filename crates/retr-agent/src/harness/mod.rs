@@ -573,10 +573,21 @@ pub fn build_profile_cli_command(
             if profile.strict_isolation {
                 // Плагины и коннекторы ChatGPT для перевода не нужны. Кроме того, при старте Codex
                 // синхронизирует плагины через `git`, и этот процесс остаётся висеть после выхода CLI.
-                for feature in ["plugins", "remote_plugin", "apps"] {
+                // Песочница `read-only` запрещает только запись: командной строкой и просмотром
+                // картинок модель могла бы читать чужие файлы, поэтому убираем и их.
+                for feature in [
+                    "plugins",
+                    "remote_plugin",
+                    "apps",
+                    "shell_tool",
+                    "unified_exec",
+                    "view_image",
+                ] {
                     effective_args.push("-c".to_string());
                     effective_args.push(format!("features.{feature}=false"));
                 }
+                effective_args.push("-c".to_string());
+                effective_args.push("web_search=\"disabled\"".to_string());
             }
             effective_args.extend(args.iter().cloned());
         }
@@ -4410,6 +4421,31 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
             ]
         );
         assert_eq!(merged[0].context_limit, Some(777));
+    }
+
+    #[test]
+    fn strict_codex_has_no_shell_and_no_web() {
+        let mut profile = HarnessProfile::from_kind(HarnessKind::Codex, "codex-strict", "T");
+        let args = |p: &HarnessProfile| {
+            let cmd = build_profile_cli_command(Path::new("codex"), p, &["exec".into()]);
+            let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_os_string()).collect();
+            args
+        };
+        let off = [
+            "features.shell_tool=false",
+            "features.unified_exec=false",
+            "features.view_image=false",
+            "web_search=\"disabled\"",
+        ];
+        let strict = args(&profile);
+        assert!(
+            off.iter().all(|f| strict.iter().any(|a| a == f)),
+            "{strict:?}"
+        );
+        profile.strict_isolation = false;
+        let open = args(&profile);
+        assert!(!off.iter().any(|f| open.iter().any(|a| a == f)), "{open:?}");
+        let _ = std::fs::remove_dir_all(harness_profile_dir("codex-strict"));
     }
 
     #[test]

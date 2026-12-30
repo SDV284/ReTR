@@ -182,6 +182,11 @@ async fn codex_local_model_and_mcp() {
         if reasoning == Reasoning::High {
             assert_eq!(requests[0]["reasoning"]["effort"], "high");
         }
+        // Читать чужие файлы и ходить в сеть нечем.
+        let tools = requests[0]["tools"].to_string();
+        for name in ["exec_command", "\"shell", "view_image", "web_search"] {
+            assert!(!tools.contains(name), "{name}: {tools}");
+        }
         let row = db.get_entry(entry).unwrap();
         assert_eq!(row.pending_staged.len(), 1);
         assert_eq!(row.pending_staged[0].proposed_text, "Привет");
