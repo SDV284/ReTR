@@ -1450,6 +1450,7 @@ where
             acc,
             &mut latest_config_options,
             cancel,
+            None,
         ),
     )
     .await?;
@@ -1482,6 +1483,7 @@ where
                 &mut replay,
                 &mut latest_config_options,
                 cancel,
+                None,
             ),
         )
         .await
@@ -1523,6 +1525,7 @@ where
                 acc,
                 &mut latest_config_options,
                 cancel,
+                None,
             ),
         )
         .await?;
@@ -1567,6 +1570,7 @@ where
                 acc,
                 &mut latest_config_options,
                 cancel,
+                None,
             ),
         )
         .await?;
@@ -1595,23 +1599,14 @@ where
         )
     };
     let mut text = full_text_prompt;
+    let mut steering = AcpSteering {
+        session: &acp_session_id,
+        next_id,
+        steers: acc.steers.take(),
+    };
     for attempt in 0.. {
-        let prompt_id = next_id;
-        next_id += 1;
         acc.denied = None;
-        write_ndjson(
-            stdin,
-            &json!({
-                "jsonrpc": "2.0",
-                "id": prompt_id,
-                "method": "session/prompt",
-                "params": {
-                    "sessionId": acp_session_id,
-                    "prompt": [{ "type": "text", "text": text }]
-                }
-            }),
-        )
-        .await?;
+        let prompt_id = steering.prompt(stdin, &text).await?;
 
         let mut prompt_cfg: Option<Value> = None;
         let res = wait_acp_response(
@@ -1622,6 +1617,7 @@ where
             acc,
             &mut prompt_cfg,
             cancel,
+            Some(&mut steering),
         )
         .await;
 
@@ -1648,6 +1644,37 @@ where
         break;
     }
     Ok(())
+}
+
+/// Сообщения в идущий ход ACP. `agy` принимает второй `session/prompt`, пока открыт первый: на
+/// первый сразу отвечает `end_turn`, а тот же ход, вместе с начатым шагом, ведёт дальше под вторым.
+struct AcpSteering<'a> {
+    session: &'a str,
+    next_id: i64,
+    steers: Option<mpsc::Receiver<Steer>>,
+}
+
+impl AcpSteering<'_> {
+    /// Отправляет запрос и возвращает его номер.
+    async fn prompt<W: AsyncWrite + Unpin>(
+        &mut self,
+        stdin: &mut W,
+        text: &str,
+    ) -> Result<i64, AgentError> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": self.session,
+                "prompt": [{ "type": "text", "text": text }]
+            }
+        });
+        write_ndjson(stdin, &request).await?;
+        Ok(id)
+    }
 }
 
 /// Сколько раз ReTR просит модель продолжить после отказа в разрешении.
@@ -1712,23 +1739,44 @@ fn acp_model_matches(metadata: &Value, actual: &str, requested: &str) -> bool {
     actual == base && current.and_then(Reasoning::parse_strict) == Some(level)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn wait_acp_response<R, W>(
     lines: &mut tokio::io::Lines<R>,
     stdin: &mut W,
-    expected_id: i64,
+    mut expected_id: i64,
     strict_isolation: bool,
     acc: &mut TurnAccumulator<'_>,
     latest_config_options: &mut Option<Value>,
     cancel: &CancellationToken,
+    mut steering: Option<&mut AcpSteering<'_>>,
 ) -> Result<Value, AgentError>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    // Прежний запрос, на место которого встал запрос с сообщением пользователя.
+    let mut replaced: Option<(i64, oneshot::Sender<()>)> = None;
     loop {
+        let next = async {
+            match steering.as_deref_mut() {
+                Some(s) => next_steer(&mut s.steers).await,
+                None => std::future::pending().await,
+            }
+        };
         let line_opt = tokio::select! {
+            // Сначала дочитываем вывод: начатый шаг должен быть виден раньше сообщения.
+            biased;
             _ = cancel.cancelled() => return Err(AgentError::Cancelled),
             l = lines.next_line() => l.map_err(|e| AgentError::Other(format!("ACP stdout read: {e}")))?,
+            steer = next => {
+                if let Some(s) = steering.as_deref_mut() {
+                    let text = prompt_text(&ProjectDb::open(&acc.db_path())?, &steer.messages);
+                    let id = s.prompt(stdin, &text).await?;
+                    acc.unread.extend(steer.messages);
+                    replaced = Some((std::mem::replace(&mut expected_id, id), steer.sent));
+                }
+                continue;
+            }
         };
         let Some(line) = line_opt else {
             return Err(AgentError::Other(
@@ -1743,10 +1791,26 @@ where
             continue;
         };
 
+        let answered = msg.get("result").is_some() || msg.get("error").is_some();
+        let id = msg.get("id").and_then(Value::as_i64).filter(|_| answered);
+        if let Some((old, sent)) = replaced.take() {
+            if id == Some(old) {
+                // Программа приняла сообщение и ведёт ход дальше под новым запросом.
+                let _ = sent.send(());
+                continue;
+            }
+            if id == Some(expected_id) && msg.get("error").is_some() {
+                // Не приняла: ход идёт под прежним, а сообщение остаётся карточкой в чате.
+                expected_id = old;
+                acc.unread.clear();
+                let _ = sent.send(());
+                continue;
+            }
+            replaced = Some((old, sent));
+        }
+
         // Ответ на наш запрос по id
-        if msg.get("id").and_then(|v| v.as_i64()) == Some(expected_id)
-            && (msg.get("result").is_some() || msg.get("error").is_some())
-        {
+        if id == Some(expected_id) {
             if let Some(err) = msg.get("error") {
                 let err_msg = err
                     .get("message")

@@ -303,3 +303,35 @@ async fn message_sent_during_a_turn_is_read_between_steps() {
     chat.turn("ok", &chat.claude, "ДАЛЬШЕ", None).await.unwrap();
     assert_eq!(chat.last_call().1, "ДАЛЬШЕ");
 }
+
+#[tokio::test]
+async fn antigravity_reads_a_message_between_steps_or_leaves_it_in_the_chat() {
+    for (mode, expected) in [
+        ("step", vec!["user", "assistant", "user", "assistant"]),
+        ("refuse", vec!["user", "assistant"]),
+    ] {
+        let chat = Chat::new(&format!("agy-{mode}"));
+        let mut agy = HarnessProfile::from_kind(HarnessKind::Antigravity, "agy-fake", "Agy");
+        agy.binary_override = chat.claude.binary_override.clone();
+        let inbox = Inbox::open(Delivery::for_harness(&agy));
+        inbox.push(QueuedMessage {
+            id: "a".into(),
+            text: "УТОЧНЕНИЕ".into(),
+            attachments: Vec::new(),
+        });
+        let answer = chat
+            .turn_with(mode, &agy, "ЗАДАНИЕ", None, inbox)
+            .await
+            .unwrap();
+        let rows = chat.db.list_chat_messages(chat.id).unwrap();
+        let roles: Vec<_> = rows.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, expected, "{mode}");
+        if mode == "step" {
+            assert_eq!(rows[1].content, "answer-1");
+            assert_eq!(rows[2].content, "УТОЧНЕНИЕ");
+            assert_eq!(answer, "read: УТОЧНЕНИЕ");
+        } else {
+            assert_eq!(answer, "answer-1read: ");
+        }
+    }
+}

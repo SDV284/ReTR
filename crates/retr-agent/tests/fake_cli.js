@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 
 const args = process.argv.slice(2);
+if (args[0] === "acp") return acp();
 const mode = fs.readFileSync(path.join(__dirname, "mode.txt"), "utf8").trim();
 const codex = args.includes("exec");
 const flag = args.indexOf("--resume");
@@ -15,7 +16,9 @@ const resumed = codex
   : flag >= 0
     ? args[flag + 1]
     : null;
-const out = (event) => fs.writeSync(1, JSON.stringify(event) + "\n");
+function out(event) {
+  fs.writeSync(1, JSON.stringify(event) + "\n");
+}
 
 // Codex читает весь ввод, а Claude по одному сообщению на строку, ввод при этом остаётся открытым.
 let input = "";
@@ -85,4 +88,50 @@ if (mode === "lost" && resumed) {
   } else {
     out(codex ? { type: "turn.completed" } : { type: "result", is_error: false, session_id: id });
   }
+}
+
+// Порядок сообщений записан с настоящего `agy acp` 1.6.2: на второй session/prompt он сразу
+// закрывает первый, а начатый шаг и ход продолжает под вторым.
+function acp() {
+  const refuse = fs.readFileSync(path.join(__dirname, "mode.txt"), "utf8").trim() === "refuse";
+  const send = (msg) => out({ jsonrpc: "2.0", ...msg });
+  const update = (u) => send({ method: "session/update", params: { sessionId: "agy-1", update: u } });
+  const call = { toolCallId: "t1", name: "call_mcp_tool", rawInput: { ServerName: "retr", ToolName: "project_overview", Arguments: {} } };
+  let mcp;
+  let open;
+  const read = [];
+  const onMessage = ({ id, method, params }) => {
+    if (method === "initialize") return send({ id, result: { protocolVersion: 1 } });
+    if (method === "session/new") {
+      mcp = params.mcpServers[0];
+      return send({ id, result: { sessionId: "agy-1" } });
+    }
+    const text = params.prompt[0].text;
+    if (open !== undefined) {
+      if (refuse) return send({ id, error: { code: -32600, message: "prompt in progress" } });
+      send({ id: open, result: { stopReason: "end_turn" } });
+      open = id;
+      return read.push(text);
+    }
+    open = id;
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer-1" } });
+    update({ sessionUpdate: "tool_call", status: "in_progress", ...call });
+    const headers = Object.fromEntries(mcp.headers.map((h) => [h.name, h.value]));
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "project_overview", arguments: {} },
+    });
+    fetch(mcp.url, { method: "POST", headers, body }).then(async (r) => {
+      await r.text();
+      update({ sessionUpdate: "tool_call_update", status: "completed", ...call });
+      const answer = "read: " + read.join("|");
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } });
+      send({ id: open, result: { stopReason: "end_turn" } });
+    });
+  };
+  require("readline")
+    .createInterface({ input: process.stdin })
+    .on("line", (line) => onMessage(JSON.parse(line)));
 }
