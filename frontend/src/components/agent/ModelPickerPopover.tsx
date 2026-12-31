@@ -140,6 +140,7 @@ export function ModelPickerPopover({
   const setSelectedReasoning = useRetrStore((s) => s.setSelectedReasoning);
   const fetchEndpointModels = useRetrStore((s) => s.fetchEndpointModels);
   const fetchHarnessModels = useRetrStore((s) => s.fetchHarnessModels);
+  const ensureHarnessModels = useRetrStore((s) => s.ensureHarnessModels);
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
 
   const [open, setOpen] = useState(false);
@@ -355,24 +356,8 @@ export function ModelPickerPopover({
   }, [open, updatePosition]);
 
   useEffect(() => {
-    if (!open || !activeHarness) return;
-    if (
-      activeHarness.installed &&
-      activeHarness.supports_model_listing &&
-      !(harnessModels[activeHarness.id]?.length) &&
-      !harnessModelsLoading[activeHarness.id] &&
-      !harnessModelsError[activeHarness.id]
-    ) {
-      void fetchHarnessModels(activeHarness.id, { silent: true });
-    }
-  }, [
-    open,
-    activeHarness,
-    harnessModels,
-    harnessModelsLoading,
-    harnessModelsError,
-    fetchHarnessModels,
-  ]);
+    if (open && activeHarnessId) void ensureHarnessModels(activeHarnessId);
+  }, [open, activeHarnessId, ensureHarnessModels]);
 
   useEffect(() => {
     if (!open) return;

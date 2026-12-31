@@ -22,11 +22,11 @@ pub use builtin_driver::{AgentRunConfig, BuiltinApiDriver, InlineEditRequest};
 pub use harness::{
     check_harness_auth, clear_live_harness_quota, default_harness_profiles, delete_cli_session,
     delete_harness_profile_dir, detect_harnesses, detect_single_harness, fetch_harness_quotas,
-    harness_profile_dir, list_harness_models, merge_with_default_harnesses, remove_sandbox_dir,
-    run_harness_login, run_harness_logout, scan_harness_presets, set_harness_profiles_base_dir,
-    ExternalHarnessRunner, HarnessAuthInfo, HarnessAuthStatus, HarnessDetectedInfo, HarnessKind,
-    HarnessModelInfo, HarnessPresetInfo, HarnessProfile, HarnessQuotaInfo, HarnessReasoningOption,
-    QuotaWindow,
+    harness_profile_dir, list_harness_models, merge_with_default_harnesses,
+    read_saved_harness_models, remove_sandbox_dir, run_harness_login, run_harness_logout,
+    scan_harness_presets, set_harness_profiles_base_dir, ExternalHarnessRunner, HarnessAuthInfo,
+    HarnessAuthStatus, HarnessDetectedInfo, HarnessKind, HarnessModelInfo, HarnessPresetInfo,
+    HarnessProfile, HarnessQuotaInfo, HarnessReasoningOption, QuotaWindow,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

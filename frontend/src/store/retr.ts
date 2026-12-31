@@ -165,6 +165,11 @@ function withSent(loaded: ChatMessageRow[], shown: ChatMessageRow[]): ChatMessag
 /** Под этим названием чат ждёт, пока ему придумают своё (см. `titles.rs`). */
 const NEW_CHAT = "Новый чат";
 
+/** Сколько список моделей CLI считается свежим. */
+const MODELS_FRESH_MS = 10 * 60_000;
+/** Пауза перед новым запросом, если программа не ответила. */
+const MODELS_RETRY_MS = 30_000;
+
 function newStream(): SessionStreamState {
   return { text: "", tools: [], blocks: [], startedAt: Date.now() };
 }
@@ -459,6 +464,8 @@ interface RetrState {
   harnessModels: Record<string, HarnessModelInfo[]>;
   harnessModelsLoading: Record<string, boolean>;
   harnessModelsError: Record<string, string | null>;
+  /** Когда программу последний раз спрашивали о моделях, мс. */
+  harnessModelsAskedAt: Record<string, number>;
   harnessQuotas: HarnessQuotaInfo[];
   harnessQuotasLoading: boolean;
   harnessAuthState: Record<
@@ -607,6 +614,8 @@ interface RetrState {
   logoutHarness: (id: string) => Promise<void>;
   handleHarnessAuthEvent: (ev: HarnessAuthEvent) => void;
   fetchHarnessModels: (id: string, opts?: { silent?: boolean }) => Promise<HarnessModelInfo[]>;
+  /** Обновляет список в фоне, если он устарел. Возвращает ошибку, если программа не ответила. */
+  ensureHarnessModels: (id: string) => Promise<string | null>;
   loadHarnessQuotas: () => Promise<void>;
   setHarnessDefaultModel: (id: string, model: string) => Promise<boolean>;
   setHarnessReasoning: (id: string, reasoning: ReasoningMode) => Promise<boolean>;
@@ -740,6 +749,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   harnessModels: {},
   harnessModelsLoading: {},
   harnessModelsError: {},
+  harnessModelsAskedAt: {},
   harnessQuotas: [],
   harnessQuotasLoading: false,
   harnessAuthState: {},
@@ -2487,6 +2497,11 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   loadHarnesses: async () => {
     if (typeof api.retrHarnessesDetect !== "function") return;
     set({ harnessesLoading: true });
+    // Списки с прошлого раза видны сразу, пока программы ищутся и отвечают.
+    void api
+      .retrHarnessSavedModels()
+      .then((saved) => set((s) => ({ harnessModels: { ...saved, ...s.harnessModels } })))
+      .catch(() => undefined);
     try {
       const res = await api.retrHarnessesDetect();
       const activeH = res.harnesses.find((h) => h.id === res.active_harness_id) ?? null;
@@ -2498,15 +2513,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         selectedModel: activeH ? activeH.default_model : s.selectedModel,
         selectedReasoning: activeH ? activeH.reasoning : s.selectedReasoning,
       }));
-      if (
-        activeH &&
-        activeH.installed &&
-        activeH.supports_model_listing &&
-        !(get().harnessModels[activeH.id]?.length) &&
-        !get().harnessModelsLoading[activeH.id]
-      ) {
-        void get().fetchHarnessModels(activeH.id, { silent: true });
-      }
+      if (activeH) void get().ensureHarnessModels(activeH.id);
     } catch {
       set({ harnessesLoading: false });
     }
@@ -2540,15 +2547,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         selectedModel: source?.default_model ?? "",
         selectedReasoning: source?.reasoning ?? "auto",
       }));
-      if (
-        activeH &&
-        activeH.installed &&
-        activeH.supports_model_listing &&
-        !(get().harnessModels[activeH.id]?.length) &&
-        !get().harnessModelsLoading[activeH.id]
-      ) {
-        void get().fetchHarnessModels(activeH.id, { silent: true });
-      }
+      if (activeH) void get().ensureHarnessModels(activeH.id);
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
     }
@@ -2646,10 +2645,13 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       delete nextModels[id];
       const nextAuth = { ...s.harnessAuthState };
       delete nextAuth[id];
+      const nextAskedAt = { ...s.harnessModelsAskedAt };
+      delete nextAskedAt[id];
       return {
         harnesses: s.harnesses.filter((h) => h.id !== id),
         activeHarnessId: s.activeHarnessId === id ? null : s.activeHarnessId,
         harnessModels: nextModels,
+        harnessModelsAskedAt: nextAskedAt,
         harnessAuthState: nextAuth,
         harnessQuotas: s.harnessQuotas.filter((q) => q.harness_id !== id),
       };
@@ -2901,6 +2903,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     set((s) => ({
       harnessModelsLoading: { ...s.harnessModelsLoading, [id]: true },
       harnessModelsError: { ...s.harnessModelsError, [id]: null },
+      harnessModelsAskedAt: { ...s.harnessModelsAskedAt, [id]: Date.now() },
     }));
     try {
       const models = await api.retrHarnessListModels(id);
@@ -2924,6 +2927,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       }
       return [];
     }
+  },
+
+  ensureHarnessModels: async (id) => {
+    const s = get();
+    const h = s.harnesses.find((x) => x.id === id);
+    if (!h?.installed || !h.supports_model_listing || s.harnessModelsLoading[id]) return null;
+    // Пустой список и ошибка тоже ответ: без паузы открытое окно спрашивало бы программу по кругу.
+    const pause = s.harnessModelsError[id] ? MODELS_RETRY_MS : MODELS_FRESH_MS;
+    if (Date.now() - (s.harnessModelsAskedAt[id] ?? 0) < pause) return null;
+    await get().fetchHarnessModels(id, { silent: true });
+    return get().harnessModelsError[id] ?? null;
   },
 
   loadHarnessQuotas: async () => {

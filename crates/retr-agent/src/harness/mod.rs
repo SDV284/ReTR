@@ -286,6 +286,24 @@ pub struct HarnessModelInfo {
 }
 
 impl HarnessModelInfo {
+    /// Уровни рассуждения модели и «Авто» перед ними: тогда уровень выбирает сама программа.
+    fn set_levels_with_auto(&mut self, levels: Vec<Reasoning>) {
+        self.supports_reasoning = Some(!levels.is_empty());
+        if levels.is_empty() {
+            return;
+        }
+        self.default_reasoning = Some(Reasoning::Auto);
+        for value in std::iter::once(Reasoning::Auto).chain(levels) {
+            if !self.reasoning_levels.iter().any(|r| r.value == value) {
+                self.reasoning_levels.push(HarnessReasoningOption {
+                    value,
+                    description: None,
+                    model_id_override: None,
+                });
+            }
+        }
+    }
+
     pub fn simple(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -1098,22 +1116,6 @@ fn push_unique_model(out: &mut Vec<HarnessModelInfo>, item: HarnessModelInfo) {
     }
 }
 
-fn parse_compact_token_count(raw: &str) -> Option<i64> {
-    let s = raw.trim().to_ascii_uppercase();
-    if s.is_empty() {
-        return None;
-    }
-    if let Some(num) = s.strip_suffix('M') {
-        let v: f64 = num.trim().parse().ok()?;
-        return Some((v * 1_000_000.0).round() as i64);
-    }
-    if let Some(num) = s.strip_suffix('K') {
-        let v: f64 = num.trim().parse().ok()?;
-        return Some((v * 1_000.0).round() as i64);
-    }
-    s.parse::<i64>().ok()
-}
-
 fn is_claude_short_alias(id: &str) -> bool {
     matches!(
         id.trim().to_ascii_lowercase().as_str(),
@@ -1375,75 +1377,7 @@ async fn fetch_codex_models_live(
     parse_codex_model_list(&models, &cached_limits)
 }
 
-/// Читает каталог моделей Codex строго из изолированного профиля ReTR (`<profile_dir>/models_cache.json`).
-/// Если профиль новый и кэш ещё не создан, возвращает аккуратный стартовый список моделей Codex.
-fn read_codex_models_for_profile(profile: &HarnessProfile) -> Vec<HarnessModelInfo> {
-    let dir = harness_profile_dir(&profile.id);
-    let models = read_codex_models_from_dir(&dir);
-    if !models.is_empty() {
-        return models;
-    }
-    vec![
-        HarnessModelInfo {
-            id: "gpt-5.3-codex".into(),
-            display_name: Some("GPT-5.3 Codex".into()),
-            context_limit: Some(272_000),
-            disabled: false,
-            badge: None,
-            supports_reasoning: Some(true),
-            reasoning_levels: vec![
-                HarnessReasoningOption {
-                    value: Reasoning::Low,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::Medium,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::High,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::Xhigh,
-                    description: None,
-                    model_id_override: None,
-                },
-            ],
-            default_reasoning: Some(Reasoning::Medium),
-        },
-        HarnessModelInfo {
-            id: "gpt-5.2-codex".into(),
-            display_name: Some("GPT-5.2 Codex".into()),
-            context_limit: Some(272_000),
-            disabled: false,
-            badge: None,
-            supports_reasoning: Some(true),
-            reasoning_levels: vec![
-                HarnessReasoningOption {
-                    value: Reasoning::Low,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::Medium,
-                    description: None,
-                    model_id_override: None,
-                },
-                HarnessReasoningOption {
-                    value: Reasoning::High,
-                    description: None,
-                    model_id_override: None,
-                },
-            ],
-            default_reasoning: Some(Reasoning::Medium),
-        },
-    ]
-}
-
+/// Каталог моделей Codex из изолированного профиля ReTR (`<profile_dir>/models_cache.json`).
 fn read_codex_models_from_dir(dir: &Path) -> Vec<HarnessModelInfo> {
     let mut preferred_model: Option<String> = None;
 
@@ -1977,19 +1911,7 @@ fn opencode_models(catalog: &Value) -> Vec<HarnessModelInfo> {
             .filter_map(|v| Reasoning::parse_strict(v["id"].as_str()?))
             .filter(|v| *v != Reasoning::Auto)
             .collect();
-        m.supports_reasoning = Some(!levels.is_empty());
-        if !levels.is_empty() {
-            m.default_reasoning = Some(Reasoning::Auto);
-            for value in std::iter::once(Reasoning::Auto).chain(levels) {
-                if !m.reasoning_levels.iter().any(|r| r.value == value) {
-                    m.reasoning_levels.push(HarnessReasoningOption {
-                        value,
-                        description: None,
-                        model_id_override: None,
-                    });
-                }
-            }
-        }
+        m.set_levels_with_auto(levels);
         push_unique_model(&mut result, m);
     }
     result
@@ -2009,7 +1931,13 @@ fn read_opencode_default_model_for_profile(profile: &HarnessProfile) -> Option<S
         .map(ToString::to_string)
 }
 
-fn pi_full_reasoning_levels() -> Vec<HarnessReasoningOption> {
+/// Уровни рассуждения модели pi. `null` в `thinkingLevelMap` убирает уровень,
+/// а `xhigh` и `max` есть только у моделей, где они там названы.
+fn pi_reasoning_levels(model: &Value) -> Vec<Reasoning> {
+    if model["reasoning"] != true {
+        return Vec::new();
+    }
+    let map = &model["thinkingLevelMap"];
     [
         Reasoning::Off,
         Reasoning::Minimal,
@@ -2020,59 +1948,82 @@ fn pi_full_reasoning_levels() -> Vec<HarnessReasoningOption> {
         Reasoning::Max,
     ]
     .into_iter()
-    .map(|value| HarnessReasoningOption {
-        value,
-        description: None,
-        model_id_override: None,
+    .filter(|level| match map.get(level.as_str()) {
+        Some(mapped) => !mapped.is_null(),
+        None => !matches!(level, Reasoning::Xhigh | Reasoning::Max),
     })
     .collect()
 }
 
-fn parse_pi_models_output(raw_stdout: &str) -> Vec<HarnessModelInfo> {
-    let clean = strip_ansi(raw_stdout);
+/// Модели из ответа pi на `get_available_models`.
+fn parse_pi_models(data: &Value) -> Option<Vec<HarnessModelInfo>> {
     let mut models = Vec::new();
-    // Модели идут только после заголовка таблицы `provider  model  context  max-out  thinking  images`.
-    // Без него это сообщение («No models available. Use /login…»), а не список.
-    let mut in_table = false;
-    for line in clean.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('[') || trimmed.starts_with("---") {
+    for row in data["models"].as_array()? {
+        let (Some(provider), Some(id)) = (row["provider"].as_str(), row["id"].as_str()) else {
+            continue;
+        };
+        if provider.is_empty() || id.is_empty() {
             continue;
         }
-        let cols: Vec<&str> = trimmed.split_whitespace().collect();
-        if cols.len() >= 2 {
-            if cols[0].eq_ignore_ascii_case("provider") && cols[1].eq_ignore_ascii_case("model") {
-                in_table = true;
-                continue;
-            }
-            if !in_table || cols[0].starts_with('(') || cols[0].ends_with(':') {
-                continue;
-            }
-            // Провайдер нужен всегда: у OpenRouter и подобных ID модели сам содержит `/`.
-            let cand = format!("{}/{}", cols[0], cols[1]);
-            let context_limit = cols.get(2).and_then(|c| parse_compact_token_count(c));
-            let thinking_col = cols.get(4).map(|s| s.to_ascii_lowercase());
-            let (supports_reasoning, reasoning_levels) = match thinking_col.as_deref() {
-                Some("yes" | "true") => (Some(true), pi_full_reasoning_levels()),
-                Some("no" | "false") => (Some(false), Vec::new()),
-                _ => (None, Vec::new()),
-            };
-            push_unique_model(
-                &mut models,
-                HarnessModelInfo {
-                    id: cand,
-                    display_name: None,
-                    context_limit,
-                    disabled: false,
-                    badge: None,
-                    supports_reasoning,
-                    reasoning_levels,
-                    default_reasoning: None,
-                },
-            );
-        }
+        // Провайдер нужен всегда: у OpenRouter и подобных ID модели сам содержит `/`.
+        let mut m = HarnessModelInfo::simple(format!("{provider}/{id}"));
+        m.display_name = row["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && *n != id)
+            .map(|n| format!("{provider}/{n}"));
+        m.context_limit = row["contextWindow"].as_i64().filter(|n| *n > 0);
+        m.set_levels_with_auto(pi_reasoning_levels(row));
+        push_unique_model(&mut models, m);
     }
-    models
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    Some(models)
+}
+
+/// Спрашивает модели у `pi --mode rpc`. Пустой список значит, что в профиле нет ни одного входа.
+async fn read_pi_models(
+    bin: &Path,
+    profile: &HarnessProfile,
+) -> Result<Vec<HarnessModelInfo>, String> {
+    let mut args = ["--mode", "rpc", "--no-session", "--no-context-files"]
+        .map(ToString::to_string)
+        .to_vec();
+    args.extend(profile.extra_args.iter().cloned());
+    let mut cmd = build_profile_cli_command(bin, profile, &args);
+    cmd.current_dir(harness_profile_dir(&profile.id));
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("не удалось запустить pi: {e}"))?;
+    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let ask = async {
+        let mut stdin = stdin?;
+        stdin
+            .write_all(b"{\"id\":\"retr\",\"type\":\"get_available_models\"}\n")
+            .await
+            .ok()?;
+        stdin.flush().await.ok()?;
+        let mut lines = BufReader::new(stdout?).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if v["type"] == "response" && v["id"] == "retr" {
+                return Some(match v["error"].as_str() {
+                    Some(e) => Err(format!("pi: {e}")),
+                    None => parse_pi_models(&v["data"])
+                        .ok_or_else(|| "pi прислал непонятный список моделей".to_string()),
+                });
+            }
+        }
+        None
+    };
+    let reply = tokio::time::timeout(Duration::from_secs(15), ask).await;
+    let _ = child.kill().await;
+    match reply {
+        Ok(Some(models)) => models,
+        Ok(None) => Err("pi закрылся и не отдал список моделей".into()),
+        Err(_) => Err("pi не отдал список моделей за 15 секунд".into()),
+    }
 }
 
 fn split_agy_reasoning_suffix(raw_id: &str) -> Option<(&str, Reasoning)> {
@@ -2225,11 +2176,36 @@ fn insert_agy_model_row(
     }
 }
 
-/// Загружает структурированный список доступных моделей для выбранного экземпляра внешнего harness'а
-/// строго в его изолированном профиле.
+/// Последний полученный список моделей. Лежит в профиле и удаляется вместе с ним.
+const SAVED_MODELS_FILE: &str = "retr-models.json";
+
+/// Список с прошлого раза: его видно сразу, пока программа отвечает на новый запрос.
+pub fn read_saved_harness_models(profile_id: &str) -> Option<Vec<HarnessModelInfo>> {
+    let raw = std::fs::read(harness_profile_dir(profile_id).join(SAVED_MODELS_FILE)).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+fn save_harness_models(profile_id: &str, models: &[HarnessModelInfo]) {
+    // Каталог не создаём: если его нет, подключение удалили, пока программа отвечала.
+    let path = harness_profile_dir(profile_id).join(SAVED_MODELS_FILE);
+    let saved = serde_json::to_vec(models)
+        .map_err(std::io::Error::from)
+        .and_then(|json| std::fs::write(&path, json));
+    if let Err(e) = saved {
+        tracing::warn!("could not save the model list to {}: {e}", path.display());
+    }
+}
+
+/// Спрашивает у программы список моделей в её изолированном профиле и сохраняет его.
 pub async fn list_harness_models(
     profile: &HarnessProfile,
 ) -> Result<Vec<HarnessModelInfo>, String> {
+    let models = ask_harness_models(profile).await?;
+    save_harness_models(&profile.id, &models);
+    Ok(models)
+}
+
+async fn ask_harness_models(profile: &HarnessProfile) -> Result<Vec<HarnessModelInfo>, String> {
     let bin = resolve_harness_binary(profile).ok_or_else(|| {
         format!(
             "CLI-бинарник для «{}» не найден в PATH. Укажите путь в Настройках → Внешние Harness'ы.",
@@ -2289,25 +2265,7 @@ pub async fn list_harness_models(
             }
             Ok(primary)
         }
-        HarnessKind::Pi => {
-            let mut cmd = build_profile_cli_command(&bin, profile, &["--list-models".to_string()]);
-            cmd.stdin(Stdio::null());
-            let out = tokio::time::timeout(Duration::from_secs(12), cmd.output())
-                .await
-                .map_err(|_| "таймаут `pi --list-models`".to_string())?
-                .map_err(|e| format!("не удалось запустить pi: {e}"))?;
-            let text = String::from_utf8_lossy(&out.stdout);
-            let models = parse_pi_models_output(&text);
-            if models.is_empty() && !out.status.success() {
-                let err = strip_ansi(&String::from_utf8_lossy(&out.stderr))
-                    .trim()
-                    .to_string();
-                if !err.is_empty() {
-                    return Err(err);
-                }
-            }
-            Ok(models)
-        }
+        HarnessKind::Pi => read_pi_models(&bin, profile).await,
         HarnessKind::Antigravity => {
             let mut cmd = build_profile_cli_command(&bin, profile, &["models".to_string()]);
             cmd.stdin(Stdio::null());
@@ -2339,6 +2297,10 @@ pub async fn list_harness_models(
             let cached = read_claude_models_for_profile(profile);
             Ok(match live {
                 Some(live) => merge_claude_models(live, cached),
+                // Без ответа и каталога остались бы три коротких имени: прошлый список полнее.
+                None if cached.iter().all(|m| is_claude_short_alias(&m.id)) => {
+                    read_saved_harness_models(&profile.id).unwrap_or(cached)
+                }
                 None => cached,
             })
         }
@@ -2348,7 +2310,14 @@ pub async fn list_harness_models(
                     return Ok(live);
                 }
             }
-            Ok(read_codex_models_for_profile(profile))
+            let cached = read_codex_models_from_dir(&harness_profile_dir(&profile.id));
+            if cached.is_empty() {
+                return Err(
+                    "Codex не отдал список моделей. Проверьте, что программа запускается, и обновите список."
+                        .into(),
+                );
+            }
+            Ok(cached)
         }
     }
 }
@@ -2506,7 +2475,7 @@ pub fn resolve_harness_model_context_limit(
     let trimmed = model_name.trim();
     match profile.resolved_kind() {
         HarnessKind::Codex => {
-            let models = read_codex_models_for_profile(profile);
+            let models = read_codex_models_from_dir(&harness_profile_dir(&profile.id));
             if !trimmed.is_empty() {
                 if let Some(lim) = models
                     .iter()
@@ -3613,34 +3582,23 @@ pub async fn check_harness_auth(profile: &HarnessProfile) -> HarnessAuthInfo {
             HarnessAuthInfo { status: HarnessAuthStatus::Unknown, account: None,
                 detail: Some("Не удалось проверить статус. Нужен OpenCode 2 с поддержкой auth list --format json.".into()) }
         }
-        HarnessKind::Pi => {
-            let mut cmd = build_profile_cli_command(&bin, profile, &["--list-models".into()]);
-            cmd.stdin(Stdio::null());
-            match tokio::time::timeout(Duration::from_secs(8), cmd.output()).await {
-                Ok(Ok(out)) => {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    let models = parse_pi_models_output(&stdout);
-                    if !models.is_empty() {
-                        HarnessAuthInfo {
-                            status: HarnessAuthStatus::Authenticated,
-                            account: Some(format!("Готово моделей: {}", models.len())),
-                            detail: None,
-                        }
-                    } else {
-                        HarnessAuthInfo {
-                            status: HarnessAuthStatus::Unauthenticated,
-                            account: None,
-                            detail: Some("Нет авторизованных провайдеров в профиле pi".into()),
-                        }
-                    }
-                }
-                _ => HarnessAuthInfo {
-                    status: HarnessAuthStatus::Unknown,
-                    account: None,
-                    detail: Some("Не удалось проверить статус pi".into()),
-                },
-            }
-        }
+        HarnessKind::Pi => match read_pi_models(&bin, profile).await {
+            Ok(models) if !models.is_empty() => HarnessAuthInfo {
+                status: HarnessAuthStatus::Authenticated,
+                account: Some(format!("Готово моделей: {}", models.len())),
+                detail: None,
+            },
+            Ok(_) => HarnessAuthInfo {
+                status: HarnessAuthStatus::Unauthenticated,
+                account: None,
+                detail: Some("Нет авторизованных провайдеров в профиле pi".into()),
+            },
+            Err(_) => HarnessAuthInfo {
+                status: HarnessAuthStatus::Unknown,
+                account: None,
+                detail: Some("Не удалось проверить статус pi".into()),
+            },
+        },
     }
 }
 
@@ -4067,22 +4025,6 @@ mod tests {
             Some(r"node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js")
         );
 
-        let pi_out = "[llama-cpp] failed\nprovider  model                          context  max-out  thinking  images\nstrata    qwen4-35b-a3b-gsq-rco-q2_k_xl  262.1K   16.4K    yes       yes\nlocal     plain-model                    128K     4K       no        no\nopenrouter  deepseek/chat                 64K      4K       no        no\n";
-        let mut pi_models = parse_pi_models_output(pi_out);
-        assert_eq!(pi_models.pop().unwrap().id, "openrouter/deepseek/chat");
-        assert!(parse_pi_models_output(
-            "No models available. Use /login to log into a provider. See:\n  /usr/lib/pi/docs/providers.md\n"
-        )
-        .is_empty());
-        assert_eq!(pi_models.len(), 2);
-        assert_eq!(pi_models[0].id, "strata/qwen4-35b-a3b-gsq-rco-q2_k_xl");
-        assert_eq!(pi_models[0].context_limit, Some(262_100));
-        assert_eq!(pi_models[0].supports_reasoning, Some(true));
-        assert_eq!(pi_models[0].reasoning_levels.len(), 7);
-        assert_eq!(pi_models[1].id, "local/plain-model");
-        assert_eq!(pi_models[1].supports_reasoning, Some(false));
-        assert!(pi_models[1].reasoning_levels.is_empty());
-
         let agy_out = "\
 gemini-4-neon-high               Gemini 4 Neon (High)
 gemini-4-neon-xhigh              Gemini 4 Neon (XHigh)
@@ -4195,6 +4137,42 @@ claude-opus-5-5-high             Claude Opus 5.5 (High)
         assert_eq!(agy_q.windows[2].resets_at, None);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn pi_models_have_names_and_only_their_own_levels() {
+        let data = json!({ "models": [
+            { "provider": "openrouter", "id": "deepseek/chat", "name": "deepseek/chat", "reasoning": false, "contextWindow": 64000 },
+            { "provider": "local", "id": "plain", "name": "Plain", "reasoning": true, "contextWindow": 262144 },
+            { "provider": "local", "id": "deep", "name": "Deep", "reasoning": true,
+              "thinkingLevelMap": { "off": null, "minimal": null, "xhigh": "xhigh", "max": null } },
+            { "provider": "local" }
+        ]});
+        let models = parse_pi_models(&data).unwrap();
+        let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["local/deep", "local/plain", "openrouter/deepseek/chat"]
+        );
+        let levels = |m: &HarnessModelInfo| {
+            let names: Vec<_> = m
+                .reasoning_levels
+                .iter()
+                .map(|r| r.value.as_str())
+                .collect();
+            names.join(" ")
+        };
+        assert_eq!(levels(&models[0]), "auto low medium high xhigh");
+        assert_eq!(levels(&models[1]), "auto off minimal low medium high");
+        assert_eq!(models[1].display_name.as_deref(), Some("local/Plain"));
+        assert_eq!(models[1].context_limit, Some(262_144));
+        assert_eq!(models[1].default_reasoning, Some(Reasoning::Auto));
+        assert_eq!(models[2].supports_reasoning, Some(false));
+        assert_eq!(models[2].display_name, None);
+        assert!(parse_pi_models(&json!({ "models": [] }))
+            .unwrap()
+            .is_empty());
+        assert!(parse_pi_models(&json!({})).is_none());
     }
 
     #[tokio::test]

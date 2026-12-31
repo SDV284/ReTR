@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Settings, HarnessModelInfo, ModelSlot, ReasoningMode } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
+import { useUiStore } from "../../store/ui";
 import { buildModelOptions } from "../../utils/endpointModels";
 import { useModelLabel } from "../agent/useModelLabel";
 import { Row, SwitchRow } from "../common/parts";
@@ -78,7 +79,7 @@ export function AgentSection({ settings }: { settings: Settings }) {
   const modelLabel = useModelLabel();
   const harnessModels = useRetrStore((s) => s.harnessModels);
   const harnessModelsLoading = useRetrStore((s) => s.harnessModelsLoading);
-  const fetchHarnessModels = useRetrStore((s) => s.fetchHarnessModels);
+  const ensureHarnessModels = useRetrStore((s) => s.ensureHarnessModels);
   const setPatch = useSettingsStore((s) => s.setPatch);
 
   const [maxTurnsDraft, setMaxTurnsDraft] = useState(String(settings.agent_max_tool_turns ?? 200));
@@ -89,18 +90,12 @@ export function AgentSection({ settings }: { settings: Settings }) {
       settings.subagent_strong_slot?.harness_id,
       settings.session_title_slot?.harness_id,
     ].filter((id): id is string => Boolean(id));
-    for (const hid of slotHarnessIds) {
-      const h = harnesses.find((x) => x.id === hid);
-      if (
-        h?.installed &&
-        h.supports_model_listing &&
-        !harnessModels[hid] &&
-        !harnessModelsLoading[hid]
-      ) {
-        void fetchHarnessModels(hid);
-      }
+    for (const hid of new Set(slotHarnessIds)) {
+      void ensureHarnessModels(hid).then((error) => {
+        if (error) useUiStore.getState().pushToast("error", error);
+      });
     }
-  }, [settings, harnesses, harnessModels, harnessModelsLoading, fetchHarnessModels]);
+  }, [settings, harnesses, ensureHarnessModels]);
 
   const commitMaxTurns = () => {
     const current = settings.agent_max_tool_turns ?? 200;
@@ -206,14 +201,6 @@ export function AgentSection({ settings }: { settings: Settings }) {
               if (raw.startsWith("harness:")) {
                 const hid = raw.slice("harness:".length);
                 const nextH = harnesses.find((x) => x.id === hid) ?? null;
-                if (
-                  nextH?.installed &&
-                  nextH.supports_model_listing &&
-                  !harnessModels[hid] &&
-                  !harnessModelsLoading[hid]
-                ) {
-                  void fetchHarnessModels(hid);
-                }
                 updateSlot({
                   harness_id: hid,
                   endpoint_id: null,
@@ -279,7 +266,7 @@ export function AgentSection({ settings }: { settings: Settings }) {
               data-testid={`${slotDef.key}-model-select`}
             >
               <option value="">
-                {hModelsLoading
+                {hModelsLoading && hModels.length === 0
                   ? "Загружаю модели"
                   : slotHarness.default_model
                     ? `По умолчанию (${modelLabel(slotHarness.default_model, slotHarness.id)})`

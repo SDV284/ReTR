@@ -253,6 +253,8 @@ export const api = {
   retrHarnessSetActive: (id: string | null) =>
     call<HarnessesListOk>("retr_harness_set_active", { id }),
   retrHarnessListModels: (id: string) => call<HarnessModelInfo[]>("retr_harness_list_models", { id }),
+  retrHarnessSavedModels: () =>
+    call<Record<string, HarnessModelInfo[]>>("retr_harness_saved_models"),
   retrHarnessQuotas: () => call<HarnessQuotaInfo[]>("retr_harness_quotas"),
   retrHarnessAuthCheck: (id: string) => call<HarnessAuthInfo>("retr_harness_auth_check", { id }),
   retrHarnessAuthLogin: (id: string, provider?: string | null) =>

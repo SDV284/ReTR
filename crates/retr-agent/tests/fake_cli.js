@@ -118,6 +118,10 @@ function appServer() {
   onMessages(({ id, method, params }) => {
     if (method === "initialize") return send({ id, result: {} });
     if (method === "initialized") return;
+    if (method === "model/list") {
+      if (mode !== "models") process.exit(3);
+      return send({ id, result: { data: [{ id: "gpt-new", displayName: "GPT New" }], nextCursor: null } });
+    }
     if (method === "thread/resume" && mode === "lost") {
       return send({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } });
     }

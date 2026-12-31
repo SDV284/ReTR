@@ -9,7 +9,9 @@ use std::{
 
 use retr_agent::harness::{set_harness_profiles_base_dir, HarnessKind, HarnessProfile};
 use retr_agent::inbox::{Inbox, QueuedMessage};
-use retr_agent::{AgentError, AgentEvent, ExternalHarnessRunner};
+use retr_agent::{
+    list_harness_models, read_saved_harness_models, AgentError, AgentEvent, ExternalHarnessRunner,
+};
 use retr_mcp::McpService;
 use retr_project::{CliSessionRow, ProjectDb};
 use serde_json::Value;
@@ -152,6 +154,28 @@ impl Chat {
     fn session(&self, profile: &HarnessProfile) -> Option<CliSessionRow> {
         self.db.get_cli_session(self.id, &profile.id).unwrap()
     }
+}
+
+#[tokio::test]
+async fn model_list_is_saved_and_a_silent_codex_is_an_error() {
+    let chat = Chat::new("models");
+    let mode = |mode: &str| fs::write(chat.dir.join("mode.txt"), mode).unwrap();
+    let saved = || read_saved_harness_models(&chat.codex.id);
+
+    // Раньше здесь подставлялись модели, которых у Codex давно нет.
+    mode("crash");
+    let err = list_harness_models(&chat.codex).await.unwrap_err();
+    assert!(err.contains("Codex не отдал список"), "{err}");
+    assert_eq!(saved(), None);
+
+    mode("models");
+    let models = list_harness_models(&chat.codex).await.unwrap();
+    assert_eq!(models[0].display_name.as_deref(), Some("GPT New"));
+    assert_eq!(saved(), Some(models.clone()));
+
+    mode("crash");
+    assert!(list_harness_models(&chat.codex).await.is_err());
+    assert_eq!(saved(), Some(models), "сбой не стирает прошлый список");
 }
 
 #[tokio::test]

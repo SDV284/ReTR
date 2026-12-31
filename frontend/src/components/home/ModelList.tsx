@@ -47,7 +47,7 @@ export function ModelList({
           title="Загрузить список заново"
           aria-label="Загрузить список заново"
         >
-          <IconSync size={15} />
+          <IconSync size={15} className={loading ? "is-spinning" : ""} />
         </button>
         <button type="button" className="btn is-quiet" onClick={onClose}>
           Закрыть
@@ -62,7 +62,7 @@ export function ModelList({
           {error}
         </p>
       )}
-      {loading ? (
+      {loading && options.length === 0 ? (
         <p className="work-note" role="status">
           <i className="state-mark is-running" />
           Загружаю список

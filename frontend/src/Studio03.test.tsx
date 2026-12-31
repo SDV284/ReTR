@@ -161,6 +161,7 @@ const apiMocks = vi.hoisted(() => ({
   retrHarnessDelete: vi.fn(),
   retrHarnessSetActive: vi.fn(),
   retrHarnessListModels: vi.fn(),
+  retrHarnessSavedModels: vi.fn(),
   retrHarnessQuotas: vi.fn(),
   retrHarnessAuthCheck: vi.fn(),
   retrHarnessAuthLogin: vi.fn(),
@@ -292,6 +293,7 @@ beforeEach(() => {
     active_harness_id: null,
   });
   apiMocks.retrHarnessListModels.mockResolvedValue([]);
+  apiMocks.retrHarnessSavedModels.mockResolvedValue({});
   apiMocks.retrHarnessQuotas.mockResolvedValue([]);
   apiMocks.retrHarnessAuthCheck.mockResolvedValue({ status: "unauthenticated" });
   apiMocks.retrHarnessAuthLogin.mockResolvedValue(undefined);
@@ -360,6 +362,7 @@ beforeEach(() => {
     harnessModels: {},
     harnessModelsLoading: {},
     harnessModelsError: {},
+    harnessModelsAskedAt: {},
     harnessQuotas: [],
     harnessQuotasLoading: false,
     harnessAuthState: {},

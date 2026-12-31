@@ -2,8 +2,8 @@
 //! No personal accounts, no cloud keys, no external network calls.
 use retr_agent::harness::{
     check_harness_auth, delete_cli_session, harness_profile_dir, list_harness_models,
-    set_harness_profiles_base_dir, ExternalHarnessRunner, HarnessAuthStatus, HarnessKind,
-    HarnessProfile,
+    read_saved_harness_models, set_harness_profiles_base_dir, ExternalHarnessRunner,
+    HarnessAuthStatus, HarnessKind, HarnessProfile,
 };
 use retr_agent::inbox::{Inbox, QueuedMessage};
 use retr_mcp::McpService;
@@ -114,7 +114,7 @@ async fn pi_local_model_and_mcp() {
             "api": "openai-completions",
             "apiKey": "dummy",
             "models": [
-                { "id": "demo", "reasoning": true, "contextWindow": 65536, "maxTokens": 2048 },
+                { "id": "demo", "name": "Demo", "reasoning": true, "contextWindow": 65536, "maxTokens": 2048 },
                 { "id": "vendor/other", "contextWindow": 32768, "maxTokens": 2048 }
             ]
         }}})
@@ -126,6 +126,13 @@ async fn pi_local_model_and_mcp() {
     assert_eq!(auth.status, HarnessAuthStatus::Authenticated);
     let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["retr-local/demo", "retr-local/vendor/other"]);
+    assert_eq!(models[0].display_name.as_deref(), Some("retr-local/Demo"));
+    assert_eq!(models[0].context_limit, Some(65_536));
+    // Модель не называла «xhigh» и «max»: pi молча заменил бы их на «high».
+    let levels: Vec<_> = models[0].reasoning_levels.iter().map(|r| r.value).collect();
+    assert!(levels.contains(&Reasoning::High) && !levels.contains(&Reasoning::Max));
+    assert_eq!(models[1].supports_reasoning, Some(false));
+    assert_eq!(read_saved_harness_models(&profile.id), Some(models));
 
     // 3. Проект Ren'Py с одной строкой.
     let path = dir.join("project.db");

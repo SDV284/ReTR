@@ -35,14 +35,13 @@ export function ContextQuotaPopover({
 
   const compactSession = useRetrStore((s) => s.compactSession);
   const loadHarnessQuotas = useRetrStore((s) => s.loadHarnessQuotas);
-  const fetchHarnessModels = useRetrStore((s) => s.fetchHarnessModels);
+  const ensureHarnessModels = useRetrStore((s) => s.ensureHarnessModels);
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
 
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<PanelPlace | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const fetchedRef = useRef<Set<string>>(new Set());
 
   const activeHarness = useMemo(
     () => (activeHarnessId ? (harnesses.find((h) => h.id === activeHarnessId) ?? null) : null),
@@ -114,22 +113,10 @@ export function ContextQuotaPopover({
   }, [open, updatePosition]);
 
   useEffect(() => {
-    if (!open) {
-      fetchedRef.current.clear();
-      return;
-    }
+    if (!open) return;
     void loadHarnessQuotas();
-    if (
-      activeHarness &&
-      activeHarness.installed &&
-      activeHarness.supports_model_listing &&
-      harnessModels[activeHarness.id] === undefined &&
-      !fetchedRef.current.has(activeHarness.id)
-    ) {
-      fetchedRef.current.add(activeHarness.id);
-      void fetchHarnessModels(activeHarness.id, { silent: true });
-    }
-  }, [open, activeHarness, harnessModels, loadHarnessQuotas, fetchHarnessModels]);
+    if (activeHarnessId) void ensureHarnessModels(activeHarnessId);
+  }, [open, activeHarnessId, loadHarnessQuotas, ensureHarnessModels]);
 
   useEffect(() => {
     if (!open) return;

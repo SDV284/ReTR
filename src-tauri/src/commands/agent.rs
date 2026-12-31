@@ -1,6 +1,7 @@
 //! IPC-команды Этапа 3: API Endpoints, QA-резолвы и правила, мульти-сессии и субагенты,
 //! стриминговый BuiltinApiDriver, авто-сборка Библии, inline `Ctrl+K` и возобновляемый `BatchEngine`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -12,10 +13,11 @@ use retr_agent::titles::{is_default_title, title_by_api, title_by_harness};
 use retr_agent::{
     check_harness_auth, delete_cli_session, delete_harness_profile_dir, detect_harnesses,
     detect_single_harness, fetch_harness_quotas, harness_profile_dir, list_harness_models,
-    remove_sandbox_dir, run_harness_login, run_harness_logout, scan_harness_presets, AgentEvent,
-    AgentRunConfig, BatchConfig, BatchEngine, BatchMode, BuiltinApiDriver, EntryAttachment,
-    ExternalHarnessRunner, HarnessAuthInfo, HarnessAuthStatus, HarnessDetectedInfo,
-    HarnessModelInfo, HarnessPresetInfo, HarnessProfile, HarnessQuotaInfo, InlineEditRequest,
+    read_saved_harness_models, remove_sandbox_dir, run_harness_login, run_harness_logout,
+    scan_harness_presets, AgentEvent, AgentRunConfig, BatchConfig, BatchEngine, BatchMode,
+    BuiltinApiDriver, EntryAttachment, ExternalHarnessRunner, HarnessAuthInfo, HarnessAuthStatus,
+    HarnessDetectedInfo, HarnessModelInfo, HarnessPresetInfo, HarnessProfile, HarnessQuotaInfo,
+    InlineEditRequest,
 };
 use retr_mcp::{BatchTriggerFn, McpService, SubagentCancelFn, SubagentTriggerFn};
 use retr_project::{
@@ -786,6 +788,18 @@ pub async fn retr_harness_list_models(
     list_harness_models(&profile)
         .await
         .map_err(AppError::Internal)
+}
+
+/// Списки моделей с прошлого раза, по ID подключения.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retr_harness_saved_models(
+    state: State<'_, AppState>,
+) -> Result<HashMap<String, Vec<HarnessModelInfo>>, AppError> {
+    let saved = lock(&state.settings).get().external_harnesses.clone();
+    Ok(saved
+        .into_iter()
+        .filter_map(|p| Some((p.id.clone(), read_saved_harness_models(&p.id)?)))
+        .collect())
 }
 
 #[tauri::command(rename_all = "snake_case")]

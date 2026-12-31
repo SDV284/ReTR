@@ -79,6 +79,7 @@ fn build_app_with_state(state: AppState) -> (MockApp, MockWebview) {
             commands::agent::retr_harness_delete,
             commands::agent::retr_harness_set_active,
             commands::agent::retr_harness_list_models,
+            commands::agent::retr_harness_saved_models,
             commands::agent::retr_harness_quotas,
             commands::agent::retr_harness_auth_check,
             commands::agent::retr_harness_auth_login,

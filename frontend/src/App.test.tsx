@@ -112,6 +112,7 @@ const apiMocks = vi.hoisted(() => ({
   retrHarnessDelete: vi.fn(),
   retrHarnessSetActive: vi.fn(),
   retrHarnessListModels: vi.fn(),
+  retrHarnessSavedModels: vi.fn(),
   retrHarnessQuotas: vi.fn(),
   retrHarnessAuthCheck: vi.fn(),
   retrHarnessAuthLogin: vi.fn(),
@@ -334,6 +335,7 @@ beforeEach(() => {
     active_harness_id: null,
   });
   apiMocks.retrHarnessListModels.mockResolvedValue([]);
+  apiMocks.retrHarnessSavedModels.mockResolvedValue({});
   apiMocks.retrHarnessQuotas.mockResolvedValue([]);
   apiMocks.retrHarnessAuthCheck.mockResolvedValue({ status: "unauthenticated" });
   apiMocks.retrHarnessAuthLogin.mockResolvedValue(undefined);
@@ -474,6 +476,7 @@ beforeEach(() => {
     harnessModels: {},
     harnessModelsLoading: {},
     harnessModelsError: {},
+    harnessModelsAskedAt: {},
     harnessQuotas: [],
     harnessQuotasLoading: false,
     selectedModel: "",
@@ -1208,6 +1211,64 @@ describe("ReTR", () => {
     expect(screen.getByTestId("composer-context-quotas-section").textContent).toContain("Plus");
     expect(screen.getByTestId("composer-context-quota-codex").textContent).toContain("5 часов");
     expect(screen.getByTestId("composer-context-quota-codex").textContent).toContain("3%");
+  });
+
+  describe("CLI model list", () => {
+    const pi = {
+      id: "pi",
+      name: "pi",
+      kind: "pi",
+      driver_kind: "pi_rpc",
+      installed: true,
+      binary_path: "C:/npm/pi.cmd",
+      version: "1.8.0",
+      default_model: "local/deep",
+      reasoning: "auto",
+      extra_args: [],
+      strict_isolation: true,
+      binary_override: null,
+      supports_model_listing: true,
+    };
+    const later = () => act(() => new Promise<void>((done) => setTimeout(done, 200)));
+
+    it("asks a CLI without models once, not in a loop", async () => {
+      apiMocks.retrHarnessesDetect.mockResolvedValue({ harnesses: [pi], active_harness_id: "pi" });
+      render(<App />);
+      fireEvent.click(await screen.findByTestId("agent-model-picker-trigger"));
+      await screen.findByTestId("mp-model-search");
+      await later();
+      expect(apiMocks.retrHarnessListModels).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks a failing CLI of a subagent slot once and reports the error", async () => {
+      apiMocks.retrHarnessesDetect.mockResolvedValue({ harnesses: [pi], active_harness_id: null });
+      apiMocks.retrHarnessListModels.mockRejectedValue(new Error("pi не ответил"));
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId("batch-menu-btn")).toBeInTheDocument());
+      openSettings();
+      fireEvent.click(await screen.findByTestId("settings-tab-agent"));
+      fireEvent.change(await screen.findByTestId("subagent_strong_slot-provider-select"), {
+        target: { value: "harness:pi" },
+      });
+      expect(await screen.findByText(/pi не ответил/)).toBeInTheDocument();
+      await later();
+      expect(apiMocks.retrHarnessListModels).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the saved list while the CLI is still answering, then the new one", async () => {
+      let answer: (models: { id: string; display_name: string }[]) => void = () => undefined;
+      apiMocks.retrHarnessesDetect.mockResolvedValue({ harnesses: [pi], active_harness_id: "pi" });
+      apiMocks.retrHarnessSavedModels.mockResolvedValue({
+        pi: [{ id: "local/deep", display_name: "local/Deep" }],
+      });
+      apiMocks.retrHarnessListModels.mockReturnValue(new Promise((done) => (answer = done)));
+      render(<App />);
+      const trigger = await screen.findByTestId("agent-model-picker-trigger");
+      await waitFor(() => expect(trigger.textContent).toContain("local/Deep"));
+      expect(apiMocks.retrHarnessListModels).toHaveBeenCalledTimes(1);
+      await act(async () => answer([{ id: "local/deep", display_name: "local/Deep 2" }]));
+      expect(trigger.textContent).toContain("local/Deep 2");
+    });
   });
 
   it("allows routing subagent fast/strong slots to external CLI harnesses or API endpoints in SettingsDrawer", async () => {
