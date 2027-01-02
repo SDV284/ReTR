@@ -31,6 +31,7 @@ import type {
   HarnessQuotaInfo,
   HarnessesListOk,
   InlineEditResult,
+  LanguageProgress,
   LogoVariant,
   MergeActionResult,
   MergeScope,
@@ -121,6 +122,11 @@ export const api = {
     call<RecentProjectEntry[]>("retr_remove_recent_project", { game_root: gameRoot }),
   retrDetectLanguages: (gameRoot: string) =>
     call<DetectedLanguages>("retr_detect_languages", { game_root: gameRoot }),
+  retrLanguageProgress: (gameRoot: string) =>
+    call<LanguageProgress[]>("retr_language_progress", { game_root: gameRoot }),
+  /** `null`: язык оригинала определяет модель. */
+  retrSetSourceLang: (gameRoot: string, code: string | null) =>
+    call<void>("retr_set_source_lang", { game_root: gameRoot, code }),
   retrOpenProject: (gameRoot: string, targetLang?: string | null) =>
     call<RetrProjectState>("retr_open_project", {
       game_root: gameRoot,
@@ -293,6 +299,8 @@ export const api = {
     }),
   retrRenameSession: (sessionId: number, title: string) =>
     callScoped<ChatSessionRow>("retr_rename_session", { session_id: sessionId, title }),
+  retrFinishSession: (sessionId: number, finished: boolean) =>
+    callScoped<ChatSessionRow>("retr_finish_session", { session_id: sessionId, finished }),
   retrDeleteSession: (sessionId: number) =>
     callScoped<boolean>("retr_delete_session", { session_id: sessionId }),
   retrListMessages: (sessionId: number) =>

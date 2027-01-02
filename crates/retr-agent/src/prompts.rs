@@ -31,6 +31,29 @@ pub(crate) fn attached_lines(db: &ProjectDb, attachments: &[EntryAttachment]) ->
     )
 }
 
+/// Языки проекта одной фразой: «Spanish (`spanish`), язык оригинала: Japanese».
+/// Имя папки само по себе бывает непонятным, например `schinese`.
+pub fn language_direction(db: &ProjectDb) -> String {
+    let meta = |key: &str| db.get_meta(key).ok().flatten().unwrap_or_default();
+    let folder = meta("target_lang");
+    let target = match rpy_ai::languages::by_folder(&folder) {
+        Some((_, name, _)) => format!("{name} (`{folder}`)"),
+        None => format!("`{folder}`"),
+    };
+    match rpy_ai::languages::by_code(&meta("source_lang")) {
+        Some((_, name, _)) => format!("{target}, язык оригинала: {name}"),
+        None => target,
+    }
+}
+
+/// Системный промпт чата вместе с языками открытого проекта.
+pub fn chat_system_prompt(db: &ProjectDb) -> String {
+    format!(
+        "{SYSTEM_PROMPT_TRANSLATOR}\n\nЯзык перевода проекта: {}.",
+        language_direction(db)
+    )
+}
+
 pub const SYSTEM_PROMPT_TRANSLATOR: &str = r#"Ты — профессиональный локализатор визуальных новелл на движке Ren'Py, работающий внутри ReTR (Integrated Translation Environment).
 
 Строгие правила работы:
@@ -43,9 +66,9 @@ pub const SYSTEM_PROMPT_TRANSLATOR: &str = r#"Ты — профессионал�
 7. Командной строки, файлов и веба нет: не пытайся обрабатывать ответы инструментов скриптами. Длинные ответы приходят частями, продолжение читай с `offset` из `next_offset`.
 8. Отвечай пользователю кратко и по делу на языке его запроса."#;
 
-pub fn build_bible_prompt(target_lang: &str) -> String {
+pub fn build_bible_prompt(languages: &str) -> String {
     format!(
-        "Проанализируй проект и собери черновик Библии перевода для целевого языка `{target_lang}`:\n\
+        "Проанализируй проект и собери черновик Библии перевода для перевода на язык {languages}:\n\
          1. Вызови `project_overview`, `get_bible` и `list_scenes`.\n\
          2. Прочитай 1–2 первые ключевые сцены через `read_scene` (limit: 40), чтобы понять сеттинг, характеры персонажей, обращения («ты»/«вы») и повторяющиеся термины.\n\
          3. Заполни Библию через `update_bible_rules`, `upsert_character` (для главных участников) и `upsert_glossary_term` (для ключевых терминов новеллы).\n\
@@ -76,6 +99,7 @@ pub fn build_compaction_prompt(previous_summary: Option<&str>, transcript: &str)
 }
 
 pub fn build_inline_edit_prompt(
+    languages: &str,
     entries: &[EntryRow],
     instruction: &str,
     bible: &BibleSnapshot,
@@ -84,6 +108,7 @@ pub fn build_inline_edit_prompt(
     out.push_str(
         "Отредактируй указанные строки перевода Ren'Py строго по инструкции пользователя.\n",
     );
+    out.push_str(&format!("Язык перевода: {languages}.\n"));
     out.push_str("Верни ТОЛЬКО валидный JSON-массив формата `[{\"id\": 123, \"text\": \"новый перевод\", \"reason\": \"краткая причина\"}]` без markdown-обёртки и пояснений вокруг.\n");
     out.push_str("ОБЯЗАТЕЛЬНО сохраняй все `[var]` и `{tag}` из оригинала.\n\n");
 
@@ -107,7 +132,7 @@ pub fn build_inline_edit_prompt(
 }
 
 pub fn build_batch_chunk_prompt(
-    target_lang: &str,
+    languages: &str,
     entries: &[EntryRow],
     prev_window: &[(Option<String>, String, String)],
     bible: &BibleSnapshot,
@@ -116,7 +141,7 @@ pub fn build_batch_chunk_prompt(
 ) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "Переведи следующий фрагмент визуальной новеллы Ren'Py на язык `{target_lang}`.\n"
+        "Переведи следующий фрагмент визуальной новеллы Ren'Py на язык {languages}.\n"
     ));
     out.push_str(
         "Верни ТОЛЬКО валидный JSON-массив объектов `[{\"id\": <entry_id>, \"text\": \"<перевод>\"}]` без пояснений и без markdown-блоков.\n",
@@ -227,13 +252,13 @@ pub fn build_batch_chunk_prompt(
 /// Статичный System-промпт на целый файл для Потокового конвейера (BatchMode::Pipeline).
 /// Закрепляется в `messages[0]` на все ходы файла, чтобы провайдер попадал в Prompt Cache (KV-кэш).
 pub fn build_pipeline_file_system_prompt(
-    target_lang: &str,
+    languages: &str,
     file_label: &str,
     bible: &BibleSnapshot,
 ) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "Ты — профессиональный локализатор визуальных новелл Ren'Py. Переводи реплики файла `{file_label}` на язык `{target_lang}`.\n\
+        "Ты — профессиональный локализатор визуальных новелл Ren'Py. Переводи реплики файла `{file_label}` на язык {languages}.\n\
          На каждый запрос пользователя возвращай ТОЛЬКО валидный JSON-массив объектов формата `[{{\"id\": <entry_id>, \"text\": \"<перевод>\"}}]` без пояснений и без markdown-блоков.\n\
          КРИТИЧЕСКИ ВАЖНО:\n\
          - Сохраняй в точности все интерполяции `[var]`, `[var!t]` и теги Ren'Py `{{i}}...{{/i}}`, `{{b}}`, `{{color=...}}`, `{{w}}`, `{{p}}`, `{{nw}}`, `{{fast}}`, `{{cps=...}}`.\n\
@@ -369,7 +394,7 @@ pub fn build_pipeline_qa_retry_prompt(
 
 /// Промпт автономного долгоживущего агента на целый файл (`BatchMode::AutonomousAgent`).
 pub fn build_autonomous_file_agent_prompt(
-    target_lang: &str,
+    languages: &str,
     file_id: i64,
     file_label: &str,
     scene_summary: &[(Option<String>, usize)],
@@ -380,12 +405,12 @@ pub fn build_autonomous_file_agent_prompt(
     let mut out = String::new();
     if is_continuation {
         out.push_str(&format!(
-            "Продолжи автономный перевод файла `{file_label}` (`file_id={file_id}`) на язык `{target_lang}`.\n\
+            "Продолжи автономный перевод файла `{file_label}` (`file_id={file_id}`) на язык {languages}.\n\
              Осталось непереведённых строк: {total_remaining}.\n"
         ));
     } else {
         out.push_str(&format!(
-            "Выполни автономный перевод файла `{file_label}` (`file_id={file_id}`) визуальной новеллы Ren'Py на язык `{target_lang}`.\n\
+            "Выполни автономный перевод файла `{file_label}` (`file_id={file_id}`) визуальной новеллы Ren'Py на язык {languages}.\n\
              Осталось перевести строк: {total_remaining}"
         ));
         if tm_prefilled > 0 {
@@ -431,4 +456,35 @@ pub fn extract_json_array(raw: &str) -> Result<Vec<serde_json::Value>, String> {
         }
     }
     Err("model response does not contain a valid JSON array".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_request_names_the_project_languages() {
+        let dir = std::env::temp_dir().join(format!("retr-langs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = ProjectDb::open(&dir.join("project.db")).unwrap();
+        db.set_meta("target_lang", "schinese").unwrap();
+        let direction = language_direction(&db);
+        assert_eq!(direction, "Chinese (Simplified) (`schinese`)");
+
+        db.set_meta("source_lang", "ja").unwrap();
+        let direction = language_direction(&db);
+        assert!(direction.ends_with("язык оригинала: Japanese"));
+        let bible = db.get_bible().unwrap();
+        assert!(
+            build_inline_edit_prompt(&direction, &[], "Translate this line.", &bible)
+                .contains(&direction)
+        );
+        assert!(build_bible_prompt(&direction).contains(&direction));
+        assert!(chat_system_prompt(&db).contains(&direction));
+
+        db.set_meta("target_lang", "pirate").unwrap();
+        assert!(language_direction(&db).starts_with("`pirate`"));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

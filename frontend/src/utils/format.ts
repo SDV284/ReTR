@@ -1,21 +1,11 @@
 import { t, uiLanguage } from "../i18n";
+import { languageOf } from "./languages";
 
 /** «russian» → «RU» для подписей рядом с процентом перевода. */
 export function shortLangCode(lang: string | null | undefined): string {
-  const raw = (lang ?? "").trim().toLowerCase();
+  const raw = (lang ?? "").trim();
   if (!raw) return "—";
-  if (raw.startsWith("ru")) return "RU";
-  if (raw.startsWith("en")) return "EN";
-  if (raw.startsWith("es")) return "ES";
-  if (raw.startsWith("de")) return "DE";
-  if (raw.startsWith("fr")) return "FR";
-  if (raw.startsWith("ja") || raw.startsWith("jp")) return "JA";
-  if (raw.startsWith("zh") || raw.startsWith("cn")) return "ZH";
-  if (raw.startsWith("ko")) return "KO";
-  if (raw.startsWith("uk")) return "UK";
-  if (raw.startsWith("pt")) return "PT";
-  if (raw.startsWith("pl")) return "PL";
-  return raw.slice(0, 3).toUpperCase();
+  return (languageOf(raw)?.code.split("-")[0] ?? raw.slice(0, 3)).toUpperCase();
 }
 
 /** Время в секундах → «сегодня», «вчера» или дата. */
@@ -29,5 +19,21 @@ export function formatDay(seconds: number, now = new Date()): string {
     day: "numeric",
     month: "long",
     year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
+  });
+}
+
+/** Коротко для списка чатов: «14:20», «вчера», «27 дек.». */
+export function formatWhen(seconds: number, now = new Date()): string {
+  const date = new Date(seconds * 1000);
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString(uiLanguage(), { hour: "numeric", minute: "2-digit" });
+  }
+  if (date >= new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)) return t("вчера");
+  // Год нужен, только когда прошло больше полугода: зимой «27 дек.» понятно и без него.
+  const old = now.getTime() - date.getTime() > 183 * 86_400_000;
+  return date.toLocaleDateString(uiLanguage(), {
+    day: "numeric",
+    month: "short",
+    year: old ? "numeric" : undefined,
   });
 }

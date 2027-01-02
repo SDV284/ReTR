@@ -169,6 +169,8 @@ export interface MenuItem {
   id: string;
   label: string;
   icon?: ReactNode;
+  /** Приглушённая подпись справа. */
+  note?: string;
   danger?: boolean;
   /** Отделить чертой от пунктов выше. */
   separated?: boolean;
@@ -177,7 +179,7 @@ export interface MenuItem {
 }
 
 /** Нижний край области, в которой меню видно целиком. */
-function visibleBottom(el: HTMLElement): number {
+export function visibleBottom(el: HTMLElement): number {
   for (let p = el.parentElement; p; p = p.parentElement) {
     if (getComputedStyle(p).overflowY !== "visible") {
       return Math.min(window.innerHeight, p.getBoundingClientRect().bottom);
@@ -192,12 +194,14 @@ export function ActionMenu({
   items,
   testId,
   trigger: triggerContent,
+  onOpen,
 }: {
   label: string;
   items: MenuItem[];
   testId?: string;
   /** Подпись вместо «···». */
   trigger?: ReactNode;
+  onOpen?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
@@ -248,7 +252,10 @@ export function ActionMenu({
         aria-expanded={open}
         aria-label={label}
         title={label}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        }}
         data-testid={testId}
       >
         {triggerContent ?? <IconMore size={16} />}
@@ -271,6 +278,7 @@ export function ActionMenu({
             >
               {item.icon}
               {item.label}
+              {item.note && <small>{item.note}</small>}
             </button>
           ))}
         </span>

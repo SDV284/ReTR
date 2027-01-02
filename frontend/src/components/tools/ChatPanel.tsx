@@ -1,7 +1,7 @@
 import { t } from "../../i18n";
 import { chatTitle, useRetrStore } from "../../store/retr";
 import { AgentComposer } from "../agent/AgentComposer";
-import { ReadOnlyNote } from "../agent/AgentView";
+import { FinishedNote, ReadOnlyNote } from "../agent/AgentView";
 import { ChatFeed, useChat } from "../agent/ChatFeed";
 import { IconPlus } from "../common/Icons";
 
@@ -9,6 +9,13 @@ import { IconPlus } from "../common/Icons";
 export function ChatPanel() {
   const chat = useChat();
   const sessions = useRetrStore((s) => s.sessions);
+  // Завершённые и их субагенты не мешают в списке, но открытый чат в нём есть всегда.
+  const finished = new Set(sessions.filter((s) => s.finished_at).map((s) => s.id));
+  const shown = sessions.filter(
+    (s) =>
+      s.id === chat.sessionId ||
+      !(finished.has(s.id) || (s.parent_session_id !== null && finished.has(s.parent_session_id))),
+  );
   const selectSession = useRetrStore((s) => s.selectSession);
   const createSession = useRetrStore((s) => s.createSession);
   const entry = useRetrStore((s) => s.entries.find((e) => e.id === s.selectedEntryId) ?? null);
@@ -21,7 +28,7 @@ export function ChatPanel() {
           value={chat.sessionId ?? ""}
           onChange={(e) => void selectSession(Number(e.target.value))}
         >
-          {sessions.map((s) => (
+          {shown.map((s) => (
             <option key={s.id} value={s.id}>
               {s.kind === "main" ? chatTitle(s.title) : `· ${s.title}`}
             </option>
@@ -47,7 +54,9 @@ export function ChatPanel() {
           </p>
         }
       />
-      {chat.isMain ? (
+      {chat.session?.finished_at ? (
+        <FinishedNote sessionId={chat.session.id} />
+      ) : chat.isMain ? (
         <AgentComposer canRetry={chat.canRetry} entry={entry} compact />
       ) : (
         <ReadOnlyNote kind={chat.session?.kind} />

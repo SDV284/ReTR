@@ -106,6 +106,7 @@ pub struct ContextFile {
 /// Сводная статистика по проекту.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProjectOverview {
+    /// Код языка оригинала. Пусто: его определяет модель.
     pub source_lang: String,
     pub target_lang: String,
     pub files_count: usize,
@@ -639,6 +640,9 @@ pub struct ChatSessionRow {
     pub compacted_until_msg_id: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Когда чат завершили. Завершённый скрыт из списка, но его можно возобновить.
+    #[serde(default)]
+    pub finished_at: Option<i64>,
 }
 
 /// Сессия внешнего CLI, в которой ведётся чат (`chat_cli_sessions`).

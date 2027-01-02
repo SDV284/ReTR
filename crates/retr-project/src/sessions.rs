@@ -31,6 +31,7 @@ fn map_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatSessionRow> {
         compacted_until_msg_id: r.get(16)?,
         created_at: r.get(17)?,
         updated_at: r.get(18)?,
+        finished_at: r.get(19)?,
     })
 }
 
@@ -82,7 +83,7 @@ impl ProjectDb {
                         driver_kind, profile_id, model, status,
                         tokens_in, tokens_out, context_used, context_limit,
                         cache_read_tokens, compacted_summary, compacted_until_msg_id,
-                        created_at, updated_at
+                        created_at, updated_at, finished_at
                  FROM chat_sessions WHERE id = ?1",
                 [session_id],
                 map_session,
@@ -98,7 +99,7 @@ impl ProjectDb {
                     driver_kind, profile_id, model, status,
                     tokens_in, tokens_out, context_used, context_limit,
                     cache_read_tokens, compacted_summary, compacted_until_msg_id,
-                    created_at, updated_at
+                    created_at, updated_at, finished_at
              FROM chat_sessions
              ORDER BY updated_at DESC, id DESC",
         )?;
@@ -125,6 +126,20 @@ impl ProjectDb {
                 "chat_session #{session_id}"
             )));
         }
+        self.get_chat_session(session_id)
+    }
+
+    /// Завершает чат или возобновляет его. Время последнего сообщения не меняется.
+    pub fn set_chat_session_finished(
+        &self,
+        session_id: i64,
+        finished: bool,
+    ) -> Result<ChatSessionRow> {
+        let at = finished.then(now_ts);
+        self.conn.execute(
+            "UPDATE chat_sessions SET finished_at = ?1 WHERE id = ?2",
+            params![at, session_id],
+        )?;
         self.get_chat_session(session_id)
     }
 

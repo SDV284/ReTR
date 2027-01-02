@@ -149,6 +149,22 @@ export function IconPlus({ size = 13, className }: IconProps) {
   );
 }
 
+export function IconPencil({ size = 13, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M10.6 3.2l2.2 2.2-7.3 7.3-2.7.5.5-2.7z" />
+    </svg>
+  );
+}
+
+export function IconResume({ size = 13, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M5.7 3.2L2.8 6.1l2.9 2.9M3 6.1h6.2a3.5 3.5 0 0 1 0 7H6" />
+    </svg>
+  );
+}
+
 export function IconTrash({ size = 13, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">

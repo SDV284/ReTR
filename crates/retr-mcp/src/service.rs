@@ -261,8 +261,13 @@ impl McpService {
                     }))
                 })
                 .collect();
+            let mut overview = compact_summary(&ov);
+            // Модели понятнее название, чем код. Неизвестный язык оригинала не передаём.
+            if let Some((_, name, _)) = rpy_ai::languages::by_code(&ov.source_lang) {
+                overview["source_lang"] = json!(name);
+            }
             Ok(json!({
-                "overview": compact_summary(&ov),
+                "overview": overview,
                 "files": files,
             }))
         })

@@ -37,6 +37,7 @@ use crate::harness::{resolve_harness_model_context_limit, ExternalHarnessRunner,
 use crate::prompts::{
     build_autonomous_file_agent_prompt, build_pipeline_batch_user_prompt,
     build_pipeline_file_system_prompt, build_pipeline_qa_retry_prompt, extract_json_array,
+    language_direction,
 };
 use crate::{AgentError, AgentEvent};
 
@@ -424,14 +425,12 @@ impl BatchEngine {
             .unwrap_or(&endpoint.default_model)
             .to_string();
 
-        let (cfg, target_lang, file_groups, total_chunks) = {
+        let (cfg, languages, file_groups, total_chunks) = {
             let db = ProjectDb::open(db_path)?;
             let job = db.get_batch_job(job_id)?;
             db.update_batch_job_status(job_id, "running")?;
             let cfg: BatchConfig = serde_json::from_str(&job.config_json).unwrap_or_default();
-            let lang = db
-                .get_meta("target_lang")?
-                .unwrap_or_else(|| "russian".to_string());
+            let lang = language_direction(&db);
             let chunks = db.list_batch_chunks(job_id)?;
             let total = chunks.len();
             let groups = group_chunks_by_file(&db, chunks);
@@ -480,7 +479,7 @@ impl BatchEngine {
             let ep = endpoint.clone();
             let key = api_key.clone();
             let model = model_name.clone();
-            let lang = target_lang.clone();
+            let lang = languages.clone();
             let cfg_c = cfg.clone();
             let tx = events_tx.clone();
             let cancel_c = worker_cancel.clone();
@@ -594,14 +593,12 @@ impl BatchEngine {
             .unwrap_or(profile.default_model.trim())
             .to_string();
 
-        let (cfg, target_lang, file_groups, total_chunks) = {
+        let (cfg, languages, file_groups, total_chunks) = {
             let db = ProjectDb::open(db_path)?;
             let job = db.get_batch_job(job_id)?;
             db.update_batch_job_status(job_id, "running")?;
             let cfg: BatchConfig = serde_json::from_str(&job.config_json).unwrap_or_default();
-            let lang = db
-                .get_meta("target_lang")?
-                .unwrap_or_else(|| "russian".to_string());
+            let lang = language_direction(&db);
             let chunks = db.list_batch_chunks(job_id)?;
             let total = chunks.len();
             let groups = group_chunks_by_file(&db, chunks);
@@ -655,7 +652,7 @@ impl BatchEngine {
             let prof = profile.clone();
             let model = model_name.clone();
             let disp_model = display_model.clone();
-            let lang = target_lang.clone();
+            let lang = languages.clone();
             let cfg_c = cfg.clone();
             let tx = events_tx.clone();
             let cancel_c = worker_cancel.clone();
@@ -764,7 +761,7 @@ async fn run_api_pipeline_file_worker(
     endpoint: ApiEndpoint,
     api_key: Option<String>,
     model_name: String,
-    target_lang: String,
+    languages: String,
     cfg: BatchConfig,
     context_limit: i64,
     events_tx: mpsc::Sender<AgentEvent>,
@@ -828,7 +825,7 @@ async fn run_api_pipeline_file_worker(
             .await;
     }
 
-    let system_prompt = build_pipeline_file_system_prompt(&target_lang, &file_label, &file_bible);
+    let system_prompt = build_pipeline_file_system_prompt(&languages, &file_label, &file_bible);
     let mut history: Vec<LlmMessage> = vec![LlmMessage::System {
         content: system_prompt.clone(),
     }];
@@ -1290,7 +1287,7 @@ async fn run_api_autonomous_file_worker(
     endpoint: ApiEndpoint,
     api_key: Option<String>,
     model_name: String,
-    target_lang: String,
+    languages: String,
     cfg: BatchConfig,
     context_limit: i64,
     events_tx: mpsc::Sender<AgentEvent>,
@@ -1394,7 +1391,7 @@ async fn run_api_autonomous_file_worker(
         prev_remaining = remaining;
 
         let prompt = build_autonomous_file_agent_prompt(
-            &target_lang,
+            &languages,
             group.file_id,
             &file_label,
             &scene_summary,
@@ -1502,7 +1499,7 @@ async fn run_harness_autonomous_file_worker(
     model_name: String,
     display_model: String,
     reasoning: Reasoning,
-    target_lang: String,
+    languages: String,
     cfg: BatchConfig,
     events_tx: mpsc::Sender<AgentEvent>,
     cancel: CancellationToken,
@@ -1609,7 +1606,7 @@ async fn run_harness_autonomous_file_worker(
         prev_remaining = remaining;
 
         let prompt = build_autonomous_file_agent_prompt(
-            &target_lang,
+            &languages,
             group.file_id,
             &file_label,
             &scene_summary,
@@ -1760,7 +1757,7 @@ async fn run_harness_pipeline_file_worker(
     model_name: String,
     display_model: String,
     reasoning: Reasoning,
-    target_lang: String,
+    languages: String,
     cfg: BatchConfig,
     events_tx: mpsc::Sender<AgentEvent>,
     cancel: CancellationToken,
@@ -1826,7 +1823,7 @@ async fn run_harness_pipeline_file_worker(
             .await;
     }
 
-    let file_intro = build_pipeline_file_system_prompt(&target_lang, &file_label, &file_bible);
+    let file_intro = build_pipeline_file_system_prompt(&languages, &file_label, &file_bible);
     let mut sent_intro = active_ext_sid.is_some();
     let mut any_failed = false;
     let mut aborted = false;

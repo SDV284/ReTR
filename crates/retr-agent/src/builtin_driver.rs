@@ -14,8 +14,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::inbox::{prompt_text, Inbox, TurnLog};
 use crate::prompts::{
-    attached_lines, build_compaction_prompt, build_inline_edit_prompt, extract_json_array,
-    SYSTEM_PROMPT_TRANSLATOR,
+    attached_lines, build_compaction_prompt, build_inline_edit_prompt, chat_system_prompt,
+    extract_json_array, language_direction,
 };
 use crate::{AgentError, AgentEvent, EntryAttachment};
 
@@ -364,7 +364,7 @@ impl BuiltinApiDriver {
 
             let sess = db.get_chat_session(session_id)?;
             let mut msgs = vec![LlmMessage::System {
-                content: SYSTEM_PROMPT_TRANSLATOR.to_string(),
+                content: chat_system_prompt(&db),
             }];
 
             if let Some(ref summary) = sess.compacted_summary {
@@ -807,7 +807,7 @@ impl BuiltinApiDriver {
             .unwrap_or(&endpoint.default_model)
             .to_string();
 
-        let (entries, bible, run_id) = {
+        let (entries, bible, run_id, languages) = {
             let db = ProjectDb::open(db_path)?;
             let mut rows: Vec<EntryRow> = Vec::with_capacity(req.entry_ids.len());
             for &eid in &req.entry_ids {
@@ -819,10 +819,11 @@ impl BuiltinApiDriver {
                 Some(&model_name),
                 Some(&format!("Ctrl+K: {}", truncate_chars(&req.instruction, 60))),
             )?;
-            (rows, bible, run_id)
+            let languages = language_direction(&db);
+            (rows, bible, run_id, languages)
         };
 
-        let prompt = build_inline_edit_prompt(&entries, &req.instruction, &bible);
+        let prompt = build_inline_edit_prompt(&languages, &entries, &req.instruction, &bible);
         let client = EndpointClient::new(endpoint, api_key);
         let resp = client
             .chat_stream(

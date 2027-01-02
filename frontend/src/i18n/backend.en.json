@@ -274,5 +274,7 @@
   "pickle: LONG_BINPUT на пустом стеке": "pickle: LONG_BINPUT on an empty stack",
   "opcode 0x{} на позиции {}": "opcode 0x{} at position {}",
   "pickle: memo {} не найдена": "pickle: memo {} not found",
-  "pickle: нечётное число элементов для dict": "pickle: odd number of items for a dict"
+  "pickle: нечётное число элементов для dict": "pickle: odd number of items for a dict",
+  "в этом чате ещё работает агент: дождитесь его или остановите": "the agent is still working in this chat: wait for it or stop it",
+  "Ren'Py не примет имя папки «{}»: подойдут латинские буквы, цифры и «_», первой должна быть буква": "Ren'Py won't accept the folder name “{}”: use Latin letters, digits and “_”, starting with a letter"
 }

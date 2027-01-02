@@ -49,7 +49,9 @@ export function AgentView() {
             empty={<Starters sessionKey={chat.sessionKey} />}
             after={<DecisionCard />}
           />
-          {isMain ? (
+          {session?.finished_at ? (
+            <FinishedNote sessionId={session.id} />
+          ) : isMain ? (
             <AgentComposer canRetry={chat.canRetry} />
           ) : (
             <ReadOnlyNote kind={session?.kind} />
@@ -57,6 +59,19 @@ export function AgentView() {
         </>
       )}
     </main>
+  );
+}
+
+/** Завершённый чат читают, а чтобы писать дальше, возобновляют. */
+export function FinishedNote({ sessionId }: { sessionId: number }) {
+  const resumeSession = useRetrStore((s) => s.resumeSession);
+  return (
+    <div className="done-note" data-testid="chat-finished-note">
+      <span>{t("Чат завершён")}</span>
+      <button type="button" className="btn" onClick={() => void resumeSession(sessionId)}>
+        {t("Возобновить")}
+      </button>
+    </div>
   );
 }
 

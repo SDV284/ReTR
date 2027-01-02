@@ -134,15 +134,13 @@ pub struct Settings {
     pub schema_version: u32,
     /// None — спросить при первом запуске (welcome).
     pub mode_selection_method: Option<ModeMethod>,
-    pub default_source_language: String,
-    pub default_target_language: String,
-    /// Имя папки целевого языка Ren'Py в `game/tl/<lang>/` (напр. `"russian"`).
+    /// Папка языка, на который переводит пользователь, в `game/tl/` (напр. `"russian"`).
+    /// Пусто: ещё не выбирал, интерфейс подскажет по своему языку.
     pub default_tl_language: String,
     pub default_provider: Option<String>,
     pub default_model: String,
     pub default_reasoning: Reasoning,
     pub openai_base_url: Option<String>,
-    pub use_detected_target_lang: bool,
     /// Автоматически синхронизировать dirty-файлы в `game/tl/` после Merge.
     pub auto_export_on_merge: bool,
     pub context_lines: u32,
@@ -207,14 +205,11 @@ impl Default for Settings {
             schema_version: 4,
             // null: спросить при первом запуске (welcome, как в legacy).
             mode_selection_method: None,
-            default_source_language: "en".into(),
-            default_target_language: "ru".into(),
-            default_tl_language: "russian".into(),
+            default_tl_language: String::new(),
             default_provider: Some("gemini".into()),
             default_model: "gemini-2.0-flash".into(),
             default_reasoning: Reasoning::Auto,
             openai_base_url: None,
-            use_detected_target_lang: true,
             auto_export_on_merge: false,
             context_lines: 15,
             request_delay_ms: 1000,
@@ -310,27 +305,18 @@ impl SettingsStore {
         {
             s.mode_selection_method = None;
         }
-        if let Some(v) = value
-            .get("use_detected_target_lang")
-            .and_then(|v| v.as_bool())
-        {
-            s.use_detected_target_lang = v;
-        }
         if let Some(v) = value.get("context_lines").and_then(|v| v.as_u64()) {
             s.context_lines = v as u32;
         }
         if let Some(v) = value.get("model_name").and_then(|v| v.as_str()) {
             s.default_model = v.to_string();
         }
-        if let Some(v) = value.get("target_lang").and_then(|v| v.as_str()) {
-            if let Some(code) = legacy_lang_code(v) {
-                s.default_target_language = code.into();
-            }
-        }
-        if let Some(v) = value.get("source_lang").and_then(|v| v.as_str()) {
-            if let Some(code) = legacy_lang_code(v) {
-                s.default_source_language = code.into();
-            }
+        if let Some((code, name, _)) = value
+            .get("target_lang")
+            .and_then(|v| v.as_str())
+            .and_then(rpy_ai::languages::by_folder)
+        {
+            s.default_tl_language = rpy_ai::languages::folder_name(code, name);
         }
         let mut window = WindowSettings::default();
         if let Some(v) = value.get("window_size_w").and_then(|v| v.as_u64()) {
@@ -442,24 +428,6 @@ fn dirs_home() -> Option<PathBuf> {
     #[cfg(not(windows))]
     {
         std::env::var_os("HOME").map(PathBuf::from)
-    }
-}
-
-/// Legacy хранил полные имена языков; переводим известные в коды.
-fn legacy_lang_code(name: &str) -> Option<&'static str> {
-    match name.to_ascii_lowercase().as_str() {
-        "russian" | "русский" => Some("ru"),
-        "english" => Some("en"),
-        "ukrainian" => Some("uk"),
-        "spanish" => Some("es"),
-        "french" => Some("fr"),
-        "german" => Some("de"),
-        "portuguese" => Some("pt"),
-        "chinese" => Some("zh-CN"),
-        "japanese" => Some("ja"),
-        "korean" => Some("ko"),
-        s if s.len() <= 8 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => None,
-        _ => None,
     }
 }
 

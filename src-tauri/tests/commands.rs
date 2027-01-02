@@ -33,6 +33,8 @@ fn build_app_with_state(state: AppState) -> (MockApp, MockWebview) {
             commands::settings::settings_get,
             commands::settings::settings_set,
             commands::retr::retr_list_recent_projects,
+            commands::retr::retr_language_progress,
+            commands::retr::retr_set_source_lang,
             commands::retr::retr_remove_recent_project,
             commands::retr::retr_detect_languages,
             commands::retr::retr_open_project,
@@ -94,6 +96,7 @@ fn build_app_with_state(state: AppState) -> (MockApp, MockWebview) {
             commands::agent::retr_list_sessions,
             commands::agent::retr_create_session,
             commands::agent::retr_rename_session,
+            commands::agent::retr_finish_session,
             commands::agent::retr_delete_session,
             commands::agent::retr_list_messages,
             commands::agent::retr_preview_message_rewind,
@@ -192,7 +195,7 @@ fn settings_persist_and_corrupt_json_creates_backup() {
         let s: Value = invoke_ok(&webview, "settings_get", Value::Null);
         assert_eq!(s["settings"]["theme"], "carbon");
         assert_eq!(s["settings"]["logo_variant"], "auto");
-        assert_eq!(s["settings"]["default_tl_language"], "russian");
+        assert_eq!(s["settings"]["default_tl_language"], "");
 
         let patched: Value = invoke_ok(
             &webview,
@@ -599,6 +602,26 @@ fn retr_stage3_endpoints_qa_rules_and_multi_sessions_ipc() {
     );
     assert_eq!(del_msg["deleted_messages"], 1);
     assert_eq!(del_msg["messages"].as_array().unwrap().len(), 0);
+
+    let finish = |finished: bool| -> Value {
+        invoke_ok(
+            &webview,
+            "retr_finish_session",
+            json!({ "session_id": sid, "finished": finished }),
+        )
+    };
+    let done = finish(true);
+    assert!(done["finished_at"].is_i64());
+    let listed: Value = invoke_ok(&webview, "retr_list_sessions", json!({}));
+    let same = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == sid)
+        .unwrap();
+    assert_eq!(same["finished_at"], done["finished_at"]);
+    assert_eq!(same["updated_at"], done["updated_at"]);
+    assert!(finish(false)["finished_at"].is_null());
 
     let deleted: Value = invoke_ok(
         &webview,
@@ -1085,6 +1108,34 @@ fn retr_legacy_beta1_migration_language_isolation_and_batch_restart_recovery_ipc
     assert!(game_root.join(".retr/langs/spanish/project.db").is_file());
     let es_jobs: Value = invoke_ok(&webview, "retr_batch_list", Value::Null);
     assert!(es_jobs.as_array().unwrap().is_empty());
+
+    // Язык оригинала общий для всех переводов игры, готовность у каждого своя.
+    let root = game_root.to_string_lossy().into_owned();
+    invoke_ok::<Value>(
+        &webview,
+        "retr_set_source_lang",
+        json!({ "game_root": root, "code": "ja" }),
+    );
+    for lang in ["russian", "spanish"] {
+        let opened: Value = invoke_ok(
+            &webview,
+            "retr_open_project",
+            json!({ "game_root": root, "target_lang": lang }),
+        );
+        assert_eq!(opened["overview"]["source_lang"], "ja", "{lang}");
+    }
+    let langs: Value = invoke_ok(
+        &webview,
+        "retr_language_progress",
+        json!({ "game_root": root }),
+    );
+    assert_eq!(langs.as_array().unwrap().len(), 2);
+    assert!(langs[1]["progress"].is_object(), "{langs}");
+    invoke_err(
+        &webview,
+        "retr_prepare_project",
+        json!({ "game_root": root, "target_lang": "pt-BR", "force": false }),
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }

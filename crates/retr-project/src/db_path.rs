@@ -107,6 +107,33 @@ pub fn read_last_lang(game_root: &Path) -> Option<String> {
     }
 }
 
+fn source_lang_marker_path(game_root: &Path) -> PathBuf {
+    game_root.join(".retr").join("source_lang")
+}
+
+/// Код языка оригинала. Он один на игру, поэтому лежит рядом с базами языков, а не в них.
+pub fn read_source_lang(game_root: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(source_lang_marker_path(game_root)).ok()?;
+    let code = raw.trim();
+    (!code.is_empty()).then(|| code.to_string())
+}
+
+/// `None`: язык оригинала определяет модель.
+pub fn write_source_lang(game_root: &Path, code: Option<&str>) -> Result<()> {
+    let path = source_lang_marker_path(game_root);
+    match code.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(code) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(path, code)?;
+        }
+        None if path.exists() => std::fs::remove_file(path)?,
+        None => {}
+    }
+    Ok(())
+}
+
 /// Сохраняет последний открытый/подготовленный язык проекта.
 pub fn write_last_lang(game_root: &Path, target_lang: &str) -> Result<()> {
     let trimmed = target_lang.trim();

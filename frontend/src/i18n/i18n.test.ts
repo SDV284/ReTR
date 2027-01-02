@@ -13,6 +13,7 @@ const KEY_ARG: Record<string, number> = { t: 0, msg: 0, plural: 1, pluralWord: 1
 
 /** Русские слова, которые не показывают: их сравнивают с данными или хранят в базе. */
 const DATA = [
+  /^utils\/languages\.ts: /,
   /^components\/bible\/bibleDrafts\.ts: /,
   /^components\/bible\/CharacterForm\.tsx: (ты|вы|на «.*)$/,
   /^components\/agent\/workSteps\.ts: (выполняется…|батч:)$/,

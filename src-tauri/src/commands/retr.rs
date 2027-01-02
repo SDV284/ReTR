@@ -6,11 +6,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use retr_project::{
     detect_saved_target_lang, ensure_lang_db_path, find_existing_db_path_for_lang,
-    has_any_project_db, write_last_lang, BibleSaveBatch, BibleSnapshot, BibleWritePolicy,
-    CharacterCard, CheckpointRow, EntryFilter, EntryRow, ExportReport, FileSummary,
-    GlossaryTermInput, MergeReport, MergeScope, ProjectDb, ProjectOverview, RejectTarget,
-    ReviewStatus, SceneSummary, StageEditInput, StageEditsReport, TmMatch,
+    has_any_project_db, read_source_lang, write_last_lang, write_source_lang, BibleSaveBatch,
+    BibleSnapshot, BibleWritePolicy, CharacterCard, CheckpointRow, EntryFilter, EntryRow,
+    ExportReport, FileSummary, GlossaryTermInput, LineProgress, MergeReport, MergeScope, ProjectDb,
+    ProjectOverview, RejectTarget, ReviewStatus, SceneSummary, StageEditInput, StageEditsReport,
+    TmMatch,
 };
+use rpy_ai::languages::{by_code, by_folder, is_valid_folder};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -74,6 +76,14 @@ pub struct DetectedLanguages {
     pub has_db: bool,
     pub languages: Vec<String>,
     pub recommended_lang: String,
+    pub source_lang: Option<String>,
+}
+
+/// Готовность одного из языков игры. `None`: ReTR его ещё не открывал.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LanguageProgress {
+    pub lang: String,
+    pub progress: Option<LineProgress>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -192,14 +202,31 @@ fn dir_has_rpy_files(dir: &Path) -> bool {
     false
 }
 
+/// `russian`, `Russian` и `ru` — один и тот же язык.
+fn same_lang(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+        || matches!((by_folder(a), by_folder(b)), (Some(x), Some(y)) if x.0 == y.0)
+}
+
+/// Новый перевод можно начать только с именем, которое Ren'Py прочитает. Папки, которые уже
+/// есть в игре, принимаем как есть.
+fn ensure_lang_name(game_root: &Path, available: &[String], lang: &str) -> Result<(), AppError> {
+    if available.iter().any(|l| l.eq_ignore_ascii_case(lang))
+        || is_valid_folder(lang)
+        || find_existing_db_path_for_lang(game_root, lang).is_some()
+    {
+        return Ok(());
+    }
+    Err(AppError::Validation(format!(
+        "Ren'Py не примет имя папки «{lang}»: подойдут латинские буквы, цифры и «_», первой должна быть буква"
+    )))
+}
+
 fn pick_recommended_lang(game_root: &Path, available: &[String], default_lang: &str) -> String {
     if let Some(saved) = detect_saved_target_lang(game_root) {
         return saved;
     }
-    if let Some(matched) = available
-        .iter()
-        .find(|l| l.eq_ignore_ascii_case(default_lang))
-    {
+    if let Some(matched) = available.iter().find(|l| same_lang(l, default_lang)) {
         return matched.clone();
     }
     if let Some(first) = available.first() {
@@ -282,6 +309,10 @@ fn open_project_sync(game_root: &Path, target_lang: &str) -> Result<ActiveRetrPr
     let mut db = ProjectDb::open(&db_path)?;
     db.set_meta("game_root", &game_root.to_string_lossy())?;
     db.set_meta("target_lang", target_lang)?;
+    db.set_meta(
+        "source_lang",
+        &read_source_lang(game_root).unwrap_or_default(),
+    )?;
     let _ = write_last_lang(game_root, target_lang);
 
     let ov = db.overview()?;
@@ -375,6 +406,48 @@ pub async fn retr_list_recent_projects(
     Ok(summaries)
 }
 
+/// Готовность каждого перевода игры для меню языков.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retr_language_progress(game_root: String) -> Result<Vec<LanguageProgress>, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let root = PathBuf::from(game_root);
+        scan_tl_languages(&root)
+            .into_iter()
+            .map(|lang| LanguageProgress {
+                progress: find_existing_db_path_for_lang(&root, &lang)
+                    .and_then(|path| ProjectDb::open(&path).ok())
+                    .and_then(|db| db.overview().ok())
+                    .map(|ov| ov.progress),
+                lang,
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("spawn_blocking: {e}")))
+}
+
+/// Язык оригинала, общий для всех переводов игры. `None`: его определяет модель.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retr_set_source_lang(
+    state: State<'_, AppState>,
+    game_root: String,
+    code: Option<String>,
+) -> Result<(), AppError> {
+    let root = PathBuf::from(&game_root);
+    if let Some(code) = &code {
+        if by_code(code).is_none() {
+            return Err(AppError::Validation(format!("unknown language: {code}")));
+        }
+    }
+    write_source_lang(&root, code.as_deref())?;
+    let guard = lock(&state.retr);
+    if let Some(proj) = guard.as_ref().filter(|p| p.game_root == root) {
+        proj.db
+            .set_meta("source_lang", code.as_deref().unwrap_or_default())?;
+    }
+    Ok(())
+}
+
 /// Удаляет проект из списка недавних (файлы на диске не затрагиваются).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retr_remove_recent_project(
@@ -408,6 +481,7 @@ pub async fn retr_detect_languages(
     let has_db = has_any_project_db(&root);
 
     Ok(DetectedLanguages {
+        source_lang: read_source_lang(&root),
         game_root,
         name: project_display_name(&root),
         has_game_dir,
@@ -437,6 +511,7 @@ pub async fn retr_open_project(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| pick_recommended_lang(&root, &available, &default_lang));
+    ensure_lang_name(&root, &available, &lang)?;
 
     let open_epoch = state.open_epoch.fetch_add(1, Ordering::SeqCst) + 1;
     let root_clone = root.clone();
@@ -506,6 +581,7 @@ pub async fn retr_prepare_project<R: Runtime>(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| pick_recommended_lang(&root, &available, &default_lang));
+    ensure_lang_name(&root, &available, &lang)?;
 
     let epoch_before = state.open_epoch.load(Ordering::SeqCst);
     let active_key_before = lock(&state.retr).as_ref().map(|p| p.project_key());
@@ -1058,6 +1134,26 @@ pub async fn retr_open_in_explorer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognises_the_users_language_under_any_folder_name() {
+        assert!(same_lang("Russian", "russian") && same_lang("ru", "russian"));
+        assert!(!same_lang("french", "russian") && !same_lang("pirate", "parrot"));
+        let root = Path::new("no-such-game");
+        let langs = ["french".to_string(), "ru".to_string()];
+        assert_eq!(pick_recommended_lang(root, &langs, "russian"), "ru");
+    }
+
+    #[test]
+    fn new_language_needs_a_name_renpy_accepts() {
+        let root = Path::new("no-such-game");
+        let langs = ["zh-CN".to_string()];
+        assert!(ensure_lang_name(root, &langs, "zh-cn").is_ok());
+        assert!(ensure_lang_name(root, &langs, "spanish").is_ok());
+        for bad in ["pt-BR", "../x", "", "none"] {
+            assert!(ensure_lang_name(root, &langs, bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn recent_projects_order_stays_stable_when_switching_projects() {

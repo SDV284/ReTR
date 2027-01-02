@@ -3,9 +3,12 @@ import { plural, t } from "../../i18n";
 import { pickProjectFolder } from "../../api/dialogs";
 import type { HarnessKind, RecentProjectSummary } from "../../api/types";
 import { isSameOpenProject, useRetrStore } from "../../store/retr";
+import { useSettingsStore } from "../../store/settings";
 import { formatDay, shortLangCode } from "../../utils/format";
 import { HARNESS_PRIMARY_PRESETS, presetForKind } from "../../utils/harnessPresets";
+import { folderTitle, sameLanguage, usualTarget } from "../../utils/languages";
 import { IconClose, IconFolder, IconSync } from "../common/Icons";
+import { LanguagePicker } from "../common/LanguagePicker";
 import { ActionMenu, ErrorStrip, ProgressBar, WorkBar } from "../common/parts";
 
 interface HomeStartProps {
@@ -56,7 +59,7 @@ export function HomeStart({ dragging, onConnectCli, onConnectApi }: HomeStartPro
       {preparing ? (
         <PreparingCard />
       ) : preparePrompt && !dragging ? (
-        <PreparePrompt key={preparePrompt.game_root} />
+        <PreparePrompt key={`${preparePrompt.game_root}-${preparePrompt.adding}`} />
       ) : (
         <OpenGame dragging={dragging} />
       )}
@@ -104,42 +107,99 @@ function OpenGame({ dragging }: { dragging: boolean }) {
   );
 }
 
+/** Языки новой игры или ещё один перевод для открытой. */
 function PreparePrompt() {
   const prompt = useRetrStore((s) => s.preparePrompt);
   const dismiss = useRetrStore((s) => s.dismissPreparePrompt);
-  const prepareProject = useRetrStore((s) => s.prepareProject);
-  const [lang, setLang] = useState(prompt?.recommended_lang || "russian");
+  const startTranslation = useRetrStore((s) => s.startTranslation);
+  const openProject = useRetrStore((s) => s.openProject);
+  const usual = useSettingsStore((s) => usualTarget(s.settings?.default_tl_language));
+  const languages = prompt?.languages ?? [];
+  const [target, setTarget] = useState(() =>
+    languages.some((l) => sameLanguage(l, usual)) ? "" : usual,
+  );
+  const [source, setSource] = useState(prompt?.source_lang ?? "");
   if (!prompt) return null;
+  const exists = languages.some((l) => l.toLowerCase() === target.toLowerCase());
   return (
     <form
       className="home-card bracket"
       onSubmit={(e) => {
         e.preventDefault();
-        if (lang) void prepareProject(prompt.game_root, lang);
+        if (target) void startTranslation(target, source);
       }}
       data-testid="prepare-prompt"
     >
-      <h2>{prompt.name}</h2>
-      <p>
-        {t("В игре ещё нет папки перевода. ReTR достанет скрипты в отдельный кэш и создаст")}{" "}
-        <code>game/tl/{lang || "…"}</code>
-        {t(". Исходные скрипты не изменятся.")}
-      </p>
-      <label className="field">
-        {t("Папка языка")}
-        <input
-          value={lang}
-          onChange={(e) => setLang(e.target.value.replace(/[^\w-]/g, ""))}
-          spellCheck={false}
-          autoFocus
-        />
-      </label>
+      <h2>{prompt.adding ? t("Новый язык для {name}", { name: prompt.name }) : prompt.name}</h2>
+      {!prompt.adding && languages.length > 0 && (
+        <>
+          <p>{t("В игре уже есть перевод, но не на ваш язык.")}</p>
+          <div className="found-langs">
+            {languages.map((lang) => (
+              <div key={lang} className="simple-row">
+                <span>
+                  <strong>{folderTitle(lang)}</strong>
+                  <small>
+                    <code>game/tl/{lang}</code>
+                  </small>
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void openProject(prompt.game_root, lang)}
+                  data-testid={`found-lang-${lang}`}
+                >
+                  {t("Открыть")}
+                </button>
+              </div>
+            ))}
+          </div>
+          <h3>{t("Начать новый перевод")}</h3>
+        </>
+      )}
+      <div className="field-pair">
+        <div className="field">
+          {t("Оригинал")}
+          <LanguagePicker
+            kind="source"
+            label={t("Оригинал")}
+            value={source}
+            onPick={setSource}
+            testId="prepare-source"
+          />
+        </div>
+        <div className="field">
+          {t("Перевод")}
+          <LanguagePicker
+            kind="target"
+            label={t("Перевод")}
+            value={target}
+            existing={languages.map((folder) => ({ folder, percent: null }))}
+            onPick={setTarget}
+            testId="prepare-target"
+          />
+        </div>
+      </div>
+      {target && (
+        <p className="prepare-note">
+          {exists ? (
+            t("Этот перевод уже есть в игре, ReTR откроет его.")
+          ) : (
+            <>
+              {t("Перевод появится в")} <code>game/tl/{target}</code>.{" "}
+              {prompt.adding
+                ? t("Библия, чаты и история у каждого языка свои.")
+                : t("Исходные скрипты не изменятся.")}
+            </>
+          )}
+        </p>
+      )}
       <div className="btn-row is-end">
         <button type="button" className="btn is-quiet" onClick={dismiss}>
           {t("Отмена")}
         </button>
-        <button type="submit" className="btn is-primary" disabled={!lang}>
-          {t("Подготовить")}
+        <button type="submit" className="btn is-primary" disabled={!target}>
+          {exists ? t("Открыть") : prompt.adding ? t("Добавить") : t("Подготовить")}
         </button>
       </div>
     </form>

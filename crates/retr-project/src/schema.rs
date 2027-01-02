@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::error::Result;
 
-pub const SCHEMA_VERSION: &str = "5";
+pub const SCHEMA_VERSION: &str = "6";
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS project_meta (
@@ -226,7 +226,8 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     compacted_summary   TEXT,
     compacted_until_msg_id INTEGER,
     created_at          INTEGER NOT NULL,
-    updated_at          INTEGER NOT NULL
+    updated_at          INTEGER NOT NULL,
+    finished_at         INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_parent ON chat_sessions(parent_session_id);
 
@@ -327,6 +328,13 @@ pub fn configure_and_migrate(conn: &Connection) -> Result<()> {
          UPDATE chat_sessions SET external_session_id = NULL
          WHERE external_session_id IS NOT NULL;",
     )?;
+    // Миграция v5 -> v6: завершённые чаты.
+    if !session_cols.iter().any(|c| c == "finished_at") {
+        conn.execute(
+            "ALTER TABLE chat_sessions ADD COLUMN finished_at INTEGER",
+            [],
+        )?;
+    }
     conn.execute(
         "INSERT INTO project_meta (key, value) VALUES ('schema_version', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -341,4 +349,29 @@ pub fn configure_and_migrate(conn: &Connection) -> Result<()> {
         [],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_project_gets_finished_chats_without_losing_any() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure_and_migrate(&conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE chat_sessions DROP COLUMN finished_at;
+             INSERT INTO chat_sessions (title, created_at, updated_at) VALUES ('chat', 1, 1);",
+        )
+        .unwrap();
+        configure_and_migrate(&conn).unwrap();
+        let open: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM chat_sessions WHERE finished_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(open, 1);
+    }
 }

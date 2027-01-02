@@ -3,15 +3,7 @@
 export type ModeMethod = "auto" | "manual";
 
 export type ReasoningMode =
-  | "auto"
-  | "off"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max"
-  | "ultra";
+  "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 
 export interface WindowSettings {
   w: number;
@@ -40,14 +32,11 @@ export interface ModelSlot {
 export interface Settings {
   schema_version: number;
   mode_selection_method: ModeMethod | null;
-  default_source_language: string;
-  default_target_language: string;
   default_tl_language: string;
   default_provider: string | null;
   default_model: string;
   default_reasoning: ReasoningMode;
   openai_base_url: string | null;
-  use_detected_target_lang: boolean;
   auto_export_on_merge: boolean;
   context_lines: number;
   request_delay_ms: number;
@@ -168,6 +157,7 @@ export interface LineProgress {
 }
 
 export interface ProjectOverview {
+  /** Код языка оригинала. Пусто: его определяет модель. */
   source_lang: string;
   target_lang: string;
   files_count: number;
@@ -504,6 +494,13 @@ export interface DetectedLanguages {
   has_db: boolean;
   languages: string[];
   recommended_lang: string;
+  source_lang?: string | null;
+}
+
+/** Готовность одного из переводов игры. `null`: ReTR его ещё не открывал. */
+export interface LanguageProgress {
+  lang: string;
+  progress: LineProgress | null;
 }
 
 export interface PrepareJobStarted {
@@ -583,11 +580,7 @@ export type DriverKind = "builtin_api" | "acp" | "claude_code" | "codex" | "pi_r
 
 export type HarnessKind = "antigravity" | "opencode" | "claude_code" | "codex" | "pi";
 
-export type HarnessAuthStatus =
-  | "not_installed"
-  | "authenticated"
-  | "unauthenticated"
-  | "unknown";
+export type HarnessAuthStatus = "not_installed" | "authenticated" | "unauthenticated" | "unknown";
 
 export interface HarnessAuthInfo {
   status: HarnessAuthStatus;
@@ -770,6 +763,8 @@ export interface ChatSessionRow {
   compacted_until_msg_id?: number | null;
   created_at: number;
   updated_at: number;
+  /** Чат завершён: скрыт из списка, но его можно возобновить. */
+  finished_at?: number | null;
 }
 
 export interface ChatMessageRow {

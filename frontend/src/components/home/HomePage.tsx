@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Msg, msg, plural, t } from "../../i18n";
+import { folderTitle, usualTarget } from "../../utils/languages";
 import { listenFolderDrag } from "../../api/dragDrop";
 import { api } from "../../api/ipc";
 import type { AboutOk, HarnessKind } from "../../api/types";
@@ -177,7 +178,7 @@ function useSectionStatus(): Record<Section, { text: string; accent?: boolean }>
           : t("нет проектов"),
     },
     connections: { text: active?.name ?? t("не выбрано") },
-    project: { text: settings?.default_tl_language ?? "" },
+    project: { text: folderTitle(usualTarget(settings?.default_tl_language)) },
     agent: {
       text: turns > 0 ? plural(turns, "шаг|шага|шагов") : t("без ограничения"),
     },

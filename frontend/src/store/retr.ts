@@ -49,6 +49,8 @@ import type {
   StepInfo,
 } from "../api/types";
 import { useUiStore } from "./ui";
+import { settingsRef } from "./settings";
+import { sameLanguage, usualTarget } from "../utils/languages";
 import { canAutoFetchModels } from "../utils/endpointModels";
 
 export type ExportTlOutcome =
@@ -158,6 +160,11 @@ function withSent(loaded: ChatMessageRow[], shown: ChatMessageRow[]): ChatMessag
 /** Под этим названием чат ждёт, пока ему придумают своё (см. `titles.rs`). */
 /** Так пустой чат называется в базе. Показывать через `chatTitle`. */
 const NEW_CHAT = "Новый чат";
+
+/** Последний чат, который ещё не завершили. */
+function openChat(sessions: ChatSessionRow[]): ChatSessionRow | undefined {
+  return sessions.find((s) => s.kind === "main" && !s.finished_at);
+}
 
 /** Название чата для показа: пока своего нет, стандартное на языке окна. */
 export function chatTitle(title: string): string {
@@ -462,7 +469,8 @@ interface RetrState {
 
   bible: BibleSnapshot | null;
   preparing: PreparingState | null;
-  preparePrompt: DetectedLanguages | null;
+  /** Вопрос о языках на «Главной». `adding`: ещё один перевод для открытой игры. */
+  preparePrompt: (DetectedLanguages & { adding?: boolean }) | null;
   activityFeed: ActivityItem[];
 
   // Stage 3: Endpoints, Multi-Sessions, Streaming, QA Rules, Batch, Ctrl+K
@@ -539,6 +547,12 @@ interface RetrState {
   removeRecentProject: (gameRoot: string) => Promise<void>;
   inspectFolderForOpen: (gameRoot: string) => Promise<void>;
   dismissPreparePrompt: () => void;
+  /** Открывает на «Главной» выбор ещё одного языка для текущей игры. */
+  addLanguage: () => Promise<void>;
+  /** Отвечает на `preparePrompt`: готовит новый перевод или открывает тот, что уже есть. */
+  startTranslation: (targetLang: string, sourceLang: string) => Promise<void>;
+  /** Язык оригинала открытой игры. Пустая строка: определит модель. */
+  setSourceLang: (code: string) => Promise<void>;
   openProject: (gameRoot: string, targetLang?: string | null) => Promise<boolean>;
   prepareProject: (
     gameRoot: string,
@@ -651,6 +665,11 @@ interface RetrState {
   createSession: (title?: string) => Promise<ChatSessionRow | null>;
   selectSession: (sessionId: number) => Promise<void>;
   renameSession: (sessionId: number, title: string) => Promise<boolean>;
+  /** Прячет чат в завершённые. Вернуть его можно сразу из сообщения или из списка. */
+  finishSession: (sessionId: number) => Promise<void>;
+  resumeSession: (sessionId: number) => Promise<boolean>;
+  /** Удаляет чат насовсем, сначала спросив. */
+  askDeleteSession: (sessionId: number) => Promise<void>;
   deleteSession: (sessionId: number) => Promise<void>;
 
   sendAgentPrompt: (
@@ -975,8 +994,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     set({ homeError: null, preparePrompt: null });
     try {
       const detected = await api.retrDetectLanguages(gameRoot);
-      if (detected.has_db || detected.languages.length > 0) {
-        await get().openProject(gameRoot, detected.recommended_lang);
+      const usual = usualTarget(settingsRef()?.default_tl_language);
+      const mine = detected.languages.find((l) => sameLanguage(l, usual));
+      if (detected.has_db || mine) {
+        await get().openProject(gameRoot, detected.has_db ? detected.recommended_lang : mine);
       } else if (!detected.has_game_dir) {
         set({
           ...showHome,
@@ -986,7 +1007,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           },
         });
       } else {
-        // Новый проект без tl/ и без project.db: спрашиваем язык и готовим его на «Главной».
+        // Перевода на язык пользователя ещё нет: спрашиваем и готовим его на «Главной».
         set({ ...showHome, preparePrompt: detected });
       }
     } catch (e) {
@@ -994,7 +1015,58 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     }
   },
 
-  dismissPreparePrompt: () => set({ preparePrompt: null }),
+  dismissPreparePrompt: () => {
+    const adding = get().preparePrompt?.adding;
+    set({ preparePrompt: null });
+    if (adding) get().returnToWork();
+  },
+
+  addLanguage: async () => {
+    const project = get().project;
+    if (!project || (get().bibleDrawerOpen && !(await get().leaveBible()))) return;
+    try {
+      const detected = await api.retrDetectLanguages(project.game_root);
+      set({
+        homeError: null,
+        startScreenMode: "open",
+        settingsOpen: false,
+        preparePrompt: { ...detected, adding: true },
+      });
+    } catch (e) {
+      useUiStore.getState().pushToast("error", errMsg(e));
+    }
+  },
+
+  startTranslation: async (targetLang, sourceLang) => {
+    const prompt = get().preparePrompt;
+    if (!prompt) return;
+    try {
+      if (sourceLang !== (prompt.source_lang ?? "")) {
+        await api.retrSetSourceLang(prompt.game_root, sourceLang || null);
+      }
+    } catch (e) {
+      useUiStore.getState().pushToast("error", errMsg(e));
+      return;
+    }
+    const existing = prompt.languages.find((l) => l.toLowerCase() === targetLang.toLowerCase());
+    if (existing) await get().openProject(prompt.game_root, existing);
+    else await get().prepareProject(prompt.game_root, targetLang);
+  },
+
+  setSourceLang: async (code) => {
+    const project = get().project;
+    if (!project) return;
+    try {
+      await api.retrSetSourceLang(project.game_root, code || null);
+      set((s) =>
+        s.project && s.project.game_root === project.game_root
+          ? { project: { ...s.project, overview: { ...s.project.overview, source_lang: code } } }
+          : {},
+      );
+    } catch (e) {
+      useUiStore.getState().pushToast("error", errMsg(e));
+    }
+  },
 
   openProject: async (gameRoot, targetLang) => {
     if (isSameOpenProject(get().project, gameRoot, targetLang)) {
@@ -3199,9 +3271,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       }
       const curId = get().activeSessionId;
       const validCur = sessions.some((s) => s.id === curId);
-      const nextActive = validCur
-        ? curId
-        : (sessions.find((s) => s.kind === "main")?.id ?? sessions[0]?.id ?? null);
+      const nextActive = validCur ? curId : (openChat(sessions)?.id ?? sessions[0]?.id ?? null);
       const sessionChanged = nextActive !== get().messagesSessionId;
       set({
         sessions,
@@ -3306,6 +3376,75 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     }
   },
 
+  finishSession: async (sessionId) => {
+    const projKey = makeProjectKey(get().project);
+    try {
+      const done = await api.retrFinishSession(sessionId, true);
+      if (makeProjectKey(get().project) !== projKey) return;
+      const active = get().activeSessionId;
+      const wasOpen = get().sessions.some(
+        (s) => s.id === active && (s.id === sessionId || s.parent_session_id === sessionId),
+      );
+      set((s) => ({ sessions: s.sessions.map((x) => (x.id === sessionId ? done : x)) }));
+      useUiStore.getState().pushToast("info", t("Чат завершён"), {
+        label: t("Вернуть"),
+        brief: true,
+        run: () => {
+          if (makeProjectKey(get().project) !== projKey) return;
+          void get()
+            .resumeSession(sessionId)
+            .then((ok) => {
+              if (ok && wasOpen) void get().selectSession(sessionId);
+            });
+        },
+      });
+      if (!wasOpen) return;
+      const next = openChat(get().sessions);
+      if (next) await get().selectSession(next.id);
+      else await get().createSession();
+    } catch (e) {
+      useUiStore.getState().pushToast("error", errMsg(e));
+    }
+  },
+
+  resumeSession: async (sessionId) => {
+    const projKey = makeProjectKey(get().project);
+    try {
+      const row = await api.retrFinishSession(sessionId, false);
+      if (makeProjectKey(get().project) !== projKey) return false;
+      set((s) => ({ sessions: s.sessions.map((x) => (x.id === sessionId ? row : x)) }));
+      return true;
+    } catch (e) {
+      useUiStore.getState().pushToast("error", errMsg(e));
+      return false;
+    }
+  },
+
+  askDeleteSession: async (sessionId) => {
+    const session = get().sessions.find((s) => s.id === sessionId);
+    if (!session) return;
+    const projKey = makeProjectKey(get().project);
+    const running = session.status === "running" || Boolean(get().streamingBySession[sessionId]);
+    const messages = await api.retrListMessages(sessionId).catch(() => null);
+    if (makeProjectKey(get().project) !== projKey) return;
+    const details: Array<[string, string]> = [];
+    if (messages) details.push([t("Сообщений"), String(messages.length)]);
+    if (running) details.push([t("Агент работает"), t("остановится")]);
+    const choice = await useUiStore.getState().confirm({
+      title: t("Удалить «{title}»?", { title: chatTitle(session.title) }),
+      message: t("Вернуть чат будет нельзя. Переводы и предложения из него останутся."),
+      details,
+      buttons: [
+        { id: "cancel", label: t("Отмена") },
+        ...(running || session.finished_at ? [] : [{ id: "finish", label: t("Завершить") }]),
+        { id: "delete", label: t("Удалить"), variant: "danger" as const },
+      ],
+    });
+    if (makeProjectKey(get().project) !== projKey) return;
+    if (choice === "finish") await get().finishSession(sessionId);
+    if (choice === "delete") await get().deleteSession(sessionId);
+  },
+
   deleteSession: async (sessionId) => {
     const projKey = makeProjectKey(get().project);
     try {
@@ -3317,9 +3456,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       // Номер удалённого чата может достаться новому.
       set((s) => ({ queuedBySession: { ...s.queuedBySession, [sessionId]: [] } }));
       const active =
-        get().activeSessionId === sessionId
-          ? (next.find((s) => s.kind === "main")?.id ?? next[0]?.id ?? null)
-          : get().activeSessionId;
+        get().activeSessionId === sessionId ? (openChat(next)?.id ?? null) : get().activeSessionId;
       const reqId = ++messagesReqSeq;
       if (active !== null) {
         const sessionChanged = get().messagesSessionId !== active;
@@ -3346,6 +3483,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           messagesSessionId: null,
           messagesLoading: false,
         });
+        await get().createSession();
       }
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -3445,6 +3583,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       sessionId = created?.id ?? null;
     }
     if (sessionId === null) return false;
+    // Новое сообщение возобновляет завершённый чат.
+    if (get().sessions.find((s) => s.id === sessionId)?.finished_at) {
+      if (!(await get().resumeSession(sessionId))) return false;
+    }
 
     // Оптимистично добавляем user-сообщение и запускаем стриминг
     const optimistic: ChatMessageRow = {

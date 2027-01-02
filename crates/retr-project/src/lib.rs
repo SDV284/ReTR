@@ -30,7 +30,8 @@ use sha2::{Digest, Sha256};
 pub use db_path::{
     detect_saved_target_lang, ensure_lang_db_path, find_existing_db_path_for_lang,
     has_any_project_db, last_lang_marker_path, legacy_project_db_path, normalize_lang_slug,
-    peek_db_target_lang, project_db_path_for_lang, read_last_lang, write_last_lang,
+    peek_db_target_lang, project_db_path_for_lang, read_last_lang, read_source_lang,
+    write_last_lang, write_source_lang,
 };
 pub use error::{ProjectError, Result};
 pub use model::*;
@@ -141,9 +142,7 @@ impl ProjectDb {
 
     /// Сводная статистика проекта (инструмент `project_overview`).
     pub fn overview(&self) -> Result<ProjectOverview> {
-        let source_lang = self
-            .get_meta("source_lang")?
-            .unwrap_or_else(|| "english".to_string());
+        let source_lang = self.get_meta("source_lang")?.unwrap_or_default();
         let target_lang = self
             .get_meta("target_lang")?
             .unwrap_or_else(|| "russian".to_string());

@@ -412,6 +412,7 @@ pub async fn prepare_tl_project(
     let db_path = retr_project::ensure_lang_db_path(game_root, target_lang)
         .map_err(|e| AppError::Internal(e.to_string()))?;
     let _ = retr_project::write_last_lang(game_root, target_lang);
+    let source_lang = retr_project::read_source_lang(game_root).unwrap_or_default();
 
     std::fs::create_dir_all(&unpacked_dir).map_err(|e| AppError::Internal(e.to_string()))?;
     std::fs::create_dir_all(&markers_dir).map_err(|e| AppError::Internal(e.to_string()))?;
@@ -537,6 +538,8 @@ pub async fn prepare_tl_project(
                 .map_err(|e| AppError::Internal(e.to_string()))?;
             db.set_meta("target_lang", target_lang)
                 .map_err(|e| AppError::Internal(e.to_string()))?;
+            db.set_meta("source_lang", &source_lang)
+                .map_err(|e| AppError::Internal(e.to_string()))?;
             report.import_report = import_after(&mut db, &tl_dir, None, pre_import, missing_before)
                 .map_err(|e| AppError::Internal(e.to_string()))?;
             report.overview = db
@@ -624,6 +627,7 @@ pub async fn prepare_tl_project(
         let mut db = retr_project::ProjectDb::open(&db_path_c)?;
         db.set_meta("game_root", &game_root_str)?;
         db.set_meta("target_lang", &lang_str)?;
+        db.set_meta("source_lang", &source_lang)?;
         let imp = import_after(
             &mut db,
             &tl_dir_c,

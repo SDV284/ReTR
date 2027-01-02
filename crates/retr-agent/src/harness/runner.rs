@@ -34,7 +34,7 @@ use crate::harness::{
     AGY_APP_DATA_DIR_NAME,
 };
 use crate::inbox::{prompt_text, Inbox, QueuedMessage, TurnLog};
-use crate::prompts::{attached_lines, SYSTEM_PROMPT_TRANSLATOR};
+use crate::prompts::{attached_lines, chat_system_prompt, SYSTEM_PROMPT_TRANSLATOR};
 use crate::{AgentError, AgentEvent, DriverKind, EntryAttachment};
 
 mod codex;
@@ -141,7 +141,7 @@ struct TurnAccumulator<'a> {
     last_step: Instant,
     /// Инструмент программы, в котором ReTR отказал с начала запроса.
     denied: Option<String>,
-    system_prompt: &'static str,
+    system_prompt: String,
     store: Option<SessionStore>,
     announce_lost: bool,
     /// Служебный запрос: просим программу не сохранять сессию.
@@ -176,7 +176,7 @@ impl<'a> TurnAccumulator<'a> {
             started: Instant::now(),
             last_step: Instant::now(),
             denied: None,
-            system_prompt: SYSTEM_PROMPT_TRANSLATOR,
+            system_prompt: SYSTEM_PROMPT_TRANSLATOR.to_string(),
             store: None,
             announce_lost: false,
             ephemeral: false,
@@ -540,7 +540,7 @@ impl ExternalHarnessRunner {
         } else {
             format!("{} · {}", profile.name, model_name)
         };
-        let (prompt, fresh_prompt, run_id, prev_external_sid, user_msg_id) = {
+        let (prompt, fresh_prompt, run_id, prev_external_sid, user_msg_id, system_prompt) = {
             let db = ProjectDb::open(db_path)?;
             let (prompt, atts) = if let Some(msg_id) = reuse_user_message_id {
                 let msg = db.get_chat_message(msg_id)?;
@@ -617,6 +617,7 @@ impl ExternalHarnessRunner {
                 run_id,
                 cli.map(|c| c.external_session_id),
                 user_msg_id,
+                chat_system_prompt(&db),
             )
         };
 
@@ -642,7 +643,7 @@ impl ExternalHarnessRunner {
                 reasoning,
                 session_id,
                 turn_scope(&profile, run.clone()),
-                SYSTEM_PROMPT_TRANSLATOR,
+                &system_prompt,
                 prev_external_sid.as_deref(),
                 Prompt {
                     resumed: &prompt,
@@ -829,6 +830,7 @@ impl ExternalHarnessRunner {
         events_tx: &mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<HarnessTurnOutput, AgentError> {
+        let system_prompt = chat_system_prompt(&ProjectDb::open(db_path)?);
         Self::run_prompt(
             db_path,
             mcp,
@@ -837,7 +839,7 @@ impl ExternalHarnessRunner {
             reasoning,
             session_id,
             turn_scope(profile, RunCell::new(run_id)),
-            SYSTEM_PROMPT_TRANSLATOR,
+            &system_prompt,
             external_session_id,
             Prompt {
                 resumed: prompt,
@@ -862,7 +864,7 @@ impl ExternalHarnessRunner {
         model: Option<&str>,
         reasoning: Reasoning,
         session_id: i64,
-        system_prompt: &'static str,
+        system_prompt: &str,
         prompt: &str,
         cancel: CancellationToken,
     ) -> Result<String, AgentError> {
@@ -911,7 +913,7 @@ impl ExternalHarnessRunner {
         reasoning: Reasoning,
         session_id: i64,
         mut scope: TurnScope,
-        system_prompt: &'static str,
+        system_prompt: &str,
         external_session_id: Option<&str>,
         mut prompt: Prompt<'_>,
         events_tx: &mpsc::Sender<AgentEvent>,
@@ -940,7 +942,7 @@ impl ExternalHarnessRunner {
         let mut acc =
             TurnAccumulator::new(session_id, events_tx).with_profile(&profile.id, &profile.name);
         acc.log = log;
-        acc.system_prompt = system_prompt;
+        acc.system_prompt = system_prompt.to_string();
         if let Some(lim) = resolve_harness_model_context_limit(
             profile,
             model_override.unwrap_or(profile.default_model.as_str()),

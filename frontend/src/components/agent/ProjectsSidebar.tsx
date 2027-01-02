@@ -1,15 +1,28 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { pickProjectFolder } from "../../api/dialogs";
+import { api } from "../../api/ipc";
 import type {
   BatchJobSummary,
   ChatSessionRow,
+  LanguageProgress,
   LineProgress,
   RecentProjectSummary,
+  RetrProjectState,
 } from "../../api/types";
 import { chatTitle, useRetrStore } from "../../store/retr";
-import { shortLangCode } from "../../utils/format";
-import { IconFolder, IconPlus } from "../common/Icons";
+import { formatWhen, shortLangCode } from "../../utils/format";
+import { folderTitle } from "../../utils/languages";
+import {
+  IconCheck,
+  IconChevronDown,
+  IconFolder,
+  IconPencil,
+  IconPlus,
+  IconResume,
+  IconTrash,
+} from "../common/Icons";
+import { LanguageList, sourceTitle } from "../common/LanguagePicker";
 import { ActionMenu, ProgressBar } from "../common/parts";
 
 export function isActiveBatch(job: BatchJobSummary): boolean {
@@ -160,7 +173,6 @@ function ProjectTitle({
 function ActiveProject() {
   const project = useRetrStore((s) => s.project);
   const sessions = useRetrStore((s) => s.sessions);
-  const openProject = useRetrStore((s) => s.openProject);
   const openInExplorer = useRetrStore((s) => s.openInExplorer);
   const refreshFromGame = useRetrStore((s) => s.refreshFromGame);
   const removeRecentProject = useRetrStore((s) => s.removeRecentProject);
@@ -169,6 +181,7 @@ function ActiveProject() {
   const leaveBible = useRetrStore((s) => s.leaveBible);
   const editor = useRetrStore((s) => s.uiMode === "workbench");
   const [open, setOpen] = useState(true);
+  const [showFinished, setShowFinished] = useState(false);
 
   const children = useMemo(() => {
     const map = new Map<number, ChatSessionRow[]>();
@@ -181,8 +194,15 @@ function ActiveProject() {
 
   if (!project) return null;
   const main = sessions.filter((s) => s.kind === "main");
-  const langs = project.available_langs.filter(
-    (l) => l.toLowerCase() !== project.target_lang.toLowerCase(),
+  const current = main.filter((s) => !s.finished_at);
+  const finished = main.filter((s) => s.finished_at);
+  const chat = (s: ChatSessionRow) => (
+    <div key={s.id}>
+      <ChatItem session={s} />
+      {(children.get(s.id) ?? []).map((ch) => (
+        <SubagentItem key={ch.id} session={ch} />
+      ))}
+    </div>
   );
 
   return (
@@ -196,25 +216,15 @@ function ActiveProject() {
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          <ProjectTitle
-            name={project.name}
-            lang={project.target_lang}
-            progress={project.overview.progress}
-          />
+          <strong>{project.name}</strong>
         </button>
         <ActionMenu
           label={t("Действия: {name}", { name: project.name })}
           testId="project-menu-btn"
           items={[
-            ...langs.map((lang) => ({
-              id: `lang-${lang}`,
-              label: t("Перейти на язык {lang}", { lang }),
-              run: () => void openProject(project.game_root, lang),
-            })),
             {
               id: "folder",
               label: t("Открыть папку"),
-              separated: langs.length > 0,
               run: () => void openInExplorer(project.game_root),
             },
             { id: "refresh", label: t("Обновить из игры"), run: () => void refreshFromGame() },
@@ -227,17 +237,11 @@ function ActiveProject() {
           ]}
         />
       </div>
+      <ProjectLanguage project={project} />
       {open && editor && <ProjectFiles />}
       {open && !editor && (
         <div role="group" aria-label={t("Чаты {name}", { name: project.name })}>
-          {main.map((s) => (
-            <div key={s.id}>
-              <ChatItem session={s} canDelete={main.length > 1} />
-              {(children.get(s.id) ?? []).map((ch) => (
-                <SubagentItem key={ch.id} session={ch} />
-              ))}
-            </div>
-          ))}
+          {current.map(chat)}
           <button
             type="button"
             className="chat-item"
@@ -251,9 +255,102 @@ function ActiveProject() {
             <IconPlus size={11} />
             <span>{t("Новый чат")}</span>
           </button>
+          {finished.length > 0 && (
+            <button
+              type="button"
+              className="done-toggle"
+              aria-expanded={showFinished}
+              title={showFinished ? t("Скрыть завершённые") : t("Показать завершённые")}
+              onClick={() => setShowFinished((v) => !v)}
+              data-testid="finished-toggle"
+            >
+              <IconChevronDown size={11} />
+              {t("Завершённые")}
+              <small>{finished.length}</small>
+            </button>
+          )}
+          {showFinished && finished.map(chat)}
         </div>
       )}
     </section>
+  );
+}
+
+/** Язык перевода: меню со всеми переводами игры, новым языком и языком оригинала. */
+function ProjectLanguage({ project }: { project: RetrProjectState }) {
+  const openProject = useRetrStore((s) => s.openProject);
+  const addLanguage = useRetrStore((s) => s.addLanguage);
+  const setSourceLang = useRetrStore((s) => s.setSourceLang);
+  const [known, setKnown] = useState<LanguageProgress[]>([]);
+  const [pickSource, setPickSource] = useState(false);
+  const { game_root, target_lang, overview } = project;
+  const own = percent(overview.progress);
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  // Папки текущего языка ещё может не быть на диске, но в меню он нужен.
+  const langs = project.available_langs.some((l) => same(l, target_lang))
+    ? project.available_langs
+    : [target_lang, ...project.available_langs];
+  const ready = (lang: string) =>
+    same(lang, target_lang)
+      ? own
+      : percent(known.find((k) => same(k.lang, lang))?.progress ?? undefined);
+
+  return (
+    <div className="project-lang">
+      <ActionMenu
+        label={t("Языки проекта")}
+        testId="project-lang"
+        trigger={
+          <>
+            {folderTitle(target_lang)}
+            <IconChevronDown size={12} />
+            {own !== null && <small>{own}%</small>}
+          </>
+        }
+        onOpen={() => {
+          setPickSource(false);
+          api.retrLanguageProgress(game_root).then(setKnown, () => setKnown([]));
+        }}
+        items={[
+          ...langs.map((lang) => {
+            const pct = ready(lang);
+            return {
+              id: lang,
+              label: folderTitle(lang),
+              icon: <i className={`state-mark ${same(lang, target_lang) ? "is-approved" : ""}`} />,
+              note: pct === null ? undefined : `${pct}%`,
+              run: () => {
+                if (!same(lang, target_lang)) void openProject(game_root, lang);
+              },
+            };
+          }),
+          {
+            id: "add",
+            label: t("Добавить язык"),
+            separated: true,
+            run: () => void addLanguage(),
+          },
+          {
+            id: "source",
+            label: t("Оригинал"),
+            note: sourceTitle(overview.source_lang),
+            run: () => setPickSource(true),
+          },
+        ]}
+      />
+      <ProgressBar progress={overview.progress} />
+      {pickSource && (
+        <LanguageList
+          kind="source"
+          value={overview.source_lang}
+          onPick={(code) => {
+            setPickSource(false);
+            void setSourceLang(code);
+          }}
+          onClose={() => setPickSource(false)}
+        />
+      )}
+    </div>
   );
 }
 
@@ -315,76 +412,150 @@ function ChatMark({ running }: { running: boolean }) {
   );
 }
 
-function ChatItem({ session, canDelete }: { session: ChatSessionRow; canDelete: boolean }) {
+function ChatItem({ session }: { session: ChatSessionRow }) {
   const selectSession = useRetrStore((s) => s.selectSession);
   const renameSession = useRetrStore((s) => s.renameSession);
-  const deleteSession = useRetrStore((s) => s.deleteSession);
+  const finishSession = useRetrStore((s) => s.finishSession);
+  const resumeSession = useRetrStore((s) => s.resumeSession);
+  const askDeleteSession = useRetrStore((s) => s.askDeleteSession);
   const { selected, running } = useChatState(session);
   const [draft, setDraft] = useState<string | null>(null);
+  const title = chatTitle(session.title);
+  const finished = Boolean(session.finished_at);
 
   const commit = () => {
-    const title = draft?.trim();
+    const next = draft?.trim();
     setDraft(null);
-    if (title && title !== chatTitle(session.title)) void renameSession(session.id, title);
+    if (next && next !== title) void renameSession(session.id, next);
   };
+
+  const mark = finished ? (
+    <span className="done-mark">
+      <IconCheck size={13} />
+    </span>
+  ) : (
+    <ChatMark running={running} />
+  );
 
   if (draft !== null) {
     return (
-      <div className="chat-item">
-        <ChatMark running={running} />
-        <input
-          autoFocus
-          aria-label={t("Название чата")}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onFocus={(e) => e.target.select()}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commit();
-            if (e.key === "Escape") setDraft(null);
-          }}
-          data-testid={`rename-session-input-${session.id}`}
-        />
+      <div className="chat-row">
+        <div className="chat-item">
+          {mark}
+          <input
+            autoFocus
+            aria-label={t("Название чата")}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commit();
+              if (e.key === "Escape") setDraft(null);
+            }}
+            data-testid={`rename-session-input-${session.id}`}
+          />
+          <small className="is-wide">{t("Enter, чтобы сохранить")}</small>
+        </div>
       </div>
     );
   }
 
+  const finishTitle = running
+    ? t("Сначала дождитесь агента или остановите его")
+    : t("Завершить чат");
   return (
-    <div className="chat-row">
+    <div className={`chat-row ${finished ? "is-done" : ""}`}>
       <button
         type="button"
         className="chat-item"
         aria-current={selected || undefined}
-        title={chatTitle(session.title)}
+        title={title}
         onClick={() => void selectSession(session.id)}
-        onDoubleClick={() => setDraft(chatTitle(session.title))}
+        onDoubleClick={() => setDraft(title)}
         data-testid={`sidebar-session-${session.id}`}
       >
-        <ChatMark running={running} />
-        <span key={session.title}>{chatTitle(session.title)}</span>
+        {mark}
+        <span key={session.title}>{title}</span>
+        <small className={running ? "is-accent" : ""}>
+          {running ? t("работает") : formatWhen(session.updated_at)}
+        </small>
       </button>
-      <ActionMenu
-        label={t("Действия с чатом {title}", { title: chatTitle(session.title) })}
-        testId={`session-menu-${session.id}`}
-        items={[
-          {
-            id: "rename",
-            label: t("Переименовать"),
-            run: () => setDraft(chatTitle(session.title)),
-          },
-          ...(canDelete
-            ? [
-                {
-                  id: "delete",
-                  label: t("Удалить чат"),
-                  danger: true,
-                  run: () => void deleteSession(session.id),
-                },
-              ]
-            : []),
-        ]}
-      />
+      <span className="chat-actions">
+        <ChatAction
+          title={t("Переименовать")}
+          of={title}
+          testId={`session-rename-${session.id}`}
+          run={() => setDraft(title)}
+        >
+          <IconPencil size={14} />
+        </ChatAction>
+        {finished ? (
+          <ChatAction
+            title={t("Возобновить чат")}
+            of={title}
+            testId={`session-resume-${session.id}`}
+            run={async () => {
+              if (await resumeSession(session.id)) await selectSession(session.id);
+            }}
+          >
+            <IconResume size={15} />
+          </ChatAction>
+        ) : (
+          <ChatAction
+            title={finishTitle}
+            of={title}
+            disabled={running}
+            testId={`session-finish-${session.id}`}
+            run={() => void finishSession(session.id)}
+          >
+            <IconCheck size={14} />
+          </ChatAction>
+        )}
+        <ChatAction
+          title={t("Удалить чат")}
+          of={title}
+          danger
+          testId={`session-delete-${session.id}`}
+          run={() => void askDeleteSession(session.id)}
+        >
+          <IconTrash size={14} />
+        </ChatAction>
+      </span>
     </div>
+  );
+}
+
+function ChatAction({
+  title,
+  of,
+  danger,
+  disabled,
+  testId,
+  run,
+  children,
+}: {
+  title: string;
+  /** Название чата, чтобы в программе чтения кнопки соседних чатов различались. */
+  of: string;
+  danger?: boolean;
+  disabled?: boolean;
+  testId: string;
+  run: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={danger ? "is-danger" : undefined}
+      title={title}
+      aria-label={`${title}: ${of}`}
+      disabled={disabled}
+      onClick={run}
+      data-testid={testId}
+    >
+      {children}
+    </button>
   );
 }
 

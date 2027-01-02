@@ -798,3 +798,29 @@
   min-height: 42px;
   padding-block: 6px;
 }
+
+/* ── Карточка подготовки ── */
+
+.home-card .field-pair {
+  margin-top: 16px;
+}
+
+.home-card .field-pair .field {
+  margin-top: 0;
+}
+
+.home p.prepare-note {
+  margin-top: 14px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.found-langs {
+  margin: 14px 0 22px;
+  border-top: 1px solid var(--outline);
+}
+
+.home-card h3 {
+  margin: 0;
+  font: 600 15px/20px var(--font-sans);
+}

@@ -12,14 +12,11 @@ import { setPendingUpdateForTest, useUpdateStore } from "./updates";
 const defaultSettings: Settings = {
   schema_version: 4,
   mode_selection_method: "auto",
-  default_source_language: "en",
-  default_target_language: "ru",
   default_tl_language: "russian",
   default_provider: null,
   default_model: "",
   default_reasoning: "auto",
   openai_base_url: null,
-  use_detected_target_lang: true,
   auto_export_on_merge: false,
   context_lines: 15,
   request_delay_ms: 1000,
@@ -789,11 +786,10 @@ describe("ReTR", () => {
     ]);
 
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("session-menu-1")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("session-rename-1")).toBeInTheDocument());
 
     // 1. Rename session inline
-    fireEvent.click(screen.getByTestId("session-menu-1"));
-    fireEvent.click(screen.getByTestId("session-menu-1-rename"));
+    fireEvent.click(screen.getByTestId("session-rename-1"));
     const renameInput = screen.getByTestId("rename-session-input-1") as HTMLInputElement;
     fireEvent.change(renameInput, { target: { value: "Перевод UI" } });
     fireEvent.keyDown(renameInput, { key: "Enter" });
@@ -1603,7 +1599,11 @@ describe("ReTR", () => {
         },
       }),
     );
-    fireEvent.change(screen.getByLabelText("Папка языка"), { target: { value: "ukrai/nian" } });
+    fireEvent.click(screen.getByTestId("prepare-target"));
+    const search = screen.getByTestId("lang-search");
+    fireEvent.change(search, { target: { value: "украин" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.getByTestId("prepare-prompt")).toHaveTextContent("game/tl/ukrainian");
     fireEvent.submit(screen.getByTestId("prepare-prompt"));
     await waitFor(() =>
       expect(apiMocks.retrPrepareProject).toHaveBeenCalledWith(

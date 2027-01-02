@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use retr_agent::harness::{resolve_harness_binary, resolve_harness_model_context_limit};
 use retr_agent::inbox::{Inbox, QueuedMessage};
-use retr_agent::prompts::build_bible_prompt;
+use retr_agent::prompts::{build_bible_prompt, language_direction};
 use retr_agent::titles::{is_default_title, title_by_api, title_by_harness};
 use retr_agent::{
     check_harness_auth, delete_cli_session, delete_harness_profile_dir, detect_harnesses,
@@ -1261,6 +1261,34 @@ pub async fn retr_rename_session(
     Ok(proj.db.rename_chat_session(session_id, &title)?)
 }
 
+/// Завершает чат (`finished`) или возобновляет его. Работающий чат завершить нельзя.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retr_finish_session(
+    state: State<'_, AppState>,
+    session_id: i64,
+    finished: bool,
+    expected_project_key: Option<String>,
+) -> Result<ChatSessionRow, AppError> {
+    let guard = lock(&state.retr);
+    let proj = guard
+        .as_ref()
+        .ok_or_else(|| AppError::NotFound("no active ReTR project".into()))?;
+    ensure_expected_project(proj, expected_project_key.as_deref())?;
+    if finished {
+        for id in proj.db.chat_session_tree(session_id)? {
+            let key = (db_scope_key(&proj.db_path), id);
+            if state.chat_turns.finished(&key).is_some()
+                || proj.db.get_chat_session(id)?.status == "running"
+            {
+                return Err(AppError::Validation(
+                    "в этом чате ещё работает агент: дождитесь его или остановите".into(),
+                ));
+            }
+        }
+    }
+    Ok(proj.db.set_chat_session_finished(session_id, finished)?)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retr_delete_session(
     state: State<'_, AppState>,
@@ -2460,7 +2488,7 @@ pub async fn retr_agent_build_bible<R: Runtime>(
     expected_project_key: Option<String>,
 ) -> Result<(), AppError> {
     let ctx = active_project_context(&state, expected_project_key.as_deref())?;
-    let prompt = build_bible_prompt(&ctx.target_lang);
+    let prompt = build_bible_prompt(&language_direction(&ProjectDb::open(&ctx.db_path)?));
     if let Some(profile) =
         resolve_harness_profile(&state, harness_id.as_deref(), endpoint_id.as_deref())
     {

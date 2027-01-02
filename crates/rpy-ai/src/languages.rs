@@ -1,14 +1,7 @@
 //! Статическая таблица языков перевода (без сетевых запросов).
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Language {
-    pub code: String,
-    pub name_en: String,
-    pub name_ru: String,
-}
-
+/// Код, английское и русское название. Та же таблица есть в `frontend/src/utils/languages.ts`,
+/// их совпадение проверяет тест интерфейса.
 pub const LANGUAGES: &[(&str, &str, &str)] = &[
     ("af", "Afrikaans", "Африкаанс"),
     ("sq", "Albanian", "Албанский"),
@@ -121,15 +114,53 @@ pub const LANGUAGES: &[(&str, &str, &str)] = &[
     ("zu", "Zulu", "Зулу"),
 ];
 
-pub fn languages() -> Vec<Language> {
+type Row = (&'static str, &'static str, &'static str);
+
+/// Имя папки в `game/tl/`: английское название, как принято в играх на Ren'Py.
+pub fn folder_name(code: &str, name_en: &str) -> String {
+    match code {
+        "zh-CN" => "schinese".into(),
+        "zh-TW" => "tchinese".into(),
+        "my" => "burmese".into(),
+        "ny" => "chichewa".into(),
+        _ => name_en
+            .split(" (")
+            .next()
+            .unwrap_or(name_en)
+            .to_lowercase()
+            .replace(' ', "_"),
+    }
+}
+
+pub fn by_code(code: &str) -> Option<&'static Row> {
     LANGUAGES
         .iter()
-        .map(|(code, name_en, name_ru)| Language {
-            code: (*code).to_string(),
-            name_en: (*name_en).to_string(),
-            name_ru: (*name_ru).to_string(),
+        .find(|(c, _, _)| c.eq_ignore_ascii_case(code))
+}
+
+/// Язык папки `game/tl/<folder>`. Авторы называют их и словом, и кодом: `russian`, `ru`, `pt_br`.
+pub fn by_folder(folder: &str) -> Option<&'static Row> {
+    let name = folder.trim().to_lowercase().replace('-', "_");
+    LANGUAGES
+        .iter()
+        .find(|(code, en, _)| folder_name(code, en) == name)
+        .or_else(|| {
+            LANGUAGES
+                .iter()
+                .find(|(code, _, _)| code.to_lowercase().replace('-', "_") == name)
         })
-        .collect()
+}
+
+/// Примет ли Ren'Py такое имя в `translate <имя> …`. Сам он допускает и буквы вне ASCII,
+/// но в именах папок они ненадёжны. `None` означает язык оригинала.
+pub fn is_valid_folder(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && name.len() <= 64
+        && !name.eq_ignore_ascii_case("none")
 }
 
 #[cfg(test)]
@@ -137,15 +168,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn languages_table_contains_core_entries() {
-        let langs = languages();
-        assert!(langs.len() >= 100);
-        assert!(langs
-            .iter()
-            .any(|l| l.code == "en" && l.name_en == "English"));
-        assert!(langs
-            .iter()
-            .any(|l| l.code == "ru" && l.name_ru == "Русский"));
-        assert!(langs.iter().any(|l| l.code == "ja"));
+    fn every_language_has_its_own_valid_folder() {
+        let mut seen = std::collections::HashSet::new();
+        for (code, en, _) in LANGUAGES {
+            let folder = folder_name(code, en);
+            assert!(is_valid_folder(&folder), "{folder}");
+            assert_eq!(by_folder(&folder).map(|l| l.0), Some(*code), "{folder}");
+            assert!(seen.insert(folder));
+        }
+        assert!(seen.contains("russian") && seen.contains("haitian_creole"));
+    }
+
+    #[test]
+    fn folders_named_by_code_are_recognised() {
+        assert_eq!(by_folder("RU").map(|l| l.1), Some("Russian"));
+        assert_eq!(by_folder("zh_cn").map(|l| l.0), Some("zh-CN"));
+        assert_eq!(by_folder("pirate"), None);
+    }
+
+    #[test]
+    fn rejects_names_that_break_the_game() {
+        for bad in ["zh-CN", "2x", "", "рус", "a b", "../x", "None"] {
+            assert!(!is_valid_folder(bad), "{bad}");
+        }
     }
 }
