@@ -66,6 +66,13 @@ tauri-plugin-updater = "2"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# Полная отладочная информация заметно замедляет сборку. Номера строк в панике остаются.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 panic = "abort"
 codegen-units = 1
