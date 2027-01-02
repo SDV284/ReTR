@@ -1,7 +1,8 @@
+import { t } from "../i18n";
+
 /** Human-friendly localization for transport/probe errors while keeping raw detail in `title`. */
-export function localizeProbeError(raw: string, lang: "ru" | "en"): string {
+export function localizeProbeError(raw: string): string {
   const lower = raw.toLowerCase();
-  const ru = lang === "ru";
   if (
     lower.includes("builder error") ||
     lower.includes("relative url") ||
@@ -9,14 +10,12 @@ export function localizeProbeError(raw: string, lang: "ru" | "en"): string {
     lower.includes("invalid request url") ||
     lower.includes("invalid parameter")
   ) {
-    return ru
-      ? "Некорректный адрес или параметры запроса. Проверьте URL (например, http://127.0.0.1:11434/v1)."
-      : "Invalid request URL or parameters. Check the URL (for example, http://127.0.0.1:11434/v1).";
+    return t(
+      "Некорректный адрес или параметры запроса. Проверьте URL (например, http://127.0.0.1:11434/v1).",
+    );
   }
   if (lower.includes("timed out") || lower.includes("timeout")) {
-    return ru
-      ? "Сервер не ответил вовремя. Проверьте, что он запущен и доступен."
-      : "The server did not respond in time. Make sure it is running and reachable.";
+    return t("Сервер не ответил вовремя. Проверьте, что он запущен и доступен.");
   }
   if (
     lower.includes("failed to connect") ||
@@ -25,9 +24,7 @@ export function localizeProbeError(raw: string, lang: "ru" | "en"): string {
     lower.includes("connect error") ||
     lower.includes("dns error")
   ) {
-    return ru
-      ? "Не удалось подключиться к серверу. Проверьте адрес и доступность сети."
-      : "Could not connect to the server. Check the address and network availability.";
+    return t("Не удалось подключиться к серверу. Проверьте адрес и доступность сети.");
   }
   if (
     lower.includes("http 401") ||
@@ -35,19 +32,13 @@ export function localizeProbeError(raw: string, lang: "ru" | "en"): string {
     lower.includes("authentication") ||
     lower.includes("api key")
   ) {
-    return ru
-      ? "Сервер отклонил ключ доступа. Проверьте API-ключ."
-      : "The server rejected the API key. Check your credentials.";
+    return t("Сервер отклонил ключ доступа. Проверьте API-ключ.");
   }
   if (lower.includes("http 404") || lower.includes("model not found")) {
-    return ru
-      ? "Эндпоинт или модель не найдены. Проверьте URL и название модели."
-      : "Endpoint or model not found. Check the URL and model name.";
+    return t("Эндпоинт или модель не найдены. Проверьте URL и название модели.");
   }
   if (lower.includes("http 429") || lower.includes("rate limit")) {
-    return ru
-      ? "Превышен лимит запросов. Попробуйте позже."
-      : "Rate limit exceeded. Try again later.";
+    return t("Превышен лимит запросов. Попробуйте позже.");
   }
   return raw;
 }

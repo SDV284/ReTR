@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { type QueuedMessage, useRetrStore } from "../../store/retr";
 import { IconClose } from "../common/Icons";
 
@@ -11,11 +12,11 @@ function reason(
   step?: string,
 ): string {
   if (!streaming) {
-    const what = queued.length > 1 ? "сообщения не отправлены" : "сообщение не отправлено";
-    return failed ? what[0].toUpperCase() + what.slice(1) : `Агент остановлен, ${what}`;
+    const what = queued.length > 1 ? t("сообщения не отправлены") : t("сообщение не отправлено");
+    return failed ? what[0].toUpperCase() + what.slice(1) : t("Агент остановлен, {what}", { what });
   }
-  if (step === "spawn_subagent") return "Агент увидит, когда субагент закончит";
-  return "Агент увидит на следующем шаге";
+  if (step === "spawn_subagent") return t("Агент увидит, когда субагент закончит");
+  return t("Агент увидит на следующем шаге");
 }
 
 /** Сообщения, отправленные во время работы: стоят над полем ввода, пока агент их не прочитал. */
@@ -62,7 +63,7 @@ export function QueuedMessages({ onReturn }: { onReturn: (text: string) => void 
                   onClick={() => void sendQueued(sessionId)}
                   data-testid="agent-queue-send"
                 >
-                  {streaming ? "Прервать и отправить" : "Отправить"}
+                  {streaming ? t("Прервать и отправить") : t("Отправить")}
                 </button>
               )}
               <button
@@ -71,8 +72,8 @@ export function QueuedMessages({ onReturn }: { onReturn: (text: string) => void 
                 onClick={async () => {
                   if (await unqueue(sessionId, m.id)) onReturn(m.text);
                 }}
-                title="Не отправлять, вернуть в поле"
-                aria-label="Не отправлять"
+                title={t("Не отправлять, вернуть в поле")}
+                aria-label={t("Не отправлять")}
               >
                 <IconClose size={13} />
               </button>

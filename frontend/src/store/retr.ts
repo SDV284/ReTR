@@ -1,7 +1,7 @@
 import { create } from "zustand";
+import { plural, t } from "../i18n";
+import { tb } from "../i18n/backend";
 import { api, IpcError } from "../api/ipc";
-import i18n from "../i18n";
-import { formatSyncDone } from "../utils/format";
 import { setActiveProjectKeyForIpc } from "../api/projectScope";
 import type {
   AgentEvent,
@@ -67,14 +67,7 @@ export type AgentTool = "bible" | "map" | "subagents" | "issues";
 export type EditorTool = "bible" | "chat" | "issues" | "history";
 
 export type FilterPreset =
-  | "all"
-  | "untranslated"
-  | "draft"
-  | "approved"
-  | "staged"
-  | "conflicts"
-  | "qa"
-  | "bookmarked";
+  "all" | "untranslated" | "draft" | "approved" | "staged" | "conflicts" | "qa" | "bookmarked";
 
 export interface PreparingState {
   jobId: number;
@@ -163,7 +156,13 @@ function withSent(loaded: ChatMessageRow[], shown: ChatMessageRow[]): ChatMessag
 }
 
 /** Под этим названием чат ждёт, пока ему придумают своё (см. `titles.rs`). */
+/** Так пустой чат называется в базе. Показывать через `chatTitle`. */
 const NEW_CHAT = "Новый чат";
+
+/** Название чата для показа: пока своего нет, стандартное на языке окна. */
+export function chatTitle(title: string): string {
+  return [NEW_CHAT, "Новая сессия", "Основная сессия"].includes(title) ? t("Новый чат") : title;
+}
 
 /** Сколько список моделей CLI считается свежим. */
 const MODELS_FRESH_MS = 10 * 60_000;
@@ -250,7 +249,10 @@ export function formatEntryContextLabel(
   files?: ReadonlyArray<{ id: number; rel_tl_path: string }> | null,
 ): string {
   const file = files?.find((f) => f.id === entry.file_id)?.rel_tl_path;
-  return `${file ? `${file}, ` : ""}реплика ${entry.order_index + 1}`;
+  return t("{rest}реплика {order_index}", {
+    rest: file ? `${file}, ` : "",
+    order_index: entry.order_index + 1,
+  });
 }
 
 export function entryToAttachment(
@@ -271,9 +273,7 @@ const inFlightDraftCommits = new Map<string, Promise<boolean>>();
 let lastSyncedUnsavedDrafts = -1;
 let lastSyncedPendingSaves = -1;
 
-export function countDirtyManualDrafts(
-  state: Pick<RetrState, "drafts" | "entries">,
-): number {
+export function countDirtyManualDrafts(state: Pick<RetrState, "drafts" | "entries">): number {
   const entryMap = new Map(state.entries.map((e) => [e.id, e]));
   let count = 0;
   for (const [idStr, text] of Object.entries(state.drafts)) {
@@ -308,16 +308,20 @@ function formatSkippedEntriesSummary(skipped: ExportSkippedEntry[]): string {
     .map(
       (item) =>
         `${item.rel_tl_path} #${item.order_index + 1}${item.tl_id ? ` (${item.tl_id})` : ""} (${
-          item.reason === "ambiguous" ? "неоднозначное совпадение" : "не найдено в файле"
+          item.reason === "ambiguous" ? t("неоднозначное совпадение") : t("не найдено в файле")
         })`,
     )
     .join("; ");
-  const more = skipped.length > 3 ? ` и ещё ${skipped.length - 3}` : "";
-  return `Не записано реплик: ${skipped.length} (${preview}${more}). Их перевод сохранён в проекте.`;
+  const more = skipped.length > 3 ? t(" и ещё {skipped}", { skipped: skipped.length - 3 }) : "";
+  return t("Не записано реплик: {skipped} ({preview}{more}). Их перевод сохранён в проекте.", {
+    skipped: skipped.length,
+    preview,
+    more,
+  });
 }
 
 function previewPaths(paths: string[]): string {
-  const more = paths.length > 3 ? ` и ещё ${paths.length - 3}` : "";
+  const more = paths.length > 3 ? t(" и ещё {paths}", { paths: paths.length - 3 }) : "";
   return `${paths.slice(0, 3).join(", ")}${more}`;
 }
 
@@ -326,18 +330,30 @@ function formatFailedFilesSummary(failed: ExportFailedFile[]): string {
   const pathsOf = (reason: ExportFailedFile["reason"]) =>
     failed.filter((f) => f.reason === reason).map((f) => f.rel_tl_path);
   const external = pathsOf("external_modified");
-  if (external.length > 0) parts.push(`изменены вне ReTR: ${previewPaths(external)}`);
+  if (external.length > 0)
+    parts.push(t("изменены вне ReTR: {previewPaths}", { previewPaths: previewPaths(external) }));
   const encoding = pathsOf("invalid_encoding");
-  if (encoding.length > 0) parts.push(`не в UTF-8: ${previewPaths(encoding)}`);
+  if (encoding.length > 0)
+    parts.push(t("не в UTF-8: {previewPaths}", { previewPaths: previewPaths(encoding) }));
   const other = failed.filter((f) => f.reason === "other");
   if (other.length > 0) {
-    parts.push(`ошибка записи: ${previewPaths(other.map((f) => `${f.rel_tl_path} (${f.message})`))}`);
+    parts.push(
+      t("ошибка записи: {previewPaths}", {
+        previewPaths: previewPaths(other.map((f) => `${f.rel_tl_path} (${tb(f.message)})`)),
+      }),
+    );
   }
-  return `Не записано файлов: ${failed.length} (${parts.join("; ")}).`;
+  return t("Не записано файлов: {failed} ({join}).", {
+    failed: failed.length,
+    join: parts.join("; "),
+  });
 }
 
 function formatEncodingErrors(paths: string[]): string {
-  return `Файлы не в UTF-8 пропущены при импорте (${paths.length}): ${previewPaths(paths)}. Пересохраните их в UTF-8 и нажмите «Обновить из игры».`;
+  return t(
+    "Файлы не в UTF-8 пропущены при импорте ({paths}): {previewPaths}. Пересохраните их в UTF-8 и нажмите «Обновить из игры».",
+    { paths: paths.length, previewPaths: previewPaths(paths) },
+  );
 }
 
 function errMsg(e: unknown): string {
@@ -524,7 +540,11 @@ interface RetrState {
   inspectFolderForOpen: (gameRoot: string) => Promise<void>;
   dismissPreparePrompt: () => void;
   openProject: (gameRoot: string, targetLang?: string | null) => Promise<boolean>;
-  prepareProject: (gameRoot: string, targetLang?: string | null, force?: boolean) => Promise<boolean>;
+  prepareProject: (
+    gameRoot: string,
+    targetLang?: string | null,
+    force?: boolean,
+  ) => Promise<boolean>;
   /** Перечитывает открытый проект: новые строки игры и внешние изменения в `game/tl/`. */
   refreshFromGame: () => Promise<boolean>;
   cancelPrepare: () => Promise<void>;
@@ -827,8 +847,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
 
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-  setAgentTool: (tool) =>
-    set(tool ? { agentTool: tool, toolsHidden: false } : { agentTool: null }),
+  setAgentTool: (tool) => set(tool ? { agentTool: tool, toolsHidden: false } : { agentTool: null }),
   setEditorTool: (tool) =>
     set(tool ? { editorTool: tool, toolsHidden: false } : { editorTool: null }),
   toggleTools: () => set((s) => ({ toolsHidden: !s.toolsHidden })),
@@ -962,8 +981,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         set({
           ...showHome,
           homeError: {
-            title: "Это не игра на Ren’Py",
-            detail: `В папке ${gameRoot} нет папки game.`,
+            title: t("Это не игра на Ren’Py"),
+            detail: t("В папке {gameRoot} нет папки game.", { gameRoot }),
           },
         });
       } else {
@@ -971,7 +990,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         set({ ...showHome, preparePrompt: detected });
       }
     } catch (e) {
-      set({ ...showHome, homeError: { title: "Папка не открылась", detail: errMsg(e) } });
+      set({ ...showHome, homeError: { title: t("Папка не открылась"), detail: errMsg(e) } });
     }
   },
 
@@ -985,17 +1004,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     if (get().bibleDrawerOpen && !(await get().leaveBible())) return false;
     // Перед переключением проекта/языка фиксируем несохранённые черновики и ждём активные записи
     // в текущий проект, чтобы данные не потерялись и не попали в чужую БД (R1).
-    if (
-      get().project &&
-      (countDirtyManualDrafts(get()) > 0 || get().pendingDraftSavesCount > 0)
-    ) {
+    if (get().project && (countDirtyManualDrafts(get()) > 0 || get().pendingDraftSavesCount > 0)) {
       const flushed = await get().flushAllDrafts();
       if (!flushed) {
         useUiStore
           .getState()
           .pushToast(
             "warning",
-            "Не удалось сохранить черновики текущего проекта — переключение отменено, чтобы не потерять правки.",
+            t(
+              "Не удалось сохранить черновики текущего проекта — переключение отменено, чтобы не потерять правки.",
+            ),
           );
         return false;
       }
@@ -1050,7 +1068,15 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         activityFeed: [
           mkActivity(
             "system",
-            `Открыт проект «${state.name}» (tl/${state.target_lang}): ${state.overview.files_count} файлов, ${state.overview.total_entries} строк.`,
+            t(
+              "Открыт проект «{name}» (tl/{target_lang}): {files_count} файлов, {total_entries} строк.",
+              {
+                name: state.name,
+                target_lang: state.target_lang,
+                files_count: state.overview.files_count,
+                total_entries: state.overview.total_entries,
+              },
+            ),
             ["project_overview"],
           ),
         ],
@@ -1127,7 +1153,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     ) {
       useUiStore
         .getState()
-        .pushToast("warning", "Дождитесь окончания работы агента и повторите обновление.");
+        .pushToast("warning", t("Дождитесь окончания работы агента и повторите обновление."));
       return false;
     }
     // Сначала записываем свои правки: иначе файл с новыми строками игры станет конфликтом.
@@ -1155,9 +1181,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     try {
       const cancelled = await api.retrCancelJob(cur.jobId);
       if (!cancelled) {
-        useUiStore.getState().pushToast("warning", "Задача подготовки уже завершена");
+        useUiStore.getState().pushToast("warning", t("Задача подготовки уже завершена"));
       } else {
-        set((s) => (s.preparing ? { preparing: { ...s.preparing, message: "Отмена…" } } : {}));
+        set((s) => (s.preparing ? { preparing: { ...s.preparing, message: t("Отмена…") } } : {}));
       }
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1255,11 +1281,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       const rows = q
         ? await api.retrSearchEntries(q, 300)
         : await api.retrQueryEntries(
-            buildEntryFilter(
-              targetScope.fileId,
-              targetScope.sceneLabel,
-              targetScope.filterPreset,
-            ),
+            buildEntryFilter(targetScope.fileId, targetScope.sceneLabel, targetScope.filterPreset),
           );
       if (reqId !== entriesReqSeq) return;
       const latest = get();
@@ -1559,7 +1581,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         project: s.project ? { ...s.project, overview } : null,
       }));
       await get().reloadEntries();
-      useUiStore.getState().pushToast("info", `Утверждено строк: ${entryIds.length}`);
+      useUiStore
+        .getState()
+        .pushToast("info", t("Утверждено строк: {entryIds}", { entryIds: entryIds.length }));
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
     }
@@ -1577,7 +1601,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ...s.activityFeed,
           mkActivity(
             "system",
-            `Добавлено предложений в буфер (staged): ${rep.outcomes.length} (QA ошибок: ${rep.error_count}, предупреждений: ${rep.warning_count}).`,
+            t(
+              "Добавлено предложений в буфер (staged): {outcomes} (QA ошибок: {error_count}, предупреждений: {warning_count}).",
+              {
+                outcomes: rep.outcomes.length,
+                error_count: rep.error_count,
+                warning_count: rep.warning_count,
+              },
+            ),
             ["stage_edits", "run_qa"],
           ),
         ],
@@ -1605,12 +1636,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             }
           : null,
       }));
-      await Promise.all([get().reloadEntries(), get().loadStagedPreview(), get().loadRecentProjects()]);
+      await Promise.all([
+        get().reloadEntries(),
+        get().loadStagedPreview(),
+        get().loadRecentProjects(),
+      ]);
       const checkpointId = res.report.checkpoint_id;
       useUiStore
         .getState()
-        .pushToast("info", markApproved ? "Реплика утверждена" : "Сохранено в черновик", {
-          label: "Отменить",
+        .pushToast("info", markApproved ? t("Реплика утверждена") : t("Сохранено в черновик"), {
+          label: t("Отменить"),
           brief: true,
           run: () => {
             if (checkpointId !== null) void get().rollbackCheckpoint(checkpointId);
@@ -1647,25 +1682,40 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ...s.activityFeed,
           mkActivity(
             "system",
-            `${approve ? "Утверждение" : "Приём в черновики"}: принято ${res.report.accepted_count}, пропущено конфликтов ${res.report.skipped_conflicts}, конкурирующих ${res.report.skipped_competing}, QA ${res.report.skipped_qa}.`,
+            t(
+              "{rest}: принято {accepted_count}, пропущено конфликтов {skipped_conflicts}, конкурирующих {skipped_competing}, QA {skipped_qa}.",
+              {
+                rest: approve ? t("Утверждение") : t("Приём в черновики"),
+                accepted_count: res.report.accepted_count,
+                skipped_conflicts: res.report.skipped_conflicts,
+                skipped_competing: res.report.skipped_competing,
+                skipped_qa: res.report.skipped_qa,
+              },
+            ),
             ["accept_scope"],
           ),
         ],
       }));
-      await Promise.all([get().reloadEntries(), get().loadStagedPreview(), get().loadRecentProjects()]);
+      await Promise.all([
+        get().reloadEntries(),
+        get().loadStagedPreview(),
+        get().loadRecentProjects(),
+      ]);
       const skippedTotal =
         res.report.skipped_conflicts + res.report.skipped_competing + res.report.skipped_qa;
-      const done = `${approve ? "Утверждено" : "Принято в черновики"}: ${res.report.accepted_count}`;
+      const done = `${approve ? t("Утверждено") : t("Принято в черновики")}: ${res.report.accepted_count}`;
       const checkpointId = res.report.checkpoint_id;
-      useUiStore
-        .getState()
-        .pushToast(
-          res.report.accepted_count > 0 ? "info" : "warning",
-          skippedTotal > 0 ? `${done}, пропущено: ${skippedTotal}` : done,
-          checkpointId !== null
-            ? { label: "Отменить", brief: true, run: () => void get().rollbackCheckpoint(checkpointId) }
-            : undefined,
-        );
+      useUiStore.getState().pushToast(
+        res.report.accepted_count > 0 ? "info" : "warning",
+        skippedTotal > 0 ? t("{done}, пропущено: {skippedTotal}", { done, skippedTotal }) : done,
+        checkpointId !== null
+          ? {
+              label: t("Отменить"),
+              brief: true,
+              run: () => void get().rollbackCheckpoint(checkpointId),
+            }
+          : undefined,
+      );
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1685,7 +1735,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       const count = await api.retrRejectScope(target);
       if (makeProjectKey(get().project) !== projKey) return false;
       await Promise.all([get().refreshProjectState(), get().reloadEntries()]);
-      useUiStore.getState().pushToast("info", `Отклонено предложений: ${count}`);
+      useUiStore.getState().pushToast("info", t("Отклонено предложений: {count}", { count }));
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1733,9 +1783,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           : null,
         activityFeed: [
           ...s.activityFeed,
-          mkActivity("system", `Откачен чекпоинт #${checkpointId}: восстановлено записей ${res.restored_count}.`, [
-            "rollback_checkpoint",
-          ]),
+          mkActivity(
+            "system",
+            t("Откачен чекпоинт #{checkpointId}: восстановлено записей {restored_count}.", {
+              checkpointId,
+              restored_count: res.restored_count,
+            }),
+            ["rollback_checkpoint"],
+          ),
         ],
       }));
       await Promise.all([
@@ -1748,17 +1803,20 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       if (selId !== null && makeProjectKey(get().project) === projKey) {
         await get().selectEntry(selId);
       }
-      useUiStore
-        .getState()
-        .pushToast("info", `Чекпоинт откачен (восстановлено: ${res.restored_count})`);
+      useUiStore.getState().pushToast(
+        "info",
+        t("Чекпоинт откачен (восстановлено: {restored_count})", {
+          restored_count: res.restored_count,
+        }),
+      );
       return true;
     } catch (e) {
       if (e instanceof IpcError && e.code === "E_CONFLICT") {
         useUiStore.getState().pushToast("warning", e.message);
         await useUiStore.getState().confirm({
-          title: "Откат остановлен: есть более свежие правки",
+          title: t("Откат остановлен: есть более свежие правки"),
           message: e.message,
-          buttons: [{ id: "keep", label: "Сохранить текущую редакцию", variant: "primary" }],
+          buttons: [{ id: "keep", label: t("Сохранить текущую редакцию"), variant: "primary" }],
         });
       } else {
         useUiStore.getState().pushToast("error", errMsg(e));
@@ -1788,7 +1846,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ? { ...s.project, overview: res.overview, checkpoints: res.checkpoints }
           : null,
       }));
-      useUiStore.getState().pushToast("info", "Правила стиля сохранены (создан чекпоинт)");
+      useUiStore.getState().pushToast("info", t("Правила стиля сохранены (создан чекпоинт)"));
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1816,7 +1874,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ? { ...s.project, overview: res.overview, checkpoints: res.checkpoints }
           : null,
       }));
-      useUiStore.getState().pushToast("info", `Персонаж ${card.tag} сохранён`);
+      useUiStore.getState().pushToast("info", t("Персонаж {tag} сохранён", { tag: card.tag }));
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1833,7 +1891,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ? { ...s.project, overview: res.overview, checkpoints: res.checkpoints }
           : null,
       }));
-      useUiStore.getState().pushToast("info", `Персонаж ${tag} удалён (можно откатить)`);
+      useUiStore.getState().pushToast("info", t("Персонаж {tag} удалён (можно откатить)", { tag }));
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1851,7 +1909,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           : null,
       }));
       await get().reloadEntries();
-      useUiStore.getState().pushToast("info", `Термин «${term.source_term}» сохранён, QA пересчитан`);
+      useUiStore
+        .getState()
+        .pushToast(
+          "info",
+          t("Термин «{source_term}» сохранён, QA пересчитан", { source_term: term.source_term }),
+        );
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1869,7 +1932,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           : null,
       }));
       await get().reloadEntries();
-      useUiStore.getState().pushToast("info", `Термин «${sourceTerm}» удалён`);
+      useUiStore.getState().pushToast("info", t("Термин «{sourceTerm}» удалён", { sourceTerm }));
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -1894,8 +1957,8 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         .pushToast(
           "info",
           batch.glossary.length > 0
-            ? "Библия сохранена, QA пересчитан"
-            : "Изменения Библии сохранены",
+            ? t("Библия сохранена, QA пересчитан")
+            : t("Изменения Библии сохранены"),
         );
       return true;
     } catch (e) {
@@ -1911,12 +1974,13 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         project: s.project ? { ...s.project, overview } : null,
       }));
       await Promise.all([get().reloadEntries(), get().loadQaEntries()]);
-      useUiStore
-        .getState()
-        .pushToast(
-          "info",
-          `QA пересчитан: ${overview.qa_error_count} ошибок, ${overview.qa_warning_count} предупреждений`,
-        );
+      useUiStore.getState().pushToast(
+        "info",
+        t("QA пересчитан: {qa_error_count} ошибок, {qa_warning_count} предупреждений", {
+          qa_error_count: overview.qa_error_count,
+          qa_warning_count: overview.qa_warning_count,
+        }),
+      );
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
     }
@@ -1927,22 +1991,24 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
   exportTlDetailed: async (forceOverwriteExternal = false): Promise<ExportTlOutcome> => {
     const projKey = makeProjectKey(get().project);
     if (!projKey) {
-      return { status: "error", message: "Сначала откройте проект." };
+      return { status: "error", message: t("Сначала откройте проект.") };
     }
     const flushed = await get().flushAllDrafts();
     if (!flushed) {
       return {
         status: "draft_error",
-        message: "Не удалось сохранить несохранённые правки в базу данных. Ввод сохранён в редакторе.",
+        message: t(
+          "Не удалось сохранить несохранённые правки в базу данных. Ввод сохранён в редакторе.",
+        ),
       };
     }
     if (makeProjectKey(get().project) !== projKey) {
-      return { status: "error", message: "Во время записи открыли другой проект." };
+      return { status: "error", message: t("Во время записи открыли другой проект.") };
     }
     try {
       const res = await api.retrExportTl(forceOverwriteExternal);
       if (makeProjectKey(get().project) !== projKey) {
-        return { status: "error", message: "Во время записи открыли другой проект." };
+        return { status: "error", message: t("Во время записи открыли другой проект.") };
       }
       const skipped = res.report.skipped_entries ?? [];
       const failed = res.report.failed_files ?? [];
@@ -1950,7 +2016,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       if (added > 0) {
         useUiStore
           .getState()
-          .pushToast("info", `Из файлов игры добавлены новые строки: ${added}.`);
+          .pushToast("info", t("Из файлов игры добавлены новые строки: {added}.", { added }));
         void get().refreshProjectState();
         void get().reloadEntries();
       }
@@ -1975,14 +2041,25 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           mkActivity(
             "system",
             problems
-              ? `${problems} Записано строк: ${res.report.entries_written}.`
-              : `Синхронизация в game/tl/ завершена: обновлено файлов ${res.report.files_exported}, записано строк ${res.report.entries_written}.`,
+              ? t("{problems} Записано строк: {entries_written}.", {
+                  problems,
+                  entries_written: res.report.entries_written,
+                })
+              : t(
+                  "Синхронизация в game/tl/ завершена: обновлено файлов {files_exported}, записано строк {entries_written}.",
+                  {
+                    files_exported: res.report.files_exported,
+                    entries_written: res.report.entries_written,
+                  },
+                ),
             ["export_tl"],
           ),
         ],
       }));
       if (failed.some((f) => f.reason === "external_modified")) {
-        const msg = `${problems} Проверьте внешние изменения или подтвердите перезапись.`;
+        const msg = t("{problems} Проверьте внешние изменения или подтвердите перезапись.", {
+          problems,
+        });
         useUiStore.getState().pushToast("warning", msg);
         return { status: "conflict", message: msg };
       }
@@ -1995,20 +2072,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         return { status: "skipped", message: problems, skippedEntries: skipped };
       }
       if (countDirtyManualDrafts(get()) > 0 || get().pendingDraftSavesCount > 0) {
-        const msg = "Во время записи появились новые правки. Запишите в игру ещё раз.";
+        const msg = t("Во время записи появились новые правки. Запишите в игру ещё раз.");
         useUiStore.getState().pushToast("warning", msg);
         return { status: "draft_error", message: msg };
       }
-      useUiStore
-        .getState()
-        .pushToast(
-          "info",
-          formatSyncDone(
-            res.report.files_exported,
-            res.report.entries_written,
-            i18n.language === "ru" ? "ru" : "en",
-          ),
-        );
+      useUiStore.getState().pushToast(
+        "info",
+        t("Записано в игру: {files}, {lines}", {
+          files: plural(res.report.files_exported, "файл|файла|файлов"),
+          lines: plural(res.report.entries_written, "строка|строки|строк"),
+        }),
+      );
       return {
         status: "ok",
         filesExported: res.report.files_exported,
@@ -2017,7 +2091,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     } catch (e) {
       if (e instanceof IpcError && e.code === "E_CONFLICT") {
         await get().refreshProjectState();
-        const msg = `${e.message}. Проверьте внешние изменения или подтвердите перезапись.`;
+        const msg = t("{message}. Проверьте внешние изменения или подтвердите перезапись.", {
+          message: e.message,
+        });
         useUiStore.getState().pushToast("warning", msg);
         return { status: "conflict", message: msg };
       }
@@ -2057,7 +2133,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             ...s.activityFeed,
             mkActivity(
               "system",
-              `QA-проверка завершена: ${ov.qa_error_count} ошибок, ${ov.qa_warning_count} предупреждений.`,
+              t(
+                "QA-проверка завершена: {qa_error_count} ошибок, {qa_warning_count} предупреждений.",
+                { qa_error_count: ov.qa_error_count, qa_warning_count: ov.qa_warning_count },
+              ),
               ["run_qa"],
             ),
           ],
@@ -2074,7 +2153,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       set((s) => ({
         activityFeed: [
           ...s.activityFeed,
-          mkActivity("system", "Открыл Библию перевода.", ["get_bible"]),
+          mkActivity("system", t("Открыл Библию перевода."), ["get_bible"]),
         ],
       }));
       return true;
@@ -2144,7 +2223,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
 
     if (payload.cancelled) {
       if (targetIsOpen) void refreshOpenProject();
-      useUiStore.getState().pushToast("warning", "Подготовка проекта отменена");
+      useUiStore.getState().pushToast("warning", t("Подготовка проекта отменена"));
       return;
     }
     const rep = payload.report;
@@ -2153,24 +2232,28 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       if (wasOnHome && !cur.returnToWork) {
         set({
           homeError: {
-            title: `Не удалось подготовить ${projectName}`,
-            detail: rep.error,
+            title: t("Не удалось подготовить {projectName}", { projectName }),
+            detail: tb(rep.error),
             retry: { gameRoot: cur.gameRoot, targetLang: cur.targetLang },
           },
         });
       } else {
-        useUiStore.getState().pushToast("error", rep.error);
+        useUiStore.getState().pushToast("error", tb(rep.error));
       }
       return;
     }
     const tlRep = rep as TlPrepReport | null;
     if (tlRep?.import_report?.conflicts && tlRep.import_report.conflicts.length > 0) {
-      useUiStore
-        .getState()
-        .pushToast(
-          "warning",
-          `При импорте обнаружены конфликты с локальными правками (${tlRep.import_report.conflicts.length}): ${tlRep.import_report.conflicts.slice(0, 3).join(", ")}. Локальные изменения сохранены.`,
-        );
+      useUiStore.getState().pushToast(
+        "warning",
+        t(
+          "При импорте обнаружены конфликты с локальными правками ({conflicts}): {join}. Локальные изменения сохранены.",
+          {
+            conflicts: tlRep.import_report.conflicts.length,
+            join: tlRep.import_report.conflicts.slice(0, 3).join(", "),
+          },
+        ),
+      );
     }
     const encodingErrors = tlRep?.import_report?.encoding_errors ?? [];
     if (encodingErrors.length > 0) {
@@ -2182,7 +2265,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         .getState()
         .pushToast(
           "warning",
-          `Строк больше нет в файлах игры: ${missingCount}. Их переводы сохранены в базе и отмечены «нет на диске».`,
+          t(
+            "Строк больше нет в файлах игры: {missingCount}. Их переводы сохранены в базе и отмечены «нет на диске».",
+            { missingCount },
+          ),
         );
     }
     const pushActivity = (text: string, tools: string[]) => {
@@ -2196,11 +2282,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       const errorCount = (tlRep.rpyc_errors ?? 0) + (tlRep.rpa_errors ?? 0);
       const details = tlRep.errors ?? [];
       if (errorCount > 0 || details.length > 0) {
-        const firstDetails = details.slice(0, 3).join("; ");
+        const firstDetails = details.slice(0, 3).map(tb).join("; ");
         errorSummary =
-          `Подготовка проекта «${projectName}» завершена с ошибками: ` +
-          `RPA ошибок ${tlRep.rpa_errors ?? 0}, RPYC ошибок ${tlRep.rpyc_errors ?? 0}` +
-          (firstDetails ? `. Детали: ${firstDetails}` : ".");
+          t("Подготовка проекта «{projectName}» завершена с ошибками: ", { projectName }) +
+          t("RPA ошибок {rpa_errors}, RPYC ошибок {rpyc_errors}", {
+            rpa_errors: tlRep.rpa_errors ?? 0,
+            rpyc_errors: tlRep.rpyc_errors ?? 0,
+          }) +
+          (firstDetails ? t(". Детали: {firstDetails}", { firstDetails }) : ".");
         useUiStore.getState().pushToast("error", errorSummary);
       }
     }
@@ -2212,17 +2301,25 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       openProjectReqSeq !== cur.baselineOpenSeq || currentKey !== cur.baselineProjectKey;
     const busyElsewhere = !wasOnHome && get().project !== null;
     if ((userSwitched || busyElsewhere) && currentKey !== targetKey) {
-      useUiStore
-        .getState()
-        .pushToast("info", `Проект «${projectName}» (tl/${cur.targetLang}) подготовлен.`, {
-          label: "Открыть",
+      useUiStore.getState().pushToast(
+        "info",
+        t("Проект «{projectName}» (tl/{targetLang}) подготовлен.", {
+          projectName,
+          targetLang: cur.targetLang,
+        }),
+        {
+          label: t("Открыть"),
           run: () => void get().openProject(cur.gameRoot, cur.targetLang),
-        });
+        },
+      );
       if (errorSummary) {
         pushActivity(errorSummary, ["retr-unrpyc --generate-tl", "import_tl_dir"]);
       }
       pushActivity(
-        `Проект «${projectName}» (tl/${cur.targetLang}) подготовлен в фоне.`,
+        t("Проект «{projectName}» (tl/{targetLang}) подготовлен в фоне.", {
+          projectName,
+          targetLang: cur.targetLang,
+        }),
         ["import_tl_dir"],
       );
       void get().loadRecentProjects();
@@ -2235,13 +2332,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         .pushToast(
           "info",
           added > 0
-            ? `Проект обновлён из файлов игры. Новых строк: ${added}.`
-            : "Проект обновлён из файлов игры.",
+            ? t("Проект обновлён из файлов игры. Новых строк: {added}.", { added })
+            : t("Проект обновлён из файлов игры."),
         );
     }
-    void (targetIsOpen
-      ? refreshOpenProject().then(() => true)
-      : get().openProject(cur.gameRoot, cur.targetLang)
+    void (
+      targetIsOpen
+        ? refreshOpenProject().then(() => true)
+        : get().openProject(cur.gameRoot, cur.targetLang)
     ).then((opened) => {
       if (!opened) return;
       if (errorSummary) {
@@ -2249,7 +2347,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       }
       if (tlRep) {
         pushActivity(
-          `Конвейер tl завершён за ${(tlRep.duration_ms / 1000).toFixed(1)} с: RPA ${tlRep.rpa_processed}, RPYC ${tlRep.rpyc_processed}, добавлено диалогов ${tlRep.dialogues_added}, строк ${tlRep.strings_added}, персонажей ${tlRep.import_report.characters_seeded}.`,
+          t(
+            "Конвейер tl завершён за {seconds} с: RPA {rpa_processed}, RPYC {rpyc_processed}, добавлено диалогов {dialogues_added}, строк {strings_added}, персонажей {characters_seeded}.",
+            {
+              seconds: (tlRep.duration_ms / 1000).toFixed(1),
+              rpa_processed: tlRep.rpa_processed,
+              rpyc_processed: tlRep.rpyc_processed,
+              dialogues_added: tlRep.dialogues_added,
+              strings_added: tlRep.strings_added,
+              characters_seeded: tlRep.import_report.characters_seeded,
+            },
+          ),
           ["extract_rpa", "retr-unrpyc --generate-tl", "import_tl_dir"],
         );
       }
@@ -2266,7 +2374,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       set((s) => ({
         endpoints: res.endpoints,
         activeEndpointId: res.active_endpoint_id,
-        selectedModel: s.activeHarnessId ? s.selectedModel : s.selectedModel || activeEp?.default_model || "",
+        selectedModel: s.activeHarnessId
+          ? s.selectedModel
+          : s.selectedModel || activeEp?.default_model || "",
         selectedReasoning: s.activeHarnessId
           ? s.selectedReasoning
           : (activeEp?.reasoning ?? s.selectedReasoning),
@@ -2275,7 +2385,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         !get().activeHarnessId &&
         activeEp &&
         canAutoFetchModels(activeEp) &&
-        !(get().endpointModels[activeEp.id]?.length) &&
+        !get().endpointModels[activeEp.id]?.length &&
         !get().endpointModelsLoading[activeEp.id]
       ) {
         void get().fetchEndpointModels(activeEp.id, { silent: true });
@@ -2295,7 +2405,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ? { selectedModel: endpoint.default_model, selectedReasoning: endpoint.reasoning }
           : {}),
       }));
-      useUiStore.getState().pushToast("info", `API Endpoint «${endpoint.name}» сохранён`);
+      useUiStore
+        .getState()
+        .pushToast("info", t("API Endpoint «{name}» сохранён", { name: endpoint.name }));
       const saved = res.endpoints.find((e) => e.id === endpoint.id);
       if (saved && canAutoFetchModels(saved)) {
         void get().fetchEndpointModels(saved.id, { silent: true });
@@ -2315,10 +2427,13 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         endpoints: res.endpoints,
         activeEndpointId: res.active_endpoint_id,
         ...(!s.activeHarnessId && s.activeEndpointId === id
-          ? { selectedModel: next?.default_model ?? "", selectedReasoning: next?.reasoning ?? "auto" }
+          ? {
+              selectedModel: next?.default_model ?? "",
+              selectedReasoning: next?.reasoning ?? "auto",
+            }
           : {}),
       }));
-      useUiStore.getState().pushToast("info", "API Endpoint удалён");
+      useUiStore.getState().pushToast("info", t("API Endpoint удалён"));
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
     }
@@ -2338,7 +2453,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       if (
         ep &&
         canAutoFetchModels(ep) &&
-        !(get().endpointModels[ep.id]?.length) &&
+        !get().endpointModels[ep.id]?.length &&
         !get().endpointModelsLoading[ep.id]
       ) {
         void get().fetchEndpointModels(ep.id, { silent: true });
@@ -2352,7 +2467,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     try {
       const res = await api.retrEndpointKeySet(id, key);
       set({ endpoints: res.endpoints, activeEndpointId: res.active_endpoint_id });
-      useUiStore.getState().pushToast("info", "API-ключ сохранён в связке ключей ОС");
+      useUiStore.getState().pushToast("info", t("API-ключ сохранён в связке ключей ОС"));
       void get().fetchEndpointModels(id, { silent: true });
       return true;
     } catch (e) {
@@ -2365,7 +2480,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     try {
       const res = await api.retrEndpointKeyDelete(id);
       set({ endpoints: res.endpoints, activeEndpointId: res.active_endpoint_id });
-      useUiStore.getState().pushToast("info", "API-ключ удалён");
+      useUiStore.getState().pushToast("info", t("API-ключ удалён"));
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
     }
@@ -2405,7 +2520,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         endpointModelsError: { ...s.endpointModelsError, [id]: null },
       }));
       if (!silent) {
-        useUiStore.getState().pushToast("info", `Загружено моделей: ${models.length}`);
+        useUiStore
+          .getState()
+          .pushToast("info", t("Загружено моделей: {models}", { models: models.length }));
       }
       return models;
     } catch (e) {
@@ -2465,7 +2582,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const ep = get().endpoints.find((e) => e.id === id);
     if (!ep) return false;
     set((s) => ({
-      selectedReasoning: !s.activeHarnessId && (s.activeEndpointId === id || !s.activeEndpointId) ? reasoning : s.selectedReasoning,
+      selectedReasoning:
+        !s.activeHarnessId && (s.activeEndpointId === id || !s.activeEndpointId)
+          ? reasoning
+          : s.selectedReasoning,
       endpoints: s.endpoints.map((item) => (item.id === id ? { ...item, reasoning } : item)),
     }));
     const payload: ApiEndpoint = {
@@ -2526,7 +2646,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         .getState()
         .pushToast(
           "error",
-          `CLI для «${prev.name}» не установлен на ПК — установите программу или укажите путь к бинарнику в Настройках.`,
+          t(
+            "CLI для «{name}» не установлен на ПК — установите программу или укажите путь к бинарнику в Настройках.",
+            { name: prev.name },
+          ),
         );
       return;
     }
@@ -2536,9 +2659,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       // Инвариант: выбор CLI снимает активность API Endpoint без лишнего IPC-запроса.
       const nextEndpointId = id !== null ? null : get().activeEndpointId;
       const source =
-        activeH ??
-        get().endpoints.find((e) => e.id === nextEndpointId) ??
-        get().endpoints[0];
+        activeH ?? get().endpoints.find((e) => e.id === nextEndpointId) ?? get().endpoints[0];
       set((s) => ({
         harnesses: res.harnesses,
         harnessPresets: res.presets?.length ? res.presets : s.harnessPresets,
@@ -2588,10 +2709,12 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
               installed: preset?.installed ?? false,
               binary_path: preset?.binary_path ?? null,
               version: preset?.version ?? null,
-              auth_status: preset?.installed ? ("unauthenticated" as const) : ("not_installed" as const),
+              auth_status: preset?.installed
+                ? ("unauthenticated" as const)
+                : ("not_installed" as const),
               auth_account: null,
               auth_detail: preset?.installed
-                ? "Изолированный профиль — нажмите «Войти»"
+                ? t("Изолированный профиль — нажмите «Войти»")
                 : (preset?.install_hint ?? null),
               install_hint: preset?.install_hint,
               login_mode: preset?.login_mode,
@@ -2605,8 +2728,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           ];
       return {
         harnesses: nextList,
-        selectedModel:
-          s.activeHarnessId === profile.id ? profile.default_model : s.selectedModel,
+        selectedModel: s.activeHarnessId === profile.id ? profile.default_model : s.selectedModel,
         selectedReasoning:
           s.activeHarnessId === profile.id ? profile.reasoning : s.selectedReasoning,
       };
@@ -2618,13 +2740,14 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         harnesses: res.harnesses,
         harnessPresets: res.presets?.length ? res.presets : s.harnessPresets,
         activeHarnessId: res.active_harness_id,
-        selectedModel:
-          s.activeHarnessId === profile.id ? profile.default_model : s.selectedModel,
+        selectedModel: s.activeHarnessId === profile.id ? profile.default_model : s.selectedModel,
         selectedReasoning:
           s.activeHarnessId === profile.id ? profile.reasoning : s.selectedReasoning,
       }));
       if (!opts?.silent) {
-        useUiStore.getState().pushToast("info", `Подключение «${profile.name}» сохранено`);
+        useUiStore
+          .getState()
+          .pushToast("info", t("Подключение «{name}» сохранено", { name: profile.name }));
       }
       return true;
     } catch (e) {
@@ -2681,7 +2804,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       });
       useUiStore
         .getState()
-        .pushToast("info", `Подключение «${target?.name ?? id}» удалено`);
+        .pushToast("info", t("Подключение «{name}» удалено", { name: target?.name ?? id }));
       return true;
     } catch (e) {
       set({ harnesses: prevHarnesses, activeHarnessId: prevActive });
@@ -2723,7 +2846,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         ...s.harnessAuthState,
         [id]: {
           running: true,
-          message: "Запуск входа…",
+          message: t("Запуск входа…"),
           url: null,
           needsInput: false,
           error: null,
@@ -2756,7 +2879,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             ...s.harnessAuthState,
             [id]: {
               running: true,
-              message: "Проверяю код авторизации…",
+              message: t("Проверяю код авторизации…"),
               url: prev?.url ?? null,
               needsInput: false,
               error: null,
@@ -2783,7 +2906,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         ...s.harnessAuthState,
         [id]: {
           running: false,
-          message: "Вход отменён",
+          message: t("Вход отменён"),
           url: null,
           needsInput: false,
           error: null,
@@ -2808,11 +2931,16 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         ),
         harnessAuthState: {
           ...s.harnessAuthState,
-          [id]: { running: false, message: "Выполнен выход из аккаунта", url: null, error: null },
+          [id]: {
+            running: false,
+            message: t("Выполнен выход из аккаунта"),
+            url: null,
+            error: null,
+          },
         },
         harnessQuotas: s.harnessQuotas.filter((q) => q.harness_id !== id),
       }));
-      useUiStore.getState().pushToast("info", "Выход из изолированного профиля выполнен");
+      useUiStore.getState().pushToast("info", t("Выход из изолированного профиля выполнен"));
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
     }
@@ -2851,8 +2979,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             running: false,
             message:
               auth?.status === "authenticated"
-                ? `Авторизован${auth.account ? `: ${auth.account}` : ""}`
-                : (ev.message ?? "Завершено"),
+                ? t("Авторизован{rest}", { rest: auth.account ? `: ${auth.account}` : "" })
+                : ev.message
+                  ? tb(ev.message)
+                  : t("Завершено"),
             url: null,
             needsInput: false,
             error: null,
@@ -2872,7 +3002,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           : s.harnesses,
       }));
       if (auth?.status === "authenticated") {
-        useUiStore.getState().pushToast("info", "Вход в аккаунт выполнен");
+        useUiStore.getState().pushToast("info", t("Вход в аккаунт выполнен"));
         // Других подключений нет: сразу выбираем это.
         if (!get().activeHarnessId && get().endpoints.length === 0) {
           void get().setActiveHarness(id);
@@ -2891,7 +3021,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             running: false,
             message: null,
             url: null,
-            error: ev.message ?? "Ошибка входа",
+            error: ev.message ?? t("Ошибка входа"),
           },
         },
       }));
@@ -2913,7 +3043,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         harnessModelsError: { ...s.harnessModelsError, [id]: null },
       }));
       if (!silent) {
-        useUiStore.getState().pushToast("info", `Загружено моделей CLI: ${models.length}`);
+        useUiStore
+          .getState()
+          .pushToast("info", t("Загружено моделей CLI: {models}", { models: models.length }));
       }
       return models;
     } catch (e) {
@@ -3067,7 +3199,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       }
       const curId = get().activeSessionId;
       const validCur = sessions.some((s) => s.id === curId);
-      const nextActive = validCur ? curId : (sessions.find((s) => s.kind === "main")?.id ?? sessions[0]?.id ?? null);
+      const nextActive = validCur
+        ? curId
+        : (sessions.find((s) => s.kind === "main")?.id ?? sessions[0]?.id ?? null);
       const sessionChanged = nextActive !== get().messagesSessionId;
       set({
         sessions,
@@ -3177,7 +3311,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     try {
       await api.retrDeleteSession(sessionId);
       if (makeProjectKey(get().project) !== projKey) return;
-      const next = get().sessions.filter((s) => s.id !== sessionId && s.parent_session_id !== sessionId);
+      const next = get().sessions.filter(
+        (s) => s.id !== sessionId && s.parent_session_id !== sessionId,
+      );
       // Номер удалённого чата может достаться новому.
       set((s) => ({ queuedBySession: { ...s.queuedBySession, [sessionId]: [] } }));
       const active =
@@ -3289,22 +3425,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       : null;
 
     if (!activeHarnessId && get().endpoints.length === 0) {
-      useUiStore
-        .getState()
-        .pushToast(
-          "warning",
-          "Выберите источник в разделе «Подключения».",
-        );
+      useUiStore.getState().pushToast("warning", t("Выберите источник в разделе «Подключения»."));
       get().setSettingsOpen(true, "connections");
       return false;
     }
     if (activeHarness && !activeHarness.installed) {
-      useUiStore
-        .getState()
-        .pushToast(
-          "warning",
-          `CLI «${activeHarness.name}» не найден в PATH. Установите его или укажите путь в Настройках.`,
-        );
+      useUiStore.getState().pushToast(
+        "warning",
+        t("CLI «{name}» не найден в PATH. Установите его или укажите путь в Настройках.", {
+          name: activeHarness.name,
+        }),
+      );
       get().setSettingsOpen(true, "connections");
       return false;
     }
@@ -3353,7 +3484,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const resolvedLimit = activeHarnessId
       ? (matchedHarnessModel?.context_limit ?? null)
       : (activeEp?.context_limit ??
-        (activeId ? get().endpointModelLimits[activeId]?.[chosenModel] ?? null : null));
+        (activeId ? (get().endpointModelLimits[activeId]?.[chosenModel] ?? null) : null));
 
     try {
       await api.retrAgentSend(sessionId, trimmed, {
@@ -3390,12 +3521,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       : null;
 
     if (!activeHarnessId && get().endpoints.length === 0) {
-      useUiStore
-        .getState()
-        .pushToast(
-          "warning",
-          "Выберите источник в разделе «Подключения».",
-        );
+      useUiStore.getState().pushToast("warning", t("Выберите источник в разделе «Подключения»."));
       get().setSettingsOpen(true, "connections");
       return;
     }
@@ -3423,7 +3549,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const resolvedLimit = activeHarnessId
       ? (matchedHarnessModel?.context_limit ?? null)
       : (activeEp?.context_limit ??
-        (activeId ? get().endpointModelLimits[activeId]?.[chosenModel] ?? null : null));
+        (activeId ? (get().endpointModelLimits[activeId]?.[chosenModel] ?? null) : null));
     try {
       await api.retrAgentRetry(sid, {
         endpointId: activeId,
@@ -3450,7 +3576,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     const sid = sessionId ?? get().activeSessionId;
     if (sid === null || !get().project) return false;
     if (get().endpoints.length === 0) {
-      useUiStore.getState().pushToast("warning", "Сначала настройте API Endpoint в Настройках.");
+      useUiStore.getState().pushToast("warning", t("Сначала настройте API Endpoint в Настройках."));
       return false;
     }
     set({ compactingSessionId: sid });
@@ -3461,7 +3587,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       });
       set({ compactingSessionId: null });
       await get().loadSessions();
-      useUiStore.getState().pushToast("info", "Контекст сессии сжат — история сохранена в ленте.");
+      useUiStore
+        .getState()
+        .pushToast("info", t("Контекст сессии сжат — история сохранена в ленте."));
       return true;
     } catch (e) {
       set({ compactingSessionId: null });
@@ -3544,7 +3672,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       if (!canResend) {
         useUiStore
           .getState()
-          .pushToast("warning", "Сообщение обновлено. Настройте API Endpoint, чтобы отправить его.");
+          .pushToast(
+            "warning",
+            t("Сообщение обновлено. Настройте API Endpoint, чтобы отправить его."),
+          );
       }
       return true;
     } catch (e) {
@@ -3592,14 +3723,11 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     if (!activeHarnessId && get().endpoints.length === 0) {
       useUiStore
         .getState()
-        .pushToast(
-          "warning",
-          "Сначала выберите источник в разделе «Подключения».",
-        );
+        .pushToast("warning", t("Сначала выберите источник в разделе «Подключения»."));
       get().setSettingsOpen(true, "connections");
       return;
     }
-    const created = await get().createSession("Сборка Библии");
+    const created = await get().createSession(t("Сборка Библии"));
     if (!created) return;
     set((s) => ({
       bibleBuildSessionId: created.id,
@@ -3636,7 +3764,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       if (sessionId !== null && get().streamingBySession[sessionId]) {
         useUiStore
           .getState()
-          .pushToast("warning", "Агент сейчас занят в этом чате. Дождитесь ответа или начните новый.");
+          .pushToast(
+            "warning",
+            t("Агент сейчас занят в этом чате. Дождитесь ответа или начните новый."),
+          );
         return false;
       }
       const rows = get().entries.filter((e) => entryIds.includes(e.id));
@@ -3645,7 +3776,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       return get().sendAgentPrompt(instruction.trim(), rows.map(entryToAttachment));
     }
     if (get().endpoints.length === 0) {
-      useUiStore.getState().pushToast("warning", "Сначала подключите ИИ.");
+      useUiStore.getState().pushToast("warning", t("Сначала подключите ИИ."));
       get().setSettingsOpen(true, "connections");
       return false;
     }
@@ -3667,7 +3798,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
       }));
       await Promise.all([get().reloadEntries(), get().refreshProjectState()]);
       if (res.report.outcomes.length === 0) {
-        useUiStore.getState().pushToast("info", "Агент оставил реплику без изменений");
+        useUiStore.getState().pushToast("info", t("Агент оставил реплику без изменений"));
       }
       return true;
     } catch (e) {
@@ -3698,10 +3829,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     if (!activeHarnessId && get().endpoints.length === 0) {
       useUiStore
         .getState()
-        .pushToast(
-          "warning",
-          "Сначала выберите, чем переводить, в разделе «Подключения».",
-        );
+        .pushToast("warning", t("Сначала выберите, чем переводить, в разделе «Подключения»."));
       get().setSettingsOpen(true, "connections");
       return false;
     }
@@ -3812,7 +3940,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           : null,
       }));
       await Promise.all([get().reloadEntries(), get().loadQaEntries()]);
-      useUiStore.getState().pushToast("info", `Правило QA «${rule.qa_code}» сохранено`);
+      useUiStore
+        .getState()
+        .pushToast("info", t("Правило QA «{qa_code}» сохранено", { qa_code: rule.qa_code }));
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -3830,7 +3960,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           : null,
       }));
       await Promise.all([get().reloadEntries(), get().loadQaEntries()]);
-      useUiStore.getState().pushToast("info", "Правило QA удалено (можно откатить в чекпоинтах)");
+      useUiStore
+        .getState()
+        .pushToast("info", t("Правило QA удалено (можно откатить в чекпоинтах)"));
       return true;
     } catch (e) {
       useUiStore.getState().pushToast("error", errMsg(e));
@@ -3918,7 +4050,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
                 ...cur,
                 tools: cur.tools.map((t) => (t.id === id ? { ...t, ok, summary } : t)),
                 blocks: known
-                  ? cur.blocks.map((b) => (b.type === "tool" && b.id === id ? { ...b, ...step } : b))
+                  ? cur.blocks.map((b) =>
+                      b.type === "tool" && b.id === id ? { ...b, ...step } : b,
+                    )
                   : [...cur.blocks, { type: "tool", ...step }],
               },
             },
@@ -3931,7 +4065,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           const shown = s.messagesSessionId === sid;
           return {
             messages: shown
-              ? [...s.messages.filter((m) => !ev.messages.some((r) => r.id === m.id)), ...ev.messages]
+              ? [
+                  ...s.messages.filter((m) => !ev.messages.some((r) => r.id === m.id)),
+                  ...ev.messages,
+                ]
               : s.messages,
             queuedBySession: {
               ...s.queuedBySession,
@@ -3975,7 +4112,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         break;
       case "compacted":
         void get().loadSessions();
-        useUiStore.getState().pushToast("info", "Контекст сессии автоматически сжат.");
+        useUiStore.getState().pushToast("info", t("Контекст сессии автоматически сжат."));
         break;
       case "subagent_created":
         void get().loadSessions();
@@ -3991,7 +4128,9 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             ),
           };
         });
-        useUiStore.getState().pushToast("info", `Субагент «${ev.title}» остановлен`);
+        useUiStore
+          .getState()
+          .pushToast("info", t("Субагент «{title}» остановлен", { title: ev.title }));
         void get().loadSessions();
         break;
       case "batch_progress": {
@@ -3999,10 +4138,17 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         // project on each chunk. Always refresh the final state, even after failure.
         const known = get().batchJobs.some((j) => j.id === ev.job_id);
         set((s) => ({
-          batchJobs: s.batchJobs.map((j) => j.id === ev.job_id
-            ? { ...j, status: ev.status, done_chunks: ev.done_chunks,
-                total_chunks: ev.total_chunks, failed_chunks: ev.failed_chunks }
-            : j),
+          batchJobs: s.batchJobs.map((j) =>
+            j.id === ev.job_id
+              ? {
+                  ...j,
+                  status: ev.status,
+                  done_chunks: ev.done_chunks,
+                  total_chunks: ev.total_chunks,
+                  failed_chunks: ev.failed_chunks,
+                }
+              : j,
+          ),
         }));
         if (ev.status !== "running") {
           clearTimeout(batchRefreshTimer);
@@ -4011,13 +4157,15 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           void get().reloadEntries();
           void get().loadSessions();
           if (ev.status === "failed") {
-            useUiStore.getState().pushToast("warning", "Пакетный перевод закончен не полностью", {
-              label: "Открыть",
-              run: () => {
-                get().setBatchOpen(true);
-                get().returnToWork();
-              },
-            });
+            useUiStore
+              .getState()
+              .pushToast("warning", t("Пакетный перевод закончен не полностью"), {
+                label: t("Открыть"),
+                run: () => {
+                  get().setBatchOpen(true);
+                  get().returnToWork();
+                },
+              });
           }
         } else if (batchRefreshTimer === undefined) {
           const key = makeProjectKey(get().project);
@@ -4027,9 +4175,15 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
             const st = get();
             if (!key || key !== makeProjectKey(st.project)) return;
             void st.loadStagedPreview();
-            if (st.uiMode === "workbench" && st.selectedFileId !== null &&
-                !st.searchQuery.trim() && !st.entriesLoading && st.entries.length <= 2000 &&
-                !countDirtyManualDrafts(st) && !st.pendingDraftSavesCount) {
+            if (
+              st.uiMode === "workbench" &&
+              st.selectedFileId !== null &&
+              !st.searchQuery.trim() &&
+              !st.entriesLoading &&
+              st.entries.length <= 2000 &&
+              !countDirtyManualDrafts(st) &&
+              !st.pendingDraftSavesCount
+            ) {
               void st.reloadEntries();
             }
           }, 1500);
@@ -4058,7 +4212,10 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
         ) {
           useUiStore
             .getState()
-            .pushToast("info", `Субагент «${finishedSess.title}» завершил работу`);
+            .pushToast(
+              "info",
+              t("Субагент «{title}» завершил работу", { title: finishedSess.title }),
+            );
         }
         if (finishedSess?.kind === "batch_worker") {
           if (get().activeSessionId === ev.session_id) void get().loadSessions();
@@ -4108,7 +4265,7 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
           isStartScreenVisible(get()) ||
           get().activeSessionId !== ev.session_id
         ) {
-          useUiStore.getState().pushToast("error", ev.message);
+          useUiStore.getState().pushToast("error", tb(ev.message));
         }
         // Упавший или отменённый агент мог успеть изменить файлы: обновляем баннер внешних правок.
         if (get().sessions.find((sess) => sess.id === ev.session_id)?.kind === "batch_worker") {

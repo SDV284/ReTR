@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { type Msg, msg, t } from "../../i18n";
 import { Segmented } from "../common/parts";
 import {
   type Address,
@@ -11,15 +12,16 @@ import {
 import type { BibleDrafts } from "./useBibleDrafts";
 
 const GENDERS = [
-  { id: "f", label: "она" },
-  { id: "m", label: "он" },
-  { id: "nb", label: "они" },
-  { id: "", label: "не указан" },
+  { id: "f", label: msg("она") },
+  { id: "m", label: msg("он") },
+  { id: "nb", label: msg("они") },
+  { id: "", label: msg("не указан") },
 ];
 
-const ADDRESS: ReadonlyArray<{ id: Address; label: string }> = [
-  { id: "ты", label: "ты" },
-  { id: "вы", label: "вы" },
+const ADDRESS: ReadonlyArray<{ id: Address; label: Msg }> = [
+  // В базе обращение всегда русское: так его понимает агент при любом языке окна.
+  { id: "ты", label: msg("ты") },
+  { id: "вы", label: msg("вы") },
 ];
 
 const PLAYER = "[player]";
@@ -36,7 +38,9 @@ export function CharacterForm({
   const { key, draft } = item;
   const set = (patch: Partial<CharDraft>) => d.updateChar(key, draft, patch);
   const tagError =
-    d.fieldError?.tab === "characters" && d.fieldError.itemKey === key ? d.fieldError.message : null;
+    d.fieldError?.tab === "characters" && d.fieldError.itemKey === key
+      ? d.fieldError.message
+      : null;
   const blank = draft.isNew && !draft.tag && !draft.translated_name && !draft.original_name;
   const gender = genderId(draft.gender);
   const genders = GENDERS.some((g) => g.id === gender)
@@ -48,7 +52,7 @@ export function CharacterForm({
       <h2>{charTitle(draft)}</h2>
       <div className="field-pair">
         <label className="field">
-          Имя в переводе
+          {t("Имя в переводе")}
           <input
             autoFocus={blank}
             value={draft.translated_name}
@@ -57,7 +61,7 @@ export function CharacterForm({
           />
         </label>
         <label className="field">
-          Имя в оригинале
+          {t("Имя в оригинале")}
           <input
             value={draft.original_name}
             onChange={(e) => set({ original_name: e.target.value })}
@@ -65,7 +69,7 @@ export function CharacterForm({
           />
         </label>
         <label className="field">
-          Тег Ren’Py
+          {t("Тег Ren’Py")}
           <input
             ref={d.charTagInputRef}
             value={draft.tag}
@@ -80,9 +84,9 @@ export function CharacterForm({
           )}
         </label>
         <div className="field">
-          Пол
+          {t("Пол")}
           <Segmented
-            label="Пол"
+            label={t("Пол")}
             options={genders}
             value={gender}
             onChange={(next) => set({ gender: next })}
@@ -91,22 +95,22 @@ export function CharacterForm({
         </div>
       </div>
       <label className="field">
-        Характер и манера речи
+        {t("Характер и манера речи")}
         <textarea
           rows={2}
           value={draft.speech_style}
-          placeholder="Как говорит, что скрывает, какие слова любит"
+          placeholder={t("Как говорит, что скрывает, какие слова любит")}
           onChange={(e) => set({ speech_style: e.target.value })}
           data-testid="bible-char-style"
         />
       </label>
       <Addressing d={d} itemKey={key} draft={draft} />
       <label className="field">
-        Заметки
+        {t("Заметки")}
         <textarea
           rows={2}
           value={draft.notes}
-          placeholder="Связи, важные детали"
+          placeholder={t("Связи, важные детали")}
           onChange={(e) => set({ notes: e.target.value })}
           data-testid="bible-char-notes"
         />
@@ -117,7 +121,7 @@ export function CharacterForm({
         onClick={() => void d.deleteChar(key, draft)}
         data-testid="bible-delete-char-btn"
       >
-        Удалить персонажа
+        {t("Удалить персонажа")}
       </button>
     </>
   );
@@ -158,23 +162,23 @@ function Addressing({ d, itemKey, draft }: { d: BibleDrafts; itemKey: string; dr
   };
 
   return (
-    <section className="addressing" aria-label="Как обращается">
-      <h3>Как обращается</h3>
+    <section className="addressing" aria-label={t("Как обращается")}>
+      <h3>{t("Как обращается")}</h3>
       {[...rows, ...shown.map((o) => ({ target: o.id, name: o.name, form: "" }))].map((r) => {
         const kind = parseAddress(r.form);
         return (
           <div key={r.target} data-testid={`bible-addr-${r.target}`}>
             <span className={r.form ? "" : "is-dim"}>{r.name}</span>
             <Segmented
-              label={`Обращение: ${r.name}`}
+              label={t("Обращение: {name}", { name: r.name })}
               options={ADDRESS}
               value={kind ?? ("" as Address)}
               onChange={(next) => set(r.target, next === kind ? "" : `на «${next}»`)}
             />
             <input
               value={kind ? "" : r.form}
-              placeholder="или иначе"
-              aria-label={`Обращение иначе: ${r.name}`}
+              placeholder={t("или иначе")}
+              aria-label={t("Обращение иначе: {name}", { name: r.name })}
               onChange={(e) => set(r.target, e.target.value)}
             />
           </div>
@@ -184,11 +188,11 @@ function Addressing({ d, itemKey, draft }: { d: BibleDrafts; itemKey: string; dr
         <select
           className="input"
           value=""
-          aria-label="Добавить собеседника"
+          aria-label={t("Добавить собеседника")}
           onChange={(e) => setAdded([...added, e.target.value])}
           data-testid="bible-addr-add"
         >
-          <option value="">Добавить собеседника</option>
+          <option value="">{t("Добавить собеседника")}</option>
           {rest.map((o) => (
             <option key={o.id} value={o.id}>
               {o.name}

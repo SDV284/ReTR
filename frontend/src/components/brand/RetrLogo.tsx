@@ -6,8 +6,6 @@ import { WORDMARK_LAST_R_LEG_PATH, WORDMARK_LAST_R_MAIN_PATH } from "./Wordmark"
 export interface LogoColorway {
   id: LogoVariant;
   label: string;
-  descRu: string;
-  descEn: string;
   bg: string;
   border: string;
   letter: string;
@@ -20,8 +18,6 @@ export const LOGO_VARIANTS: readonly LogoColorway[] = [
   {
     id: "carbon",
     label: "Carbon",
-    descRu: "Тёмный графит с оранжевой ножкой",
-    descEn: "Dark carbon with orange leg",
     bg: "#151618",
     border: "#43464f",
     letter: "#f5f5f3",
@@ -30,8 +26,6 @@ export const LOGO_VARIANTS: readonly LogoColorway[] = [
   {
     id: "index",
     label: "Index",
-    descRu: "Светлая бумага с синей ножкой",
-    descEn: "Light index with blue leg",
     bg: "#f5f5f1",
     border: "#a6aab5",
     letter: "#12131c",
@@ -40,8 +34,6 @@ export const LOGO_VARIANTS: readonly LogoColorway[] = [
   {
     id: "obsidian",
     label: "Obsidian",
-    descRu: "Глубокий сланец со стальной ножкой",
-    descEn: "Deep obsidian with steel blue leg",
     bg: "#12151a",
     border: "#3c485c",
     letter: "#c8cdd6",

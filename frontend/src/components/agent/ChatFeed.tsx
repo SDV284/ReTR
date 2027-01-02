@@ -1,4 +1,6 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
+import { t } from "../../i18n";
+import { tb } from "../../i18n/backend";
 import type { ChatMessageRow } from "../../api/types";
 import { animate, motionOn } from "../../motion/motion";
 import { makeSessionStorageKey, useRetrStore } from "../../store/retr";
@@ -112,7 +114,7 @@ export function ChatFeed({
           if (msg.role === "compaction") {
             return (
               <details key={msg.id} className="compaction" data-testid="compaction-divider">
-                <summary>Контекст сжат, показать сводку</summary>
+                <summary>{t("Контекст сжат, показать сводку")}</summary>
                 <MarkdownMessage content={msg.content} compact />
               </details>
             );
@@ -155,14 +157,15 @@ export function ChatFeed({
         {compacting && (
           <p className="work-note">
             <i className="state-mark is-running" />
-            Сжимаю контекст
+
+            {t("Сжимаю контекст")}
           </p>
         )}
         {!streaming && (lastError || chat.canRetry) && sessionId !== null && (
           <div data-testid="agent-error-bar">
             <ErrorStrip
-              title={lastError ? "Агент не ответил" : "Ответа на последнее сообщение нет"}
-              detail={lastError ?? undefined}
+              title={lastError ? t("Агент не ответил") : t("Ответа на последнее сообщение нет")}
+              detail={lastError ? tb(lastError) : undefined}
               onClose={lastError ? () => clearSessionError(sessionId) : undefined}
             >
               {chat.canRetry && (
@@ -172,7 +175,7 @@ export function ChatFeed({
                   onClick={() => void retryLastPrompt(sessionId)}
                   data-testid="retry-last-btn"
                 >
-                  Повторить
+                  {t("Повторить")}
                 </button>
               )}
             </ErrorStrip>

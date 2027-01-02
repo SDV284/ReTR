@@ -1,4 +1,5 @@
-import { useRetrStore } from "../../store/retr";
+import { t } from "../../i18n";
+import { chatTitle, useRetrStore } from "../../store/retr";
 import { AgentComposer } from "../agent/AgentComposer";
 import { ReadOnlyNote } from "../agent/AgentView";
 import { ChatFeed, useChat } from "../agent/ChatFeed";
@@ -16,13 +17,13 @@ export function ChatPanel() {
     <div className="chat is-panel" data-testid="workbench-chat-tab">
       <div className="chat-choice">
         <select
-          aria-label="Чат"
+          aria-label={t("Чат")}
           value={chat.sessionId ?? ""}
           onChange={(e) => void selectSession(Number(e.target.value))}
         >
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.kind === "main" ? s.title : `· ${s.title}`}
+              {s.kind === "main" ? chatTitle(s.title) : `· ${s.title}`}
             </option>
           ))}
         </select>
@@ -30,8 +31,8 @@ export function ChatPanel() {
           type="button"
           className="tool"
           onClick={() => void createSession()}
-          title="Новый чат"
-          aria-label="Новый чат"
+          title={t("Новый чат")}
+          aria-label={t("Новый чат")}
         >
           <IconPlus size={14} />
         </button>
@@ -40,7 +41,11 @@ export function ChatPanel() {
         chat={chat}
         testId="wb-chat-scroll"
         compact
-        empty={<p className="tool-note">Спросите о выбранной реплике или попросите её изменить.</p>}
+        empty={
+          <p className="tool-note">
+            {t("Спросите о выбранной реплике или попросите её изменить.")}
+          </p>
+        }
       />
       {chat.isMain ? (
         <AgentComposer canRetry={chat.canRetry} entry={entry} compact />

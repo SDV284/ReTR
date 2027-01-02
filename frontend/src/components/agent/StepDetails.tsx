@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { t } from "../../i18n";
+import { tb } from "../../i18n/backend";
 import type { EntryRow, StepInfo, StepRow } from "../../api/types";
 import { api } from "../../api/ipc";
 import { useRetrStore } from "../../store/retr";
@@ -15,7 +17,7 @@ export function StepDetails({ step }: { step: ToolStep }) {
         {stepFacts(step).map(([name, value]) => (
           <div key={name}>
             <dt>{name}</dt>
-            <dd className={name === "Инструмент" ? "is-mono" : ""}>{value}</dd>
+            <dd className={name === t("Инструмент") ? "is-mono" : ""}>{value}</dd>
           </div>
         ))}
       </dl>
@@ -70,7 +72,11 @@ function ReadRows({ info }: { info: StepInfo }) {
   return (
     <>
       <Rows rows={rows} />
-      {rest > 0 && <p className="is-dim">и ещё {lines(rest)}</p>}
+      {rest > 0 && (
+        <p className="is-dim">
+          {t("и ещё")} {lines(rest)}
+        </p>
+      )}
     </>
   );
 }
@@ -84,7 +90,7 @@ function Rows({ rows }: { rows: StepRow[] }) {
         <button
           key={`${r.entry_id}-${i}`}
           type="button"
-          title="Открыть реплику"
+          title={t("Открыть реплику")}
           disabled={r.file_id === undefined}
           onClick={() => r.file_id !== undefined && void jump(r.file_id, r.entry_id, "all")}
         >
@@ -100,7 +106,9 @@ function Rows({ rows }: { rows: StepRow[] }) {
             {r.text && <span>{renderRenpyTokens(r.text)}</span>}
             {(r.note || r.stale) && (
               <span className="is-warning">
-                {r.stale ? "Реплику изменили, пока агент работал" : renderRenpyTokens(r.note ?? "")}
+                {r.stale
+                  ? t("Реплику изменили, пока агент работал")
+                  : renderRenpyTokens(tb(r.note ?? ""))}
               </span>
             )}
           </span>

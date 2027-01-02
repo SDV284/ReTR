@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../../i18n";
 import type { BibleSaveBatch } from "../../api/types";
 import { setBibleGuard, useRetrStore } from "../../store/retr";
 import { useUiStore } from "../../store/ui";
@@ -212,11 +213,11 @@ export function useBibleDrafts() {
       return;
     }
     const choice = await useUiStore.getState().confirm({
-      title: `Удалить «${charTitle(draft)}»?`,
-      message: "Агент перестанет учитывать эту карточку. Вернуть можно в «Истории».",
+      title: t("Удалить «{charTitle}»?", { charTitle: charTitle(draft) }),
+      message: t("Агент перестанет учитывать эту карточку. Вернуть можно в «Истории»."),
       buttons: [
-        { id: "delete", label: "Удалить", variant: "danger" },
-        { id: "cancel", label: "Отмена" },
+        { id: "delete", label: t("Удалить"), variant: "danger" },
+        { id: "cancel", label: t("Отмена") },
       ],
     });
     if (choice !== "delete") return;
@@ -242,11 +243,11 @@ export function useBibleDrafts() {
       return;
     }
     const choice = await useUiStore.getState().confirm({
-      title: `Удалить «${draft.target_term || draft.source_term}»?`,
-      message: "Агент перестанет учитывать этот термин. Вернуть можно в «Истории».",
+      title: t("Удалить «{target_term}»?", { target_term: draft.target_term || draft.source_term }),
+      message: t("Агент перестанет учитывать этот термин. Вернуть можно в «Истории»."),
       buttons: [
-        { id: "delete", label: "Удалить", variant: "danger" },
-        { id: "cancel", label: "Отмена" },
+        { id: "delete", label: t("Удалить"), variant: "danger" },
+        { id: "cancel", label: t("Отмена") },
       ],
     });
     if (choice !== "delete") return;
@@ -261,16 +262,13 @@ export function useBibleDrafts() {
     }
   };
 
-  const focusFieldAfterRender = useCallback(
-    (field: FieldError["field"]) => {
-      window.setTimeout(() => {
-        if (field === "tag") charTagInputRef.current?.focus();
-        else if (field === "source_term") glossarySourceInputRef.current?.focus();
-        else if (field === "target_term") glossaryTargetInputRef.current?.focus();
-      }, 0);
-    },
-    [],
-  );
+  const focusFieldAfterRender = useCallback((field: FieldError["field"]) => {
+    window.setTimeout(() => {
+      if (field === "tag") charTagInputRef.current?.focus();
+      else if (field === "source_term") glossarySourceInputRef.current?.focus();
+      else if (field === "target_term") glossaryTargetInputRef.current?.focus();
+    }, 0);
+  }, []);
 
   const reconcileSavedCharDrafts = useCallback(
     (savedEntries: Array<{ key: string; snapshot: CharDraft; savedTag: string }>) => {
@@ -363,7 +361,7 @@ export function useBibleDrafts() {
           tab: "characters",
           itemKey: item.key,
           field: "tag",
-          message: "Заполните тег Ren'Py у персонажа",
+          message: t("Заполните тег Ren'Py у персонажа"),
         });
       }
     }
@@ -373,7 +371,7 @@ export function useBibleDrafts() {
           tab: "glossary",
           itemKey: item.key,
           field: "source_term",
-          message: "Заполните оригинал термина",
+          message: t("Заполните оригинал термина"),
         });
       }
       if (!item.draft.target_term.trim()) {
@@ -381,7 +379,7 @@ export function useBibleDrafts() {
           tab: "glossary",
           itemKey: item.key,
           field: "target_term",
-          message: "Заполните перевод термина",
+          message: t("Заполните перевод термина"),
         });
       }
     }
@@ -406,7 +404,7 @@ export function useBibleDrafts() {
           tab: "characters",
           itemKey: offending.key,
           field: "tag",
-          message: `Тег «${tag}» уже занят другой карточкой персонажа`,
+          message: t("Тег «{tag}» уже занят другой карточкой персонажа", { tag }),
         });
       }
     }
@@ -429,7 +427,7 @@ export function useBibleDrafts() {
           tab: "glossary",
           itemKey: offending.key,
           field: "source_term",
-          message: `Термин «${src}» уже существует в глоссарии`,
+          message: t("Термин «{src}» уже существует в глоссарии", { src }),
         });
       }
     }
@@ -524,11 +522,11 @@ export function useBibleDrafts() {
   const handleDiscard = async () => {
     if (dirtyChars.length + dirtyGlossary.length + (rulesDirty ? 1 : 0) > 1) {
       const choice = await useUiStore.getState().confirm({
-        title: "Отменить все изменения?",
-        message: "Правки во всех карточках Библии пропадут.",
+        title: t("Отменить все изменения?"),
+        message: t("Правки во всех карточках Библии пропадут."),
         buttons: [
-          { id: "discard", label: "Отменить изменения", variant: "danger" },
-          { id: "stay", label: "Остаться" },
+          { id: "discard", label: t("Отменить изменения"), variant: "danger" },
+          { id: "stay", label: t("Остаться") },
         ],
       });
       if (choice !== "discard") return;
@@ -540,12 +538,12 @@ export function useBibleDrafts() {
   const confirmLeave = useCallback(async (): Promise<boolean> => {
     if (!isDirty) return true;
     const choice = await useUiStore.getState().confirm({
-      title: "Сохранить изменения в Библии?",
-      message: "Иначе правки в карточках пропадут.",
+      title: t("Сохранить изменения в Библии?"),
+      message: t("Иначе правки в карточках пропадут."),
       buttons: [
-        { id: "save", label: "Сохранить и закрыть", variant: "primary" },
-        { id: "discard", label: "Не сохранять", variant: "danger" },
-        { id: "stay", label: "Остаться" },
+        { id: "save", label: t("Сохранить и закрыть"), variant: "primary" },
+        { id: "discard", label: t("Не сохранять"), variant: "danger" },
+        { id: "stay", label: t("Остаться") },
       ],
     });
     if (choice === "save") {
@@ -571,12 +569,12 @@ export function useBibleDrafts() {
   const handleAutoBuild = async () => {
     if (isDirty) {
       const choice = await useUiStore.getState().confirm({
-        title: "Запустить автосборку Библии?",
-        message: "Есть несохранённые правки. Сохранить их перед запуском агента?",
+        title: t("Запустить автосборку Библии?"),
+        message: t("Есть несохранённые правки. Сохранить их перед запуском агента?"),
         buttons: [
-          { id: "save", label: "Сохранить и запустить", variant: "primary" },
-          { id: "discard", label: "Запустить без сохранения" },
-          { id: "cancel", label: "Отмена" },
+          { id: "save", label: t("Сохранить и запустить"), variant: "primary" },
+          { id: "discard", label: t("Запустить без сохранения") },
+          { id: "cancel", label: t("Отмена") },
         ],
       });
       if (choice === "cancel" || !choice) return;

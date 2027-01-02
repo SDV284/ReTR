@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { t } from "../../i18n";
 import type { LineProgress, SceneSummary } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 
@@ -12,13 +13,14 @@ function sceneState(p: LineProgress): "staged" | "empty" | "draft" | "approved" 
 function sceneText(scene: SceneSummary): string {
   const p = scene.progress;
   const parts = [
-    p.approved > 0 && `утверждено ${p.approved}`,
-    p.draft > 0 && `черновики ${p.draft}`,
-    p.staged > 0 && `ждут решения ${p.staged}`,
-    p.untranslated > 0 && `без перевода ${p.untranslated}`,
-    scene.qa_issue_count > 0 && `замечания ${scene.qa_issue_count}`,
+    p.approved > 0 && t("утверждено {approved}", { approved: p.approved }),
+    p.draft > 0 && t("черновики {draft}", { draft: p.draft }),
+    p.staged > 0 && t("ждут решения {staged}", { staged: p.staged }),
+    p.untranslated > 0 && t("без перевода {untranslated}", { untranslated: p.untranslated }),
+    scene.qa_issue_count > 0 &&
+      t("замечания {qa_issue_count}", { qa_issue_count: scene.qa_issue_count }),
   ].filter(Boolean);
-  return `${scene.scene_label ?? "Вне меток"}: ${parts.join(", ") || "реплик нет"}`;
+  return `${scene.scene_label ?? t("Вне меток")}: ${parts.join(", ") || t("реплик нет")}`;
 }
 
 /** Весь проект клетками: одна клетка соответствует одной метке Ren'Py. */
@@ -87,7 +89,7 @@ export function MapPanel() {
           </section>
         );
       })}
-      <p className="map-hint">{hint ?? "Клетка: одна метка. Точка: есть замечания."}</p>
+      <p className="map-hint">{hint ?? t("Клетка: одна метка. Точка: есть замечания.")}</p>
     </div>
   );
 }

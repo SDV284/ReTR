@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useUiStore } from "../../store/ui";
 import { IconClose } from "./Icons";
 
@@ -25,7 +26,7 @@ export function Toasts() {
           <button
             type="button"
             className="tool"
-            aria-label="Закрыть уведомление"
+            aria-label={t("Закрыть уведомление")}
             onClick={() => dismiss(toast.id)}
           >
             <IconClose size={13} />

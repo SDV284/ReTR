@@ -1,3 +1,4 @@
+import { t, uiLanguage } from "../../i18n";
 import type { AboutOk, Settings, UpdateChannel } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
@@ -24,16 +25,19 @@ export function AboutSection({ settings, about }: { settings: Settings; about: A
     about?.default_update_channel,
   );
   const folders = [
-    { title: "Настройки", path: about?.config_dir, testId: "about-config-dir" },
-    { title: "Журнал", path: about?.log_dir, testId: "about-log-dir" },
+    { title: t("Настройки"), path: about?.config_dir, testId: "about-config-dir" },
+    { title: t("Журнал"), path: about?.log_dir, testId: "about-log-dir" },
   ];
 
   return (
     <>
       <h1>ReTR {about?.version}</h1>
-      <p className="home-intro">Среда перевода визуальных новелл на Ren’Py.</p>
+      <p className="home-intro">{t("Среда перевода визуальных новелл на Ren’Py.")}</p>
       {available && <UpdateCard />}
-      <Row title="Обновления" hint={about?.version ? `У вас ${about.version}` : undefined}>
+      <Row
+        title={t("Обновления")}
+        hint={about?.version ? t("У вас {version}", { version: about.version }) : undefined}
+      >
         <button
           type="button"
           className="btn"
@@ -41,26 +45,26 @@ export function AboutSection({ settings, about }: { settings: Settings; about: A
           onClick={() => void checkForUpdatesInteractive()}
           data-testid="settings-check-updates-btn"
         >
-          {checking ? "Проверяю" : "Проверить"}
+          {checking ? t("Проверяю") : t("Проверить")}
         </button>
       </Row>
       <SwitchRow
-        title="Проверять при запуске"
+        title={t("Проверять при запуске")}
         checked={settings.check_updates_on_start}
         onChange={(v) => void setPatch({ check_updates_on_start: v })}
         testId="settings-check-updates-toggle"
       />
       <Row
-        title="Канал"
+        title={t("Канал")}
         hint={
           channel === "nightly"
-            ? "Nightly: свежие ночные сборки, возможны ошибки"
-            : "Release: проверенные выпуски"
+            ? t("Nightly: свежие ночные сборки, возможны ошибки")
+            : t("Release: проверенные выпуски")
         }
       >
         <select
           className="input"
-          aria-label="Канал обновлений"
+          aria-label={t("Канал обновлений")}
           value={channel}
           onChange={(e) => void setUpdateChannel(e.target.value as UpdateChannel)}
           data-testid="settings-update-channel-select"
@@ -71,26 +75,26 @@ export function AboutSection({ settings, about }: { settings: Settings; about: A
       </Row>
       {settings.skipped_update_version && (
         <div data-testid="settings-skipped-update-row">
-          <Row title="Пропущенная версия" hint={settings.skipped_update_version}>
+          <Row title={t("Пропущенная версия")} hint={settings.skipped_update_version}>
             <button
               type="button"
               className="btn is-quiet"
               onClick={() => void setPatch({ skipped_update_version: null })}
               data-testid="settings-reset-skipped-update-btn"
             >
-              Снова предлагать
+              {t("Снова предлагать")}
             </button>
           </Row>
         </div>
       )}
 
-      <h2>Файлы программы</h2>
-      <Row title="Распаковка файлов игры">
+      <h2>{t("Файлы программы")}</h2>
+      <Row title={t("Распаковка файлов игры")}>
         <span
           className={about && !about.unrpyc_available ? "is-warning" : ""}
           data-testid="about-sidecar-status"
         >
-          {!about ? "" : about.unrpyc_available ? "работает" : "компонент не найден"}
+          {!about ? "" : about.unrpyc_available ? t("работает") : t("компонент не найден")}
         </span>
       </Row>
       {folders.map(({ title, path, testId }) => (
@@ -99,10 +103,10 @@ export function AboutSection({ settings, about }: { settings: Settings; about: A
             <button
               type="button"
               className="btn is-quiet"
-              aria-label={`Открыть папку: ${title}`}
+              aria-label={t("Открыть папку: {title}", { title })}
               onClick={() => void openInExplorer(path)}
             >
-              Открыть папку
+              {t("Открыть папку")}
             </button>
           )}
         </Row>
@@ -112,7 +116,7 @@ export function AboutSection({ settings, about }: { settings: Settings; about: A
 }
 
 const megabytes = (bytes: number) =>
-  (bytes / (1024 * 1024)).toLocaleString("ru", { maximumFractionDigits: 1 });
+  (bytes / (1024 * 1024)).toLocaleString(uiLanguage(), { maximumFractionDigits: 1 });
 
 /** Найденное обновление: что нового, установка и её ход. */
 function UpdateCard() {
@@ -139,20 +143,20 @@ function UpdateCard() {
   const released = date ? new Date(date) : null;
 
   return (
-    <section className="home-card bracket" aria-label="Обновление" data-testid="update-card">
+    <section className="home-card bracket" aria-label={t("Обновление")} data-testid="update-card">
       <h2>
         {phase === "error"
-          ? "Обновление не установилось"
+          ? t("Обновление не установилось")
           : phase === "downloading"
-            ? `Скачиваю ${version}`
+            ? t("Скачиваю {version}", { version })
             : phase === "installing"
-              ? "Устанавливаю, ReTR перезапустится"
-              : `Вышла ${version}`}
+              ? t("Устанавливаю, ReTR перезапустится")
+              : t("Вышла {version}", { version })}
       </h2>
       <small data-testid="update-channel-badge">
         {updateChannelLabel(channel)}
         {released && !Number.isNaN(released.getTime())
-          ? `, ${released.toLocaleDateString("ru", { day: "numeric", month: "long" })}`
+          ? `, ${released.toLocaleDateString(uiLanguage(), { day: "numeric", month: "long" })}`
           : ""}
       </small>
       {phase === "error" && error && (
@@ -167,11 +171,11 @@ function UpdateCard() {
       )}
       {busy ? (
         <div data-testid="update-progress">
-          <WorkBar percent={percent} label="Установка обновления" />
+          <WorkBar percent={percent} label={t("Установка обновления")} />
           {phase === "downloading" && (
             <small>
               {megabytes(done)}
-              {total ? ` из ${megabytes(total)}` : ""} МБ
+              {total ? t(" из {megabytes}", { megabytes: megabytes(total) }) : ""} {t("МБ")}
             </small>
           )}
         </div>
@@ -179,7 +183,7 @@ function UpdateCard() {
         <>
           {agentWorks && (
             <p className="is-warning" data-testid="update-running-jobs-warn">
-              Сейчас идёт работа. Перезапуск её остановит.
+              {t("Сейчас идёт работа. Перезапуск её остановит.")}
             </p>
           )}
           <div className="btn-row">
@@ -189,7 +193,7 @@ function UpdateCard() {
               onClick={() => void installAvailableUpdate()}
               data-testid="update-install-btn"
             >
-              {phase === "error" ? "Повторить" : "Установить и перезапустить"}
+              {phase === "error" ? t("Повторить") : t("Установить и перезапустить")}
             </button>
             <button
               type="button"
@@ -197,7 +201,7 @@ function UpdateCard() {
               onClick={() => void skipAvailableUpdate()}
               data-testid="update-skip-btn"
             >
-              Пропустить версию
+              {t("Пропустить версию")}
             </button>
           </div>
         </>

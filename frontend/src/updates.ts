@@ -5,10 +5,10 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import type { DownloadEvent } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
 
+import { t } from "./i18n";
 import { onUpdateProgress } from "./api/events";
 import { api } from "./api/ipc";
 import type { AvailableUpdatePayload, UpdateChannel } from "./api/types";
-import i18n from "./i18n";
 import { settingsRef, useSettingsStore } from "./store/settings";
 import { useUiStore } from "./store/ui";
 
@@ -73,7 +73,7 @@ export const useUpdateStore = create<UpdateStoreState>()((set) => ({
     set({
       checking: false,
       available: null,
-          phase: "idle",
+      phase: "idle",
       downloadedBytes: 0,
       totalBytes: null,
       error: null,
@@ -165,7 +165,7 @@ export async function checkForUpdatesOnStart(): Promise<void> {
     pendingUpdateHandle = createBackendUpdateHandle(update);
     useUpdateStore.setState({
       available: toAvailableInfo(update),
-          phase: "idle",
+      phase: "idle",
       downloadedBytes: 0,
       totalBytes: null,
       error: null,
@@ -180,7 +180,10 @@ export async function checkForUpdatesOnStart(): Promise<void> {
 export async function checkForUpdatesInteractive(channelOverride?: UpdateChannel): Promise<void> {
   const ui = useUiStore.getState();
   if (!isTauri()) {
-    ui.pushToast("info", i18n.t("updates.checkFailed", { error: "not running in Tauri" }));
+    ui.pushToast(
+      "info",
+      t("Не удалось проверить обновления: {error}", { error: "not running in Tauri" }),
+    );
     return;
   }
   useUpdateStore.setState({ checking: true, error: null });
@@ -193,7 +196,10 @@ export async function checkForUpdatesInteractive(channelOverride?: UpdateChannel
       useUpdateStore.setState({ checking: false, available: null });
       ui.pushToast(
         "info",
-        `${i18n.t("updates.upToDate", { version: result.current_version })} (${updateChannelLabel(result.channel)})`,
+        t("Установлена последняя версия: {version} ({channel})", {
+          version: result.current_version,
+          channel: updateChannelLabel(result.channel),
+        }),
       );
       return;
     }
@@ -210,7 +216,9 @@ export async function checkForUpdatesInteractive(channelOverride?: UpdateChannel
     useUpdateStore.setState({ checking: false });
     ui.pushToast(
       "error",
-      i18n.t("updates.checkFailed", { error: e instanceof Error ? e.message : String(e) }),
+      t("Не удалось проверить обновления: {error}", {
+        error: e instanceof Error ? e.message : String(e),
+      }),
     );
   }
 }
@@ -231,12 +239,12 @@ export async function skipAvailableUpdate(): Promise<void> {
   pendingUpdateHandle = null;
   useUpdateStore.setState({
     available: null,
-      phase: "idle",
+    phase: "idle",
     downloadedBytes: 0,
     totalBytes: null,
     error: null,
   });
-  useUiStore.getState().pushToast("info", `Версия v${ver} пропущена`);
+  useUiStore.getState().pushToast("info", t("Версия v{ver} пропущена", { ver }));
 }
 
 /** Скачивает и устанавливает доступное обновление с живым прогрессом (`Started` / `Progress` / `Finished`). */
@@ -245,7 +253,7 @@ export async function installAvailableUpdate(): Promise<void> {
   if (!handle) {
     useUpdateStore.setState({
       phase: "error",
-      error: "Нет активного дескриптора обновления — повторите проверку.",
+      error: t("Нет активного дескриптора обновления — повторите проверку."),
     });
     return;
   }
@@ -276,6 +284,6 @@ export async function installAvailableUpdate(): Promise<void> {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     useUpdateStore.setState({ phase: "error", error: msg });
-    useUiStore.getState().pushToast("error", `Не удалось установить обновление: ${msg}`);
+    useUiStore.getState().pushToast("error", t("Не удалось установить обновление: {msg}", { msg }));
   }
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t } from "../../i18n";
 import type { ChatMessageRow, MessageRewindPreview } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { Segmented } from "../common/parts";
@@ -51,14 +52,14 @@ export function UserMessage({
               onClick={() => void start("edit")}
               data-testid={`msg-edit-btn-${message.id}`}
             >
-              Изменить
+              {t("Изменить")}
             </button>
             <button
               type="button"
               onClick={() => void start("delete")}
               data-testid={`msg-delete-btn-${message.id}`}
             >
-              Удалить
+              {t("Удалить")}
             </button>
           </div>
         )}
@@ -84,7 +85,7 @@ export function UserMessage({
   return (
     <section
       className="rewind bracket"
-      aria-label={edit ? "Изменить сообщение" : "Удалить сообщение"}
+      aria-label={edit ? t("Изменить сообщение") : t("Удалить сообщение")}
       data-testid={`msg-edit-box-${message.id}`}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -96,7 +97,7 @@ export function UserMessage({
       {edit ? (
         <textarea
           autoFocus
-          aria-label="Сообщение"
+          aria-label={t("Сообщение")}
           rows={2}
           value={text}
           onChange={(e) => setRewind({ ...rewind, text: e.target.value })}
@@ -108,21 +109,23 @@ export function UserMessage({
           }}
         />
       ) : (
-        <strong>Удалить сообщение?</strong>
+        <strong>{t("Удалить сообщение?")}</strong>
       )}
       <p>
-        {edit && "Агент начнёт отсюда заново. "}
-        {after > 0 && `Дальше в чате сотрётся сообщений: ${after}.`}
-        {!edit && after === 0 && "После него в чате ничего нет."}
+        {edit && t("Агент начнёт отсюда заново. ")}
+        {after > 0 && t("Дальше в чате сотрётся сообщений: {after}.", { after })}
+        {!edit && after === 0 && t("После него в чате ничего нет.")}
       </p>
       {preview.pending_staged_count > 0 && (
         <div className="rewind-proposals">
-          <span>Предложения после него: {preview.pending_staged_count}</span>
+          <span>
+            {t("Предложения после него:")} {preview.pending_staged_count}
+          </span>
           <Segmented
-            label="Предложения агента"
+            label={t("Предложения агента")}
             options={[
-              { id: "keep", label: "Оставить" },
-              { id: "discard", label: "Отменить" },
+              { id: "keep", label: t("Оставить") },
+              { id: "discard", label: t("Отменить") },
             ]}
             value={proposals}
             onChange={setProposals}
@@ -132,7 +135,7 @@ export function UserMessage({
       )}
       <div className="btn-row is-end">
         <button type="button" className="btn is-quiet" onClick={() => setRewind(null)}>
-          {edit ? "Не менять" : "Не удалять"}
+          {edit ? t("Не менять") : t("Не удалять")}
         </button>
         <button
           type="button"
@@ -141,7 +144,7 @@ export function UserMessage({
           onClick={() => void apply()}
           data-testid={`msg-${edit ? "edit-save" : "delete-confirm"}-${message.id}`}
         >
-          {edit ? "Отправить заново" : "Удалить"}
+          {edit ? t("Отправить заново") : t("Удалить")}
         </button>
       </div>
     </section>

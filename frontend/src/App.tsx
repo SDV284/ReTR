@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { plural, t, useUiLanguage } from "./i18n";
 import {
   onAgentEvent,
   onExitRequested,
@@ -28,10 +29,11 @@ import {
 import { settingsRef, useSettingsStore } from "./store/settings";
 import { useUiStore } from "./store/ui";
 import { checkForUpdatesOnStart } from "./updates";
-import { formatPlural } from "./utils/format";
 
 export default function App() {
   useHotkeys();
+  // Перерисовывает всё окно при смене языка.
+  useUiLanguage();
 
   const uiMode = useRetrStore((s) => s.uiMode);
   const project = useRetrStore((s) => s.project);
@@ -126,40 +128,40 @@ export default function App() {
                 await api.appExit();
                 return;
               }
-              const count = (n: number, one: string, few: string, many: string) =>
-                formatPlural(n, "ru", one, few, many);
               const details: Array<[string, string]> = [];
               if (dirty > 0)
-                details.push(["Не записано в игру", count(dirty, "файл", "файла", "файлов")]);
+                details.push([t("Не записано в игру"), plural(dirty, "файл|файла|файлов")]);
               if (unsaved > 0)
-                details.push(["Не сохранено", count(unsaved, "правка", "правки", "правок")]);
+                details.push([t("Не сохранено"), plural(unsaved, "правка|правки|правок")]);
               if (pendingSaves > 0)
-                details.push(["Ещё сохраняется", count(pendingSaves, "правка", "правки", "правок")]);
+                details.push([t("Ещё сохраняется"), plural(pendingSaves, "правка|правки|правок")]);
               if (active > 0)
-                details.push(["Идёт работа", count(active, "задача", "задачи", "задач")]);
+                details.push([t("Идёт работа"), plural(active, "задача|задачи|задач")]);
               const buttons = needsSyncOrSave
                 ? [
                     {
                       id: "sync_exit",
-                      label: "Записать и выйти",
+                      label: t("Записать и выйти"),
                       variant: "primary" as const,
                     },
                     {
                       id: "exit",
-                      label: "Выйти без записи",
+                      label: t("Выйти без записи"),
                       variant: "danger" as const,
                     },
-                    { id: "cancel", label: "Отмена" },
+                    { id: "cancel", label: t("Отмена") },
                   ]
                 : [
-                    { id: "exit", label: "Остановить и выйти", variant: "danger" as const },
-                    { id: "cancel", label: "Отмена" },
+                    { id: "exit", label: t("Остановить и выйти"), variant: "danger" as const },
+                    { id: "cancel", label: t("Отмена") },
                   ];
               const choice = await useUiStore.getState().confirm({
-                title: "Выйти из ReTR?",
+                title: t("Выйти из ReTR?"),
                 message: needsSyncOrSave
-                  ? `Переводы появятся в игре только после записи.${active > 0 ? " Текущая работа остановится." : ""}`
-                  : "Текущая работа остановится, готовое сохранится.",
+                  ? t("Переводы появятся в игре только после записи.{rest}", {
+                      rest: active > 0 ? t(" Текущая работа остановится.") : "",
+                    })
+                  : t("Текущая работа остановится, готовое сохранится."),
                 details,
                 buttons,
               });
@@ -180,20 +182,22 @@ export default function App() {
                 }
                 if (outcome.status === "conflict") {
                   const next = await useUiStore.getState().confirm({
-                    title: "Файлы игры изменились не в ReTR",
-                    message: `${outcome.message} Выход отменён, ваши правки сохранены в базе данных.`,
+                    title: t("Файлы игры изменились не в ReTR"),
+                    message: t("{message} Выход отменён, ваши правки сохранены в базе данных.", {
+                      message: outcome.message,
+                    }),
                     buttons: [
                       {
                         id: "force_sync_exit",
-                        label: "Перезаписать и выйти",
+                        label: t("Перезаписать и выйти"),
                         variant: "primary" as const,
                       },
                       {
                         id: "exit_without_sync",
-                        label: "Выйти без записи",
+                        label: t("Выйти без записи"),
                         variant: "danger" as const,
                       },
-                      { id: "stay", label: "Остаться" },
+                      { id: "stay", label: t("Остаться") },
                     ],
                   });
                   if (next === "force_sync_exit") {
@@ -207,13 +211,16 @@ export default function App() {
                 }
                 if (outcome.status === "skipped") {
                   const next = await useUiStore.getState().confirm({
-                    title: "Не все реплики записаны на диск",
-                    message: `${outcome.message} Выход отменён, чтобы вы могли проверить и разрешить пропуск.`,
+                    title: t("Не все реплики записаны на диск"),
+                    message: t(
+                      "{message} Выход отменён, чтобы вы могли проверить и разрешить пропуск.",
+                      { message: outcome.message },
+                    ),
                     buttons: [
-                      { id: "stay", label: "Остаться и проверить", variant: "primary" as const },
+                      { id: "stay", label: t("Остаться и проверить"), variant: "primary" as const },
                       {
                         id: "exit_without_sync",
-                        label: "Выйти без записи",
+                        label: t("Выйти без записи"),
                         variant: "danger" as const,
                       },
                     ],
@@ -224,16 +231,18 @@ export default function App() {
                   return;
                 }
                 const next = await useUiStore.getState().confirm({
-                  title: "Не удалось записать в игру",
-                  message: `${outcome.message} Выход отменён, ввод сохранён.`,
+                  title: t("Не удалось записать в игру"),
+                  message: t("{message} Выход отменён, ввод сохранён.", {
+                    message: outcome.message,
+                  }),
                   buttons: [
-                    { id: "retry", label: "Повторить", variant: "primary" as const },
+                    { id: "retry", label: t("Повторить"), variant: "primary" as const },
                     {
                       id: "exit_without_sync",
-                      label: "Выйти без записи",
+                      label: t("Выйти без записи"),
                       variant: "danger" as const,
                     },
-                    { id: "stay", label: "Остаться" },
+                    { id: "stay", label: t("Остаться") },
                   ],
                 });
                 if (next === "retry") {

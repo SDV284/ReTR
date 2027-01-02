@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { CharacterCard, EntryRow } from "../api/types";
 
 /** Кто говорит: имя из Библии, иначе тег из игры. */
@@ -10,8 +11,8 @@ export function speakerLabel(
     const card = characters?.find((c) => c.tag === tag);
     return card?.translated_name || card?.original_name || tag;
   }
-  if (entry.block_kind === "choice") return "Выбор";
-  return entry.block_kind === "string" ? "Интерфейс" : "Рассказчик";
+  if (entry.block_kind === "choice") return t("Выбор");
+  return entry.block_kind === "string" ? t("Интерфейс") : t("Рассказчик");
 }
 
 /** Имя в оригинале, если в списке показан перевод имени. */

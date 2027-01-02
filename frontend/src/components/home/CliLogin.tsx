@@ -1,5 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { t } from "../../i18n";
+import { tb } from "../../i18n/backend";
 import type { HarnessDetectedInfo } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { useUiStore } from "../../store/ui";
@@ -41,9 +43,9 @@ export function CliLogin({
   const copyLink = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url);
-      useUiStore.getState().pushToast("info", "Ссылка скопирована");
+      useUiStore.getState().pushToast("info", t("Ссылка скопирована"));
     } catch {
-      useUiStore.getState().pushToast("warning", "Не удалось скопировать ссылку");
+      useUiStore.getState().pushToast("warning", t("Не удалось скопировать ссылку"));
     }
   };
   const submit = async (e: FormEvent) => {
@@ -60,24 +62,24 @@ export function CliLogin({
   return (
     <section
       className="connection-panel bracket"
-      aria-label={`Вход в ${h.name}`}
+      aria-label={t("Вход в {name}", { name: h.name })}
       data-testid={`harness-auth-log-${h.id}`}
     >
       <h3>
         {waitsForBrowser
-          ? "Подтвердите вход в браузере"
+          ? t("Подтвердите вход в браузере")
           : running
-            ? "Вход в аккаунт"
-            : `Войдите в ${h.name}`}
+            ? t("Вход в аккаунт")
+            : t("Войдите в {name}", { name: h.name })}
       </h3>
       <p>
         {waitsForBrowser
-          ? "Если браузер показал код или ссылку, вставьте их ниже."
-          : "ReTR хранит этот вход отдельно, ваша обычная программа не изменится."}
+          ? t("Если браузер показал код или ссылку, вставьте их ниже.")
+          : t("ReTR хранит этот вход отдельно, ваша обычная программа не изменится.")}
       </p>
       {auth?.error && (
         <p className="is-warning" role="alert">
-          {auth.error}
+          {tb(auth.error)}
         </p>
       )}
       {running && auth?.url && (
@@ -88,10 +90,10 @@ export function CliLogin({
             onClick={() => void openPage(auth.url!)}
             data-testid={`harness-auth-open-url-${h.id}`}
           >
-            Открыть страницу входа
+            {t("Открыть страницу входа")}
           </button>
           <button type="button" className="btn is-quiet" onClick={() => void copyLink(auth.url!)}>
-            Скопировать ссылку
+            {t("Скопировать ссылку")}
           </button>
         </div>
       )}
@@ -102,7 +104,7 @@ export function CliLogin({
           data-testid={`harness-auth-code-form-${h.id}`}
         >
           <label className="field">
-            Код или ссылка из браузера
+            {t("Код или ссылка из браузера")}
             <input
               value={code}
               onChange={(e) => setCode(e.target.value)}
@@ -118,7 +120,7 @@ export function CliLogin({
             disabled={!code.trim() || submitting}
             data-testid={`harness-auth-code-submit-${h.id}`}
           >
-            Подтвердить
+            {t("Подтвердить")}
           </button>
         </form>
       )}
@@ -126,7 +128,11 @@ export function CliLogin({
         <div className="panel-foot">
           <span className="work-note" role="status">
             <i className="state-mark is-running" />
-            {waitsForBrowser ? "Жду вход" : (auth?.message ?? "Запускаю вход")}
+            {waitsForBrowser
+              ? t("Жду вход")
+              : auth?.message
+                ? tb(auth.message)
+                : t("Запускаю вход")}
           </span>
           <button
             type="button"
@@ -134,7 +140,7 @@ export function CliLogin({
             onClick={() => void cancelHarnessLogin(h.id)}
             data-testid={`harness-login-cancel-${h.id}`}
           >
-            Отменить вход
+            {t("Отменить вход")}
           </button>
         </div>
       ) : (
@@ -145,10 +151,10 @@ export function CliLogin({
             onClick={() => void loginHarness(h.id)}
             data-testid={`harness-login-btn-${h.id}`}
           >
-            {auth?.error ? "Войти снова" : "Войти"}
+            {auth?.error ? t("Войти снова") : t("Войти")}
           </button>
           <button type="button" className="btn is-quiet" onClick={onClose}>
-            Позже
+            {t("Позже")}
           </button>
         </div>
       )}

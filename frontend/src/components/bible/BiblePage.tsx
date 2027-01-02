@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { type Msg, msg, t } from "../../i18n";
 import { api } from "../../api/ipc";
 import { useSlidingMark } from "../../motion/motion";
 import { useRetrStore } from "../../store/retr";
@@ -10,10 +11,10 @@ import { CharacterForm } from "./CharacterForm";
 import { TermForm } from "./TermForm";
 import { type BibleDrafts, useBibleDrafts } from "./useBibleDrafts";
 
-const TABS: ReadonlyArray<{ id: BibleTab; label: string }> = [
-  { id: "characters", label: "Персонажи" },
-  { id: "glossary", label: "Глоссарий" },
-  { id: "rules", label: "Стиль" },
+const TABS: ReadonlyArray<{ id: BibleTab; label: Msg }> = [
+  { id: "characters", label: msg("Персонажи") },
+  { id: "glossary", label: msg("Глоссарий") },
+  { id: "rules", label: msg("Стиль") },
 ];
 
 /** Библия во весь центр: здесь её правят. В панели справа её только читают. */
@@ -67,28 +68,28 @@ export function BiblePage() {
   }, []);
 
   return (
-    <main ref={page} className="chat bible" aria-label="Библия" data-testid="bible-editor">
+    <main ref={page} className="chat bible" aria-label={t("Библия")} data-testid="bible-editor">
       <header className="chat-head">
-        <h1>Библия</h1>
+        <h1>{t("Библия")}</h1>
         <small>{project?.name}</small>
       </header>
       <div className="bible-bar">
-        <div ref={tabs} className="tool-tabs" role="tablist" aria-label="Разделы Библии">
-          {TABS.map((t) => (
+        <div ref={tabs} className="tool-tabs" role="tablist" aria-label={t("Разделы Библии")}>
+          {TABS.map((item) => (
             <button
-              key={t.id}
+              key={item.id}
               type="button"
               role="tab"
-              aria-selected={d.tab === t.id}
-              onClick={() => d.setTab(t.id)}
-              data-testid={`bible-tab-${t.id}`}
+              aria-selected={d.tab === item.id}
+              onClick={() => d.setTab(item.id)}
+              data-testid={`bible-tab-${item.id}`}
             >
-              {t.label}
+              {t(item.label)}
             </button>
           ))}
         </div>
         <SwitchRow
-          title="Агент может дополнять"
+          title={t("Агент может дополнять")}
           checked={policy === "checkpoint"}
           onChange={(on) => void setPolicy(on ? "checkpoint" : "read_only")}
           testId="bible-page-policy"
@@ -98,18 +99,18 @@ export function BiblePage() {
             type="button"
             className="btn"
             onClick={() => void d.autoBuild()}
-            title="Агент прочитает первые сцены и заполнит карточки"
+            title={t("Агент прочитает первые сцены и заполнит карточки")}
             data-testid="bible-autobuild-btn"
           >
-            Собрать с агентом
+            {t("Собрать с агентом")}
           </button>
         )}
         <button
           type="button"
           className="tool"
           onClick={() => void collapse()}
-          title="Свернуть в панель"
-          aria-label="Свернуть Библию в панель"
+          title={t("Свернуть в панель")}
+          aria-label={t("Свернуть Библию в панель")}
           data-testid="bible-close-btn"
         >
           <IconCollapse size={16} />
@@ -118,13 +119,13 @@ export function BiblePage() {
       {buildSession !== null && (
         <div className="bible-build" role="status">
           <i className="is-running" />
-          <span>Агент собирает Библию</span>
+          <span>{t("Агент собирает Библию")}</span>
           <button
             type="button"
             className="btn is-quiet"
             onClick={() => void cancelTurn(buildSession)}
           >
-            Остановить
+            {t("Остановить")}
           </button>
         </div>
       )}
@@ -132,13 +133,13 @@ export function BiblePage() {
         <div className="bible-body" />
       ) : d.tab === "rules" ? (
         <div className="bible-card">
-          <h2>Правила перевода</h2>
+          <h2>{t("Правила перевода")}</h2>
           <label className="field">
-            Агент читает их перед каждой задачей
+            {t("Агент читает их перед каждой задачей")}
             <textarea
               rows={9}
               value={d.rules}
-              placeholder="Кавычки «ёлочки», имена склоняем, теги не трогаем"
+              placeholder={t("Кавычки «ёлочки», имена склоняем, теги не трогаем")}
               onChange={(e) => d.setRules(e.target.value)}
               data-testid="bible-rules-textarea"
             />
@@ -151,7 +152,7 @@ export function BiblePage() {
       )}
       {d.isDirty && (
         <footer className="bible-save bracket">
-          <span>Есть несохранённые изменения</span>
+          <span>{t("Есть несохранённые изменения")}</span>
           <button
             type="button"
             className="btn is-quiet"
@@ -159,7 +160,7 @@ export function BiblePage() {
             onClick={() => void d.discard()}
             data-testid="bible-discard-btn"
           >
-            Отменить
+            {t("Отменить")}
           </button>
           <button
             type="button"
@@ -169,7 +170,7 @@ export function BiblePage() {
             title="Ctrl+S"
             data-testid="bible-save-btn"
           >
-            {d.saving ? "Сохраняю" : "Сохранить"}
+            {d.saving ? t("Сохраняю") : t("Сохранить")}
           </button>
         </footer>
       )}
@@ -235,7 +236,9 @@ function CardList({
         />
       </label>
       <div ref={list} role="listbox" aria-label={label} onKeyDown={step}>
-        {items.length === 0 && <p className="tool-note">{d.search.trim() ? "Ничего не нашлось." : empty}</p>}
+        {items.length === 0 && (
+          <p className="tool-note">{d.search.trim() ? t("Ничего не нашлось.") : empty}</p>
+        )}
         {items.map((i) => (
           <button
             key={i.key}
@@ -248,7 +251,14 @@ function CardList({
           >
             <strong>{i.title}</strong>
             <small>
-              {i.dirty && <i className="unsaved" role="img" aria-label="Не сохранено" title="Не сохранено" />}
+              {i.dirty && (
+                <i
+                  className="unsaved"
+                  role="img"
+                  aria-label={t("Не сохранено")}
+                  title={t("Не сохранено")}
+                />
+              )}
               {i.count || ""}
             </small>
             {i.original && i.original !== i.title && <small>{i.original}</small>}
@@ -257,7 +267,7 @@ function CardList({
         ))}
       </div>
       <button type="button" className="btn" onClick={onAdd} data-testid={addTestId}>
-        Добавить
+        {t("Добавить")}
       </button>
     </div>
   );
@@ -281,14 +291,14 @@ function Characters({ d }: { d: BibleDrafts }) {
     <>
       <CardList
         d={d}
-        label="Персонажи"
-        placeholder="Найти персонажа"
-        empty="Персонажей пока нет."
+        label={t("Персонажи")}
+        placeholder={t("Найти персонажа")}
+        empty={t("Персонажей пока нет.")}
         items={d.filteredChars.map(({ key, draft, dirty }) => ({
           key,
           title: charTitle(draft),
           original: draft.original_name,
-          missing: draft.speech_style.trim() ? undefined : "нет описания",
+          missing: draft.speech_style.trim() ? undefined : t("нет описания"),
           dirty,
           count: counts[draft.isNew ? draft.tag : draft.originalTag],
           testId: `bible-char-item-${draft.tag || key}`,
@@ -305,8 +315,9 @@ function Characters({ d }: { d: BibleDrafts }) {
       ) : (
         <div className="bible-card">
           <p className="tool-note">
-            Агент переводит точнее, когда знает, кто говорит. Соберите карточки с ним или добавьте
-            первую сами.
+            {t(
+              "Агент переводит точнее, когда знает, кто говорит. Соберите карточки с ним или добавьте первую сами.",
+            )}
           </p>
         </div>
       )}
@@ -320,12 +331,12 @@ function Glossary({ d }: { d: BibleDrafts }) {
     <>
       <CardList
         d={d}
-        label="Глоссарий"
-        placeholder="Найти термин"
-        empty="Терминов пока нет."
+        label={t("Глоссарий")}
+        placeholder={t("Найти термин")}
+        empty={t("Терминов пока нет.")}
         items={d.filteredGlossary.map(({ key, draft, dirty }) => ({
           key,
-          title: draft.target_term.trim() || draft.source_term.trim() || "Новый термин",
+          title: draft.target_term.trim() || draft.source_term.trim() || t("Новый термин"),
           original: draft.source_term,
           dirty,
           testId: `bible-term-item-${draft.source_term || key}`,
@@ -342,8 +353,9 @@ function Glossary({ d }: { d: BibleDrafts }) {
       ) : (
         <div className="bible-card">
           <p className="tool-note">
-            Добавьте слова, которые всегда переводятся одинаково. ReTR отметит реплики, где они
-            переведены иначе.
+            {t(
+              "Добавьте слова, которые всегда переводятся одинаково. ReTR отметит реплики, где они переведены иначе.",
+            )}
           </p>
         </div>
       )}

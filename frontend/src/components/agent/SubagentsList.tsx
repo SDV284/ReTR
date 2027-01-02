@@ -1,6 +1,7 @@
 import { useMemo } from "react";
+import { t } from "../../i18n";
 import type { ChatSessionRow } from "../../api/types";
-import { type SessionStreamState, useRetrStore } from "../../store/retr";
+import { chatTitle, type SessionStreamState, useRetrStore } from "../../store/retr";
 import { useModelLabel } from "./useModelLabel";
 import { WorkBar } from "../common/parts";
 
@@ -16,16 +17,16 @@ export function getSubagentStatusMeta(
   running: boolean,
 ): { label: string; tone: "running" | "done" | "cancelled" | "error" } {
   if (running) {
-    return { label: "Работает", tone: "running" };
+    return { label: t("Работает"), tone: "running" };
   }
   const st = (session.status ?? "").toLowerCase();
   if (st === "cancelled" || st === "canceled") {
-    return { label: "Остановлен", tone: "cancelled" };
+    return { label: t("Остановлен"), tone: "cancelled" };
   }
   if (st === "failed" || st === "error") {
-    return { label: "Ошибка", tone: "error" };
+    return { label: t("Ошибка"), tone: "error" };
   }
-  return { label: "Готово", tone: "done" };
+  return { label: t("Готово"), tone: "done" };
 }
 
 export function partitionSubagents(
@@ -58,13 +59,13 @@ function resolveParentLabel(
   sessionById: Map<number, ChatSessionRow>,
 ): string {
   if (session.parent_session_id === null) {
-    return "Без чата";
+    return t("Без чата");
   }
   const parent = sessionById.get(session.parent_session_id);
   if (!parent) {
-    return "Чат удалён";
+    return t("Чат удалён");
   }
-  return parent.title;
+  return chatTitle(parent.title);
 }
 
 interface SubagentsListProps {
@@ -97,7 +98,7 @@ export function SubagentsList({
   if (all.length === 0) {
     return (
       <p className="tool-note" data-testid={`${testIdPrefix}-empty`}>
-        Агент ещё не запускал помощников в этом проекте.
+        {t("Агент ещё не запускал помощников в этом проекте.")}
       </p>
     );
   }
@@ -130,17 +131,19 @@ export function SubagentsList({
           >
             {status.label}
           </small>
-          {isRunning && <WorkBar percent={null} label={`Работает: ${s.title}`} />}
+          {isRunning && (
+            <WorkBar percent={null} label={t("Работает: {title}", { title: s.title })} />
+          )}
         </button>
         {isRunning && (
           <button
             type="button"
             className="btn"
             onClick={() => void cancelAgentTurn(s.id)}
-            aria-label={`Остановить субагента ${s.title}`}
+            aria-label={t("Остановить субагента {title}", { title: s.title })}
             data-testid={`${testIdPrefix}-stop-${s.id}`}
           >
-            Остановить
+            {t("Остановить")}
           </button>
         )}
       </div>

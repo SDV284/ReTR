@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { t } from "../../i18n";
 import { pickProjectFolder } from "../../api/dialogs";
 import type {
   BatchJobSummary,
@@ -6,7 +7,7 @@ import type {
   LineProgress,
   RecentProjectSummary,
 } from "../../api/types";
-import { useRetrStore } from "../../store/retr";
+import { chatTitle, useRetrStore } from "../../store/retr";
 import { shortLangCode } from "../../utils/format";
 import { IconFolder, IconPlus } from "../common/Icons";
 import { ActionMenu, ProgressBar } from "../common/parts";
@@ -50,8 +51,8 @@ export function ProjectsSidebar() {
     <button
       type="button"
       className="tool"
-      title="Открыть игру"
-      aria-label="Открыть игру"
+      title={t("Открыть игру")}
+      aria-label={t("Открыть игру")}
       onClick={async () => {
         const folder = await pickProjectFolder();
         if (folder) await inspectFolderForOpen(folder);
@@ -64,7 +65,7 @@ export function ProjectsSidebar() {
 
   if (collapsed) {
     return (
-      <aside className="projects is-mini" aria-label="Проекты" data-testid="projects-sidebar">
+      <aside className="projects is-mini" aria-label={t("Проекты")} data-testid="projects-sidebar">
         {projects.map((p) => {
           const active = isActive(p);
           const progress = (active ? project?.overview : p.overview)?.progress;
@@ -76,7 +77,9 @@ export function ProjectsSidebar() {
               title={p.name}
               aria-label={p.name}
               aria-current={active || undefined}
-              onClick={() => void openProject(p.game_root, active ? project?.target_lang : p.target_lang)}
+              onClick={() =>
+                void openProject(p.game_root, active ? project?.target_lang : p.target_lang)
+              }
             >
               {initials(p.name)}
               {progress && <ProgressBar progress={progress} />}
@@ -89,13 +92,13 @@ export function ProjectsSidebar() {
   }
 
   return (
-    <aside className="projects" aria-label="Проекты" data-testid="projects-sidebar">
+    <aside className="projects" aria-label={t("Проекты")} data-testid="projects-sidebar">
       <header>
-        <h2>Проекты</h2>
+        <h2>{t("Проекты")}</h2>
         {addButton}
       </header>
       <div className="projects-list">
-        {projects.length === 0 && <p className="tool-note">Здесь появятся открытые игры.</p>}
+        {projects.length === 0 && <p className="tool-note">{t("Здесь появятся открытые игры.")}</p>}
         {projects.map((p) =>
           isActive(p) ? (
             <ActiveProject key={p.game_root} />
@@ -147,7 +150,7 @@ function ProjectTitle({
     <>
       <strong>{name}</strong>
       <small className={missing ? "is-warning" : ""}>
-        {missing ? "нет папки" : `${shortLangCode(lang)}${pct === null ? "" : ` ${pct}%`}`}
+        {missing ? t("нет папки") : `${shortLangCode(lang)}${pct === null ? "" : ` ${pct}%`}`}
       </small>
       {progress && <ProgressBar progress={progress} />}
     </>
@@ -200,24 +203,24 @@ function ActiveProject() {
           />
         </button>
         <ActionMenu
-          label={`Действия: ${project.name}`}
+          label={t("Действия: {name}", { name: project.name })}
           testId="project-menu-btn"
           items={[
             ...langs.map((lang) => ({
               id: `lang-${lang}`,
-              label: `Перейти на язык ${lang}`,
+              label: t("Перейти на язык {lang}", { lang }),
               run: () => void openProject(project.game_root, lang),
             })),
             {
               id: "folder",
-              label: "Открыть папку",
+              label: t("Открыть папку"),
               separated: langs.length > 0,
               run: () => void openInExplorer(project.game_root),
             },
-            { id: "refresh", label: "Обновить из игры", run: () => void refreshFromGame() },
+            { id: "refresh", label: t("Обновить из игры"), run: () => void refreshFromGame() },
             {
               id: "remove",
-              label: "Убрать из списка",
+              label: t("Убрать из списка"),
               separated: true,
               run: () => void removeRecentProject(project.game_root),
             },
@@ -226,7 +229,7 @@ function ActiveProject() {
       </div>
       {open && editor && <ProjectFiles />}
       {open && !editor && (
-        <div role="group" aria-label={`Чаты ${project.name}`}>
+        <div role="group" aria-label={t("Чаты {name}", { name: project.name })}>
           {main.map((s) => (
             <div key={s.id}>
               <ChatItem session={s} canDelete={main.length > 1} />
@@ -246,7 +249,7 @@ function ActiveProject() {
             data-testid="new-session-btn"
           >
             <IconPlus size={11} />
-            <span>Новый чат</span>
+            <span>{t("Новый чат")}</span>
           </button>
         </div>
       )}
@@ -261,7 +264,7 @@ function ProjectFiles() {
   const elsewhere = useRetrStore((s) => s.searchQuery.trim() !== "" || s.bibleDrawerOpen);
   const selectFile = useRetrStore((s) => s.selectFile);
   return (
-    <div role="group" aria-label="Файлы проекта">
+    <div role="group" aria-label={t("Файлы проекта")}>
       <button
         type="button"
         className="chat-item is-all"
@@ -269,7 +272,7 @@ function ProjectFiles() {
         onClick={() => void selectFile(null, undefined)}
         data-testid="wb-file-all"
       >
-        <span>Весь проект</span>
+        <span>{t("Весь проект")}</span>
       </button>
       {files.map((f) => (
         <button
@@ -277,7 +280,11 @@ function ProjectFiles() {
           type="button"
           className="file-item"
           aria-current={(selected === f.id && !elsewhere) || undefined}
-          title={f.dirty_export ? `${f.rel_tl_path}, ещё не записан в игру` : f.rel_tl_path}
+          title={
+            f.dirty_export
+              ? t("{rel_tl_path}, ещё не записан в игру", { rel_tl_path: f.rel_tl_path })
+              : f.rel_tl_path
+          }
           onClick={() => void selectFile(f.id, undefined)}
           data-testid={`wb-file-${f.id}`}
         >
@@ -302,7 +309,7 @@ function useChatState(session: ChatSessionRow) {
 
 function ChatMark({ running }: { running: boolean }) {
   return running ? (
-    <i className="state-mark is-running" role="img" aria-label="Работает" />
+    <i className="state-mark is-running" role="img" aria-label={t("Работает")} />
   ) : (
     <i className="state-mark" />
   );
@@ -318,7 +325,7 @@ function ChatItem({ session, canDelete }: { session: ChatSessionRow; canDelete: 
   const commit = () => {
     const title = draft?.trim();
     setDraft(null);
-    if (title && title !== session.title) void renameSession(session.id, title);
+    if (title && title !== chatTitle(session.title)) void renameSession(session.id, title);
   };
 
   if (draft !== null) {
@@ -327,7 +334,7 @@ function ChatItem({ session, canDelete }: { session: ChatSessionRow; canDelete: 
         <ChatMark running={running} />
         <input
           autoFocus
-          aria-label="Название чата"
+          aria-label={t("Название чата")}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onFocus={(e) => e.target.select()}
@@ -348,24 +355,28 @@ function ChatItem({ session, canDelete }: { session: ChatSessionRow; canDelete: 
         type="button"
         className="chat-item"
         aria-current={selected || undefined}
-        title={session.title}
+        title={chatTitle(session.title)}
         onClick={() => void selectSession(session.id)}
-        onDoubleClick={() => setDraft(session.title)}
+        onDoubleClick={() => setDraft(chatTitle(session.title))}
         data-testid={`sidebar-session-${session.id}`}
       >
         <ChatMark running={running} />
-        <span key={session.title}>{session.title}</span>
+        <span key={session.title}>{chatTitle(session.title)}</span>
       </button>
       <ActionMenu
-        label={`Действия с чатом ${session.title}`}
+        label={t("Действия с чатом {title}", { title: chatTitle(session.title) })}
         testId={`session-menu-${session.id}`}
         items={[
-          { id: "rename", label: "Переименовать", run: () => setDraft(session.title) },
+          {
+            id: "rename",
+            label: t("Переименовать"),
+            run: () => setDraft(chatTitle(session.title)),
+          },
           ...(canDelete
             ? [
                 {
                   id: "delete",
-                  label: "Удалить чат",
+                  label: t("Удалить чат"),
                   danger: true,
                   run: () => void deleteSession(session.id),
                 },
@@ -385,12 +396,12 @@ function SubagentItem({ session }: { session: ChatSessionRow }) {
       type="button"
       className="chat-item is-child"
       aria-current={selected || undefined}
-      title={session.title}
+      title={chatTitle(session.title)}
       onClick={() => void selectSession(session.id)}
       data-testid={`sidebar-subagent-${session.id}`}
     >
       <ChatMark running={running} />
-      <span>{session.title}</span>
+      <span>{chatTitle(session.title)}</span>
     </button>
   );
 }
@@ -410,14 +421,14 @@ function BatchLine() {
       onClick={() => setOpen(true)}
       data-testid="batch-menu-btn"
     >
-      <span>Пакетный перевод</span>
+      <span>{t("Пакетный перевод")}</span>
       <small>
         {job
           ? job.status === "running"
             ? `${Math.floor(pct)}%`
-            : "пауза"
+            : t("пауза")
           : left > 0
-            ? `ещё ${left}`
+            ? t("ещё {left}", { left })
             : ""}
       </small>
       {job && (

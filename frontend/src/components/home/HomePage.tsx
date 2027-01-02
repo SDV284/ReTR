@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type Msg, msg, plural, t } from "../../i18n";
 import { listenFolderDrag } from "../../api/dragDrop";
 import { api } from "../../api/ipc";
 import type { AboutOk, HarnessKind } from "../../api/types";
@@ -8,7 +9,6 @@ import { type SettingsTab, useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
 import { normalizeTheme } from "../../theme";
 import { useUpdateStore } from "../../updates";
-import { pluralRu } from "../../utils/format";
 import { Wordmark } from "../brand/Wordmark";
 import { AboutSection } from "./AboutSection";
 import { AgentSection } from "./AgentSection";
@@ -20,27 +20,27 @@ import { TranslationSection } from "./TranslationSection";
 
 type Section = "start" | SettingsTab;
 
-const SECTIONS: ReadonlyArray<{ id: Section; title: string; icon: string }> = [
-  { id: "start", title: "Начало", icon: "M2 7.5 8 2.5l6 5v6H2zM6.5 13.5v-4h3v4" },
+const SECTIONS: ReadonlyArray<{ id: Section; title: Msg; icon: string }> = [
+  { id: "start", title: msg("Начало"), icon: "M2 7.5 8 2.5l6 5v6H2zM6.5 13.5v-4h3v4" },
   {
     id: "connections",
-    title: "Подключения",
+    title: msg("Подключения"),
     icon: "M6.5 9.5l3-3M7 4.5 8.8 2.7a3.2 3.2 0 0 1 4.5 4.5L11.500 9M9 11.500l-1.800 1.800a3.200 3.200 0 0 1-4.500-4.500L4.500 7",
   },
   {
     id: "project",
-    title: "Перевод и файлы",
+    title: msg("Перевод и файлы"),
     icon: "M2 4h7M5.500 2.500V4M3 10.500C6 9 7.500 6.500 7.800 4M3.500 6c1 2 2.500 3.500 4.500 4.300M8.500 13.500 11.300 7h.4l2.800 6.500M9.500 11.500h4",
   },
   {
     id: "agent",
-    title: "Поведение агента",
+    title: msg("Поведение агента"),
     icon: "M2 3h12v10H2zM4.500 6l2 2-2 2M8.500 10.500h3",
   },
-  { id: "appearance", title: "Интерфейс", icon: "M2 3h12v8H2zM5.500 13.500h5M8 11v2.500" },
+  { id: "appearance", title: msg("Интерфейс"), icon: "M2 3h12v8H2zM5.500 13.500h5M8 11v2.500" },
   {
     id: "about",
-    title: "О приложении",
+    title: msg("О приложении"),
     icon: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 7.300v3.700M8 4.800v.9",
   },
 ];
@@ -107,8 +107,8 @@ export function HomePage() {
           <i />
           <Wordmark />
         </div>
-        <p className="home-tagline">Среда перевода визуальных новелл</p>
-        <nav ref={nav} className="home-nav" aria-label="Разделы">
+        <p className="home-tagline">{t("Среда перевода визуальных новелл")}</p>
+        <nav ref={nav} className="home-nav" aria-label={t("Разделы")}>
           {SECTIONS.map(({ id, title, icon }) => (
             <button
               key={id}
@@ -120,7 +120,7 @@ export function HomePage() {
               <svg viewBox="0 0 16 16" width={18} height={18} aria-hidden="true">
                 <path d={icon} />
               </svg>
-              <strong>{title}</strong>
+              <strong>{t(title)}</strong>
               <small className={status[id].accent ? "is-accent" : ""}>{status[id].text}</small>
             </button>
           ))}
@@ -171,17 +171,17 @@ function useSectionStatus(): Record<Section, { text: string; accent?: boolean }>
   return {
     start: {
       text: preparing
-        ? `подготовка${percent === null ? "" : ` ${percent}%`}`
+        ? t("подготовка{rest}", { rest: percent === null ? "" : ` ${percent}%` })
         : recentCount > 0
-          ? `${recentCount} ${pluralRu(recentCount, "проект", "проекта", "проектов")}`
-          : "нет проектов",
+          ? plural(recentCount, "проект|проекта|проектов")
+          : t("нет проектов"),
     },
-    connections: { text: active?.name ?? "не выбрано" },
+    connections: { text: active?.name ?? t("не выбрано") },
     project: { text: settings?.default_tl_language ?? "" },
     agent: {
-      text: turns > 0 ? `${turns} ${pluralRu(turns, "шаг", "шага", "шагов")}` : "без ограничения",
+      text: turns > 0 ? plural(turns, "шаг|шага|шагов") : t("без ограничения"),
     },
-    appearance: { text: THEME_NAMES[normalizeTheme(settings?.theme)] },
-    about: update ? { text: "есть обновление", accent: true } : { text: "" },
+    appearance: { text: t(THEME_NAMES[normalizeTheme(settings?.theme)]) },
+    about: update ? { text: t("есть обновление"), accent: true } : { text: "" },
   };
 }

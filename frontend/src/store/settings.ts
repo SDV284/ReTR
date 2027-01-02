@@ -87,7 +87,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
         applyDensity(res.settings.ui_density);
       }
       if (patch.ui_animations !== undefined) {
-        document.documentElement.dataset.motion = res.settings.ui_animations === false ? "off" : "on";
+        document.documentElement.dataset.motion =
+          res.settings.ui_animations === false ? "off" : "on";
       }
       if (patch.ui_language !== undefined) {
         applyUiLanguage(res.settings.ui_language);

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { type Msg, msg, t } from "../../i18n";
 import type { Settings, HarnessModelInfo, ModelSlot, ReasoningMode } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
@@ -7,16 +8,16 @@ import { buildModelOptions } from "../../utils/endpointModels";
 import { useModelLabel } from "../agent/useModelLabel";
 import { Row, SwitchRow } from "../common/parts";
 
-const REASONING_LABELS: Record<ReasoningMode, string> = {
-  auto: "Авто",
-  off: "Выкл",
-  minimal: "Минимальный",
-  low: "Низкий",
-  medium: "Средний",
-  high: "Высокий",
-  xhigh: "Очень высокий (xhigh)",
-  max: "Максимум (max)",
-  ultra: "Ультра (ultra)",
+const REASONING_LABELS: Record<ReasoningMode, Msg> = {
+  auto: msg("Авто"),
+  off: msg("Выкл"),
+  minimal: msg("Минимальный"),
+  low: msg("Низкий"),
+  medium: msg("Средний"),
+  high: msg("Высокий"),
+  xhigh: msg("Очень высокий (xhigh)"),
+  max: msg("Максимум (max)"),
+  ultra: msg("Ультра (ultra)"),
 };
 
 const ALL_SLOT_REASONING_MODES: ReadonlyArray<ReasoningMode> = [
@@ -46,30 +47,30 @@ function matchHarnessSlotModel(
 
 interface SlotDef {
   key: "subagent_fast_slot" | "subagent_strong_slot" | "session_title_slot";
-  title: string;
-  desc: string;
+  title: Msg;
+  desc: Msg;
   /** Подпись, если подключение не выбрано. По умолчанию «Как в чате». */
-  auto?: string;
+  auto?: Msg;
 }
 
 const SUBAGENT_SLOTS: ReadonlyArray<SlotDef> = [
   {
     key: "subagent_fast_slot",
-    title: "Быстрая модель",
-    desc: "Простые задачи и пакетный перевод",
+    title: msg("Быстрая модель"),
+    desc: msg("Простые задачи и пакетный перевод"),
   },
   {
     key: "subagent_strong_slot",
-    title: "Сильная модель",
-    desc: "Сложные места, Библия и вычитка",
+    title: msg("Сильная модель"),
+    desc: msg("Сложные места, Библия и вычитка"),
   },
 ];
 
 const TITLE_SLOT: SlotDef = {
   key: "session_title_slot",
-  title: "Модель для названий",
-  desc: "По умолчанию самая лёгкая модель подключения, в котором идёт чат",
-  auto: "Авто",
+  title: msg("Модель для названий"),
+  desc: msg("По умолчанию самая лёгкая модель подключения, в котором идёт чат"),
+  auto: msg("Авто"),
 };
 
 export function AgentSection({ settings }: { settings: Settings }) {
@@ -135,9 +136,7 @@ export function AgentSection({ settings }: { settings: Settings }) {
         )
       : [];
 
-    const hModels: HarnessModelInfo[] = slotHarness
-      ? (harnessModels[slotHarness.id] ?? [])
-      : [];
+    const hModels: HarnessModelInfo[] = slotHarness ? (harnessModels[slotHarness.id] ?? []) : [];
     const hModelsLoading = slotHarness ? Boolean(harnessModelsLoading[slotHarness.id]) : false;
     const matchedHarnessModel = slotHarness
       ? matchHarnessSlotModel(hModels, slot.model || slotHarness.default_model)
@@ -156,12 +155,12 @@ export function AgentSection({ settings }: { settings: Settings }) {
       slotHarness && matchedHarnessModel?.model.reasoning_levels?.length
         ? matchedHarnessModel.model.reasoning_levels.map((r) => ({
             value: r.value,
-            label: REASONING_LABELS[r.value] || r.value,
+            label: REASONING_LABELS[r.value] ? t(REASONING_LABELS[r.value]) : r.value,
             modelIdOverride: r.model_id_override,
           }))
         : ALL_SLOT_REASONING_MODES.map((m) => ({
             value: m,
-            label: REASONING_LABELS[m],
+            label: t(REASONING_LABELS[m]),
           }));
     const effectiveReasoningValue: string = harnessHasVariantIds
       ? (matchedHarnessModel?.variantReasoning ?? slot.reasoning ?? "")
@@ -180,8 +179,8 @@ export function AgentSection({ settings }: { settings: Settings }) {
     return (
       <div key={slotDef.key} className="model-slot" data-testid={`settings-${slotDef.key}`}>
         <span className="row-text">
-          {slotDef.title}
-          <small>{slotDef.desc}</small>
+          {t(slotDef.title)}
+          <small>{t(slotDef.desc)}</small>
         </span>
         <div className="model-slot-fields">
           <select
@@ -220,12 +219,12 @@ export function AgentSection({ settings }: { settings: Settings }) {
                 });
               }
             }}
-            aria-label={`${slotDef.title} — провайдер`}
+            aria-label={t("{title} — провайдер", { title: t(slotDef.title) })}
             data-testid={`${slotDef.key}-provider-select`}
           >
-            <option value="">{slotDef.auto ?? "Как в чате"}</option>
+            <option value="">{t(slotDef.auto ?? msg("Как в чате"))}</option>
             {endpoints.length > 0 && (
-              <optgroup label="API и серверы">
+              <optgroup label={t("API и серверы")}>
                 {endpoints.map((ep) => (
                   <option key={ep.id} value={`ep:${ep.id}`}>
                     {ep.name}
@@ -234,11 +233,11 @@ export function AgentSection({ settings }: { settings: Settings }) {
               </optgroup>
             )}
             {harnesses.length > 0 && (
-              <optgroup label="Программы">
+              <optgroup label={t("Программы")}>
                 {harnesses.map((h) => (
                   <option key={h.id} value={`harness:${h.id}`}>
                     {h.name}
-                    {h.installed ? "" : ", не найдена"}
+                    {h.installed ? "" : t(", не найдена")}
                   </option>
                 ))}
               </optgroup>
@@ -262,21 +261,21 @@ export function AgentSection({ settings }: { settings: Settings }) {
                 const resolvedId = defLvl?.model_id_override || pickedId;
                 updateSlot({ model: resolvedId });
               }}
-              aria-label={`${slotDef.title} — модель`}
+              aria-label={t("{title} — модель", { title: t(slotDef.title) })}
               data-testid={`${slotDef.key}-model-select`}
             >
               <option value="">
                 {hModelsLoading && hModels.length === 0
-                  ? "Загружаю модели"
+                  ? t("Загружаю модели")
                   : slotHarness.default_model
-                    ? `По умолчанию (${modelLabel(slotHarness.default_model, slotHarness.id)})`
-                    : "Как в программе"}
+                    ? t("По умолчанию ({modelLabel})", {
+                        modelLabel: modelLabel(slotHarness.default_model, slotHarness.id),
+                      })
+                    : t("Как в программе")}
               </option>
-              {slot.model &&
-                !matchedHarnessModel &&
-                slot.model !== slotHarness.default_model && (
-                  <option value={slot.model}>{slot.model}</option>
-                )}
+              {slot.model && !matchedHarnessModel && slot.model !== slotHarness.default_model && (
+                <option value={slot.model}>{slot.model}</option>
+              )}
               {hModels.map((m) => (
                 <option key={m.id} value={m.id} disabled={Boolean(m.disabled)}>
                   {m.display_name || m.id}
@@ -290,11 +289,11 @@ export function AgentSection({ settings }: { settings: Settings }) {
               disabled={!slotEp}
               value={slot.model ?? slotEp?.default_model ?? ""}
               onChange={(e) => updateSlot({ model: e.target.value || null })}
-              aria-label={`${slotDef.title} — модель`}
+              aria-label={t("{title} — модель", { title: t(slotDef.title) })}
               data-testid={`${slotDef.key}-model-select`}
             >
               {!slotEp ? (
-                <option value="">{slotDef.auto ? "Самая лёгкая" : "Модель чата"}</option>
+                <option value="">{slotDef.auto ? t("Самая лёгкая") : t("Модель чата")}</option>
               ) : (
                 slotApiModels.map((m) => (
                   <option key={m} value={m}>
@@ -329,10 +328,10 @@ export function AgentSection({ settings }: { settings: Settings }) {
               }
               updateSlot({ reasoning: val });
             }}
-            aria-label={`${slotDef.title} — уровень рассуждений`}
+            aria-label={t("{title} — уровень рассуждений", { title: t(slotDef.title) })}
             data-testid={`${slotDef.key}-reasoning-select`}
           >
-            <option value="">Рассуждения: по умолчанию</option>
+            <option value="">{t("Рассуждения: по умолчанию")}</option>
             {slotReasoningOptions.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
@@ -346,16 +345,18 @@ export function AgentSection({ settings }: { settings: Settings }) {
 
   return (
     <>
-      <h1>Поведение агента</h1>
-      <p className="home-intro">Ограничения, контекст, модели для субагентов и названия чатов.</p>
-      <Row title="Шагов за один ход" hint="0 снимает ограничение">
+      <h1>{t("Поведение агента")}</h1>
+      <p className="home-intro">
+        {t("Ограничения, контекст, модели для субагентов и названия чатов.")}
+      </p>
+      <Row title={t("Шагов за один ход")} hint={t("0 снимает ограничение")}>
         <input
           className="input"
           type="number"
           min={0}
           max={1000}
           style={{ width: 84 }}
-          aria-label="Шагов за один ход"
+          aria-label={t("Шагов за один ход")}
           value={maxTurnsDraft}
           onChange={(e) => setMaxTurnsDraft(e.target.value)}
           onBlur={commitMaxTurns}
@@ -363,18 +364,22 @@ export function AgentSection({ settings }: { settings: Settings }) {
         />
       </Row>
       <SwitchRow
-        title="Сжимать контекст автоматически"
-        hint="Только между ходами"
+        title={t("Сжимать контекст автоматически")}
+        hint={t("Только между ходами")}
         checked={autoCompact}
         onChange={(v) => void setPatch({ auto_compact_enabled: v })}
       />
-      <Row title="Порог сжатия" hint="Доля от окна контекста модели" disabled={!autoCompact}>
+      <Row
+        title={t("Порог сжатия")}
+        hint={t("Доля от окна контекста модели")}
+        disabled={!autoCompact}
+      >
         <input
           type="range"
           min={50}
           max={95}
           step={5}
-          aria-label="Порог сжатия"
+          aria-label={t("Порог сжатия")}
           value={compactPctDraft}
           disabled={!autoCompact}
           onChange={(e) => {
@@ -387,21 +392,21 @@ export function AgentSection({ settings }: { settings: Settings }) {
         <span className="range-value">{compactPctDraft}%</span>
       </Row>
 
-      <h2>Субагенты</h2>
+      <h2>{t("Субагенты")}</h2>
       {SUBAGENT_SLOTS.map(slotRow)}
 
       <SwitchRow
-        title="Агент может выбирать другие подключения"
-        hint="Иначе субагенты работают только с моделями, выбранными выше"
+        title={t("Агент может выбирать другие подключения")}
+        hint={t("Иначе субагенты работают только с моделями, выбранными выше")}
         checked={settings.subagent_allow_model_override ?? false}
         onChange={(v) => void setPatch({ subagent_allow_model_override: v })}
         testId="subagent-allow-override-checkbox"
       />
 
-      <h2>Названия чатов</h2>
+      <h2>{t("Названия чатов")}</h2>
       <SwitchRow
-        title="Придумывать названия"
-        hint="По первому сообщению. Чаты, которые вы назвали сами, не меняются"
+        title={t("Придумывать названия")}
+        hint={t("По первому сообщению. Чаты, которые вы назвали сами, не меняются")}
         checked={settings.session_titles ?? true}
         onChange={(v) => void setPatch({ session_titles: v })}
         testId="session-titles-switch"

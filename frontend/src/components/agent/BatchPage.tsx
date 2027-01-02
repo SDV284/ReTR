@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
+import { msg, plural, t } from "../../i18n";
 import type { BatchJobSummary, BatchMode, ChatSessionRow } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
-import { formatPlural } from "../../utils/format";
 import { IconCheck, IconChevronDown, IconClose } from "../common/Icons";
 import { ErrorStrip, ProgressBar, Row, Segmented, SwitchRow, WorkBar } from "../common/parts";
 import { ModelPickerPopover } from "./ModelPickerPopover";
 import { isActiveBatch } from "./ProjectsSidebar";
 import { lines } from "./workSteps";
 
-const parts = (n: number) => formatPlural(n, "ru", "часть", "части", "частей");
+const parts = (n: number) => plural(n, "часть|части|частей");
 
 /** Пакетный перевод открывается в центре «Агента» вместо чата. */
 export function BatchPage() {
@@ -21,21 +21,21 @@ export function BatchPage() {
   return (
     <main
       className="chat batch"
-      aria-label="Пакетный перевод"
+      aria-label={t("Пакетный перевод")}
       data-testid="batch-page"
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.defaultPrevented) setOpen(false);
       }}
     >
       <header className="chat-head">
-        <h1>Пакетный перевод</h1>
+        <h1>{t("Пакетный перевод")}</h1>
         <small>{project.name}</small>
         <button
           type="button"
           className="tool"
           onClick={() => setOpen(false)}
-          title="Закрыть"
-          aria-label="Закрыть пакетный перевод"
+          title={t("Закрыть")}
+          aria-label={t("Закрыть пакетный перевод")}
         >
           <IconClose size={16} />
         </button>
@@ -60,13 +60,17 @@ function RunningBatch({ job }: { job: BatchJobSummary }) {
         <section className="batch-total bracket">
           <div>
             <b>{job.done_chunks}</b>
-            <span>из {parts(job.total_chunks)}</span>
+            <span>
+              {t("из")} {parts(job.total_chunks)}
+            </span>
             {job.failed_chunks > 0 && (
-              <span className="is-warning">с ошибкой: {job.failed_chunks}</span>
+              <span className="is-warning">
+                {t("с ошибкой:")} {job.failed_chunks}
+              </span>
             )}
           </div>
           {running ? (
-            <WorkBar percent={pct} label="Пакетный перевод" />
+            <WorkBar percent={pct} label={t("Пакетный перевод")} />
           ) : (
             <span className="workbar">
               <i className="is-paused" style={{ width: `${pct}%` }} />
@@ -80,21 +84,21 @@ function RunningBatch({ job }: { job: BatchJobSummary }) {
       <footer className="batch-foot bracket">
         <span>
           {running
-            ? "Идёт в фоне, можно работать дальше."
+            ? t("Идёт в фоне, можно работать дальше.")
             : job.status === "rate_limited"
-              ? "Лимит подписки исчерпан. Продолжите, когда он обновится."
-              : "На паузе. Готовое сохранено."}
+              ? t("Лимит подписки исчерпан. Продолжите, когда он обновится.")
+              : t("На паузе. Готовое сохранено.")}
         </span>
         <button type="button" className="btn is-quiet" onClick={() => void cancel(job.id)}>
-          Отменить
+          {t("Отменить")}
         </button>
         {running ? (
           <button type="button" className="btn" onClick={() => void pause(job.id)}>
-            Пауза
+            {t("Пауза")}
           </button>
         ) : (
           <button type="button" className="btn is-primary" onClick={() => void resume(job.id)}>
-            Продолжить
+            {t("Продолжить")}
           </button>
         )}
       </footer>
@@ -115,27 +119,27 @@ function WorkerRow({ session }: { session: ChatSessionRow }) {
       <span title={session.title}>{session.title}</span>
       <small className={failed ? "is-warning" : ""}>
         {running
-          ? "переводится"
+          ? t("переводится")
           : failed
-            ? "ошибка"
+            ? t("ошибка")
             : session.status === "completed"
-              ? "готово"
-              : "ждёт"}
+              ? t("готово")
+              : t("ждёт")}
       </small>
       <button type="button" className="btn" onClick={() => void selectSession(session.id)}>
-        Открыть чат
+        {t("Открыть чат")}
       </button>
     </div>
   );
 }
 
 const MODES = [
-  { id: "auto", label: "Авто" },
-  { id: "pipeline", label: "Пачками" },
-  { id: "autonomous_agent", label: "Агент на файл" },
+  { id: "auto", label: msg("Авто") },
+  { id: "pipeline", label: msg("Пачками") },
+  { id: "autonomous_agent", label: msg("Агент на файл") },
 ] as const;
 
-const PARALLEL = ["Авто", "1", "2", "3", "4"].map((label, i) => ({ id: String(i), label }));
+const PARALLEL = [msg("Авто"), "1", "2", "3", "4"].map((label, i) => ({ id: String(i), label }));
 
 function BatchForm() {
   const files = useRetrStore((s) => s.project?.files ?? []);
@@ -177,8 +181,11 @@ function BatchForm() {
         {failed && (
           <div data-testid="batch-failed-retry-banner">
             <ErrorStrip
-              title="Прошлый перевод не закончен"
-              detail={`Готово ${failed.done_chunks} из ${parts(failed.total_chunks)}. Готовое сохранено.`}
+              title={t("Прошлый перевод не закончен")}
+              detail={t("Готово {done_chunks} из {parts}. Готовое сохранено.", {
+                done_chunks: failed.done_chunks,
+                parts: parts(failed.total_chunks),
+              })}
             >
               <button
                 type="button"
@@ -186,13 +193,13 @@ function BatchForm() {
                 onClick={() => void resumeBatch(failed.id)}
                 data-testid="batch-failed-retry-btn"
               >
-                Закончить
+                {t("Закончить")}
               </button>
             </ErrorStrip>
           </div>
         )}
         {pending.length === 0 ? (
-          <p className="batch-empty">Во всех файлах уже есть перевод.</p>
+          <p className="batch-empty">{t("Во всех файлах уже есть перевод.")}</p>
         ) : (
           <div className="batch-table">
             <button
@@ -200,13 +207,13 @@ function BatchForm() {
               className="batch-pick is-head"
               role="checkbox"
               aria-checked={allPicked}
-              aria-label="Все файлы"
+              aria-label={t("Все файлы")}
               onClick={() => setSkipped(allPicked ? new Set(pending.map((f) => f.id)) : new Set())}
             >
               <i className="check">{allPicked && <IconCheck size={11} />}</i>
-              <span>Файл</span>
+              <span>{t("Файл")}</span>
               <span />
-              <small>Без перевода</small>
+              <small>{t("Без перевода")}</small>
             </button>
             {pending.map((f) => {
               const on = !skipped.has(f.id);
@@ -217,7 +224,10 @@ function BatchForm() {
                   className="batch-pick"
                   role="checkbox"
                   aria-checked={on}
-                  aria-label={`${f.rel_tl_path}, без перевода ${f.untranslated_count}`}
+                  aria-label={t("{rel_tl_path}, без перевода {untranslated_count}", {
+                    rel_tl_path: f.rel_tl_path,
+                    untranslated_count: f.untranslated_count,
+                  })}
                   onClick={() => toggle(f.id)}
                   data-testid={`batch-file-${f.id}`}
                 >
@@ -230,7 +240,7 @@ function BatchForm() {
             })}
             {ready > 0 && (
               <p className="batch-ready">
-                Уже переведено: {formatPlural(ready, "ru", "файл", "файла", "файлов")}
+                {t("Уже переведено:")} {plural(ready, "файл|файла|файлов")}
               </p>
             )}
           </div>
@@ -242,14 +252,14 @@ function BatchForm() {
           onClick={() => setAdvanced((v) => !v)}
           data-testid="batch-advanced"
         >
-          Дополнительно
+          {t("Дополнительно")}
           <IconChevronDown size={12} />
         </button>
         {advanced && (
           <div>
-            <Row title="Как переводить" hint={modeHint(mode, Boolean(harness))}>
+            <Row title={t("Как переводить")} hint={modeHint(mode, Boolean(harness))}>
               <Segmented
-                label="Как переводить"
+                label={t("Как переводить")}
                 options={MODES}
                 value={mode}
                 onChange={setMode}
@@ -257,11 +267,11 @@ function BatchForm() {
               />
             </Row>
             {mode !== "autonomous_agent" && (
-              <Row title="Реплик в одной пачке" hint="От 15 до 150">
+              <Row title={t("Реплик в одной пачке")} hint={t("От 15 до 150")}>
                 <input
                   type="number"
                   className="input is-number"
-                  aria-label="Реплик в одной пачке"
+                  aria-label={t("Реплик в одной пачке")}
                   min={15}
                   max={150}
                   step={5}
@@ -271,17 +281,17 @@ function BatchForm() {
                 />
               </Row>
             )}
-            <Row title="Файлов одновременно">
+            <Row title={t("Файлов одновременно")}>
               <Segmented
-                label="Файлов одновременно"
+                label={t("Файлов одновременно")}
                 options={PARALLEL}
                 value={parallel}
                 onChange={setParallel}
               />
             </Row>
             <SwitchRow
-              title="Сначала подставить из памяти переводов"
-              hint="Полные совпадения не тратят запросы к модели"
+              title={t("Сначала подставить из памяти переводов")}
+              hint={t("Полные совпадения не тратят запросы к модели")}
               checked={prefillTm}
               onChange={setPrefillTm}
             />
@@ -293,8 +303,8 @@ function BatchForm() {
           <strong>{lines(total)}</strong>
           <small className={subscription && total > 300 ? "is-warning" : ""}>
             {subscription && total > 300
-              ? "Может исчерпать лимит подписки, надёжнее ключ API"
-              : "Переводы придут как предложения"}
+              ? t("Может исчерпать лимит подписки, надёжнее ключ API")
+              : t("Переводы придут как предложения")}
           </small>
         </span>
         <ModelPickerPopover preferredPlacement="top" testIdPrefix="batch-model-picker" />
@@ -315,7 +325,7 @@ function BatchForm() {
           }}
           data-testid="batch-launch-submit-btn"
         >
-          Начать перевод
+          {t("Начать перевод")}
         </button>
       </footer>
     </>
@@ -323,7 +333,7 @@ function BatchForm() {
 }
 
 function modeHint(mode: BatchMode, cli: boolean): string {
-  if (mode === "pipeline") return "Реплики уходят пачками, каждая сразу проверяется";
-  if (mode === "autonomous_agent") return "Каждый файл ведёт свой агент со всеми инструментами";
-  return cli ? "Для программы: агент на файл" : "Для API: пачками";
+  if (mode === "pipeline") return t("Реплики уходят пачками, каждая сразу проверяется");
+  if (mode === "autonomous_agent") return t("Каждый файл ведёт свой агент со всеми инструментами");
+  return cli ? t("Для программы: агент на файл") : t("Для API: пачками");
 }

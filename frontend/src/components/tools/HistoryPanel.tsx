@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { t, uiLanguage } from "../../i18n";
+import { tb } from "../../i18n/backend";
 import { useRetrStore } from "../../store/retr";
 import { formatDay } from "../../utils/format";
 
 function when(seconds: number): string {
   const d = new Date(seconds * 1000);
-  const time = d.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString(uiLanguage(), { hour: "2-digit", minute: "2-digit" });
   return d.toDateString() === new Date().toDateString() ? time : `${formatDay(seconds)}, ${time}`;
 }
 
@@ -18,7 +20,7 @@ export function HistoryPanel() {
   if (points.length === 0) {
     return (
       <p className="tool-note">
-        Здесь появятся принятые предложения и правки Библии. Каждую можно вернуть.
+        {t("Здесь появятся принятые предложения и правки Библии. Каждую можно вернуть.")}
       </p>
     );
   }
@@ -30,9 +32,9 @@ export function HistoryPanel() {
         onClick={() => setOpenId((id) => (id === p.id ? null : p.id))}
       >
         <small>{when(p.created_at)}</small>
-        <span>{p.label}</span>
+        <span>{tb(p.label)}</span>
         <small>
-          {p.kind === "bible" ? "Библия" : "реплик"}: {p.items_count}
+          {p.kind === "bible" ? t("Библия") : t("реплик")}: {p.items_count}
         </small>
       </button>
       {openId === p.id && (
@@ -48,7 +50,7 @@ export function HistoryPanel() {
             }}
             data-testid={`cp-rollback-${p.id}`}
           >
-            Вернуть как было
+            {t("Вернуть как было")}
           </button>
         </div>
       )}

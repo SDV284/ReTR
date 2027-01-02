@@ -1,6 +1,7 @@
 /** Типизированные обёртки invoke. Аргументы — snake_case, как в Rust. */
 
 import { invoke } from "@tauri-apps/api/core";
+import { tb } from "../i18n/backend";
 import { getActiveProjectKeyForIpc, setActiveProjectKeyForIpc } from "./projectScope";
 export { setActiveProjectKeyForIpc };
 import type {
@@ -84,9 +85,9 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
       typeof (e as { code: unknown }).code === "string"
     ) {
       const err = e as { code: string; message: string };
-      throw new IpcError(err.code, err.message);
+      throw new IpcError(err.code, tb(err.message));
     }
-    throw new IpcError("E_INTERNAL", e instanceof Error ? e.message : String(e));
+    throw new IpcError("E_INTERNAL", tb(e instanceof Error ? e.message : String(e)));
   }
 }
 
@@ -214,8 +215,7 @@ export const api = {
     call<EndpointsListOk>("retr_endpoint_set_active", { id }),
   retrEndpointKeySet: (id: string, key: string) =>
     call<EndpointsListOk>("retr_endpoint_key_set", { id, key }),
-  retrEndpointKeyDelete: (id: string) =>
-    call<EndpointsListOk>("retr_endpoint_key_delete", { id }),
+  retrEndpointKeyDelete: (id: string) => call<EndpointsListOk>("retr_endpoint_key_delete", { id }),
   retrEndpointListModels: (id: string) => call<string[]>("retr_endpoint_list_models", { id }),
   retrEndpointListModelsInfo: (id: string) =>
     call<ModelInfo[]>("retr_endpoint_list_models_info", { id }),
@@ -252,7 +252,8 @@ export const api = {
     call<HarnessesListOk>("retr_harness_delete", { id, wipe_profile_data: wipeProfileData }),
   retrHarnessSetActive: (id: string | null) =>
     call<HarnessesListOk>("retr_harness_set_active", { id }),
-  retrHarnessListModels: (id: string) => call<HarnessModelInfo[]>("retr_harness_list_models", { id }),
+  retrHarnessListModels: (id: string) =>
+    call<HarnessModelInfo[]>("retr_harness_list_models", { id }),
   retrHarnessSavedModels: () =>
     call<Record<string, HarnessModelInfo[]>>("retr_harness_saved_models"),
   retrHarnessQuotas: () => call<HarnessQuotaInfo[]>("retr_harness_quotas"),
@@ -447,7 +448,8 @@ export const api = {
       parent_session_id: opts?.parentSessionId ?? null,
       reasoning: opts?.reasoning ?? null,
     }),
-  retrBatchPause: (jobId: number) => callScoped<BatchJobSummary>("retr_batch_pause", { job_id: jobId }),
+  retrBatchPause: (jobId: number) =>
+    callScoped<BatchJobSummary>("retr_batch_pause", { job_id: jobId }),
   retrBatchResume: (
     jobId: number,
     opts?: {
@@ -466,5 +468,6 @@ export const api = {
       parent_session_id: opts?.parentSessionId ?? null,
       reasoning: opts?.reasoning ?? null,
     }),
-  retrBatchCancel: (jobId: number) => callScoped<BatchJobSummary>("retr_batch_cancel", { job_id: jobId }),
+  retrBatchCancel: (jobId: number) =>
+    callScoped<BatchJobSummary>("retr_batch_cancel", { job_id: jobId }),
 };

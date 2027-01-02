@@ -1,3 +1,4 @@
+import { type Msg, msg, t } from "../i18n";
 import type {
   DriverKind,
   HarnessAuthStatus,
@@ -12,9 +13,9 @@ export interface StaticHarnessPreset {
   driver_kind: DriverKind;
   default_name: string;
   default_binary: string;
-  install_hint: string;
+  install_hint: string | Msg;
   login_mode: "oauth" | "interactive";
-  desc: string;
+  desc: string | Msg;
   experimental?: boolean;
 }
 
@@ -24,9 +25,9 @@ export const HARNESS_STATIC_PRESETS: ReadonlyArray<StaticHarnessPreset> = [
     driver_kind: "acp",
     default_name: "Antigravity (agy)",
     default_binary: "agy",
-    install_hint: "Установите Antigravity CLI (`agy`) и добавьте в PATH",
+    install_hint: msg("Установите Antigravity CLI (`agy`) и добавьте в PATH"),
     login_mode: "oauth",
-    desc: "Gemini 4 / Claude через ACP и локальный MCP",
+    desc: msg("Gemini 4 / Claude через ACP и локальный MCP"),
   },
   {
     kind: "codex",
@@ -35,7 +36,7 @@ export const HARNESS_STATIC_PRESETS: ReadonlyArray<StaticHarnessPreset> = [
     default_binary: "codex",
     install_hint: "npm i -g @openai/codex",
     login_mode: "oauth",
-    desc: "Модели OpenAI по подписке ChatGPT / Codex CLI",
+    desc: msg("Модели OpenAI по подписке ChatGPT / Codex CLI"),
   },
   {
     kind: "claude_code",
@@ -44,16 +45,16 @@ export const HARNESS_STATIC_PRESETS: ReadonlyArray<StaticHarnessPreset> = [
     default_binary: "claude",
     install_hint: "npm i -g @anthropic-ai/claude-code",
     login_mode: "oauth",
-    desc: "Claude Sonnet / Opus по подписке Claude Pro/Max",
+    desc: msg("Claude Sonnet / Opus по подписке Claude Pro/Max"),
   },
   {
     kind: "opencode",
     driver_kind: "acp",
     default_name: "OpenCode",
     default_binary: "opencode",
-    install_hint: "Установите OpenCode CLI (`opencode`) и добавьте в PATH",
+    install_hint: msg("Установите OpenCode CLI (`opencode`) и добавьте в PATH"),
     login_mode: "interactive",
-    desc: "OpenCode 2 · выбор провайдера и модели",
+    desc: msg("OpenCode 2 · выбор провайдера и модели"),
   },
   {
     kind: "pi",
@@ -62,7 +63,7 @@ export const HARNESS_STATIC_PRESETS: ReadonlyArray<StaticHarnessPreset> = [
     default_binary: "pi",
     install_hint: "npm i -g @earendil-works/pi-coding-agent",
     login_mode: "interactive",
-    desc: "Лёгкий мульти-провайдерный CLI-агент",
+    desc: msg("Лёгкий мульти-провайдерный CLI-агент"),
     experimental: true,
   },
 ];
@@ -80,9 +81,12 @@ export function isExperimentalHarnessKind(kind: HarnessKind): boolean {
 export function presetForKind(
   kind: HarnessKind,
   detectedPresets?: HarnessPresetInfo[],
-): StaticHarnessPreset & { installed?: boolean; version?: string | null; binary_path?: string | null } {
-  const base =
-    HARNESS_STATIC_PRESETS.find((p) => p.kind === kind) ?? HARNESS_STATIC_PRESETS[0];
+): StaticHarnessPreset & {
+  installed?: boolean;
+  version?: string | null;
+  binary_path?: string | null;
+} {
+  const base = HARNESS_STATIC_PRESETS.find((p) => p.kind === kind) ?? HARNESS_STATIC_PRESETS[0];
   const live = detectedPresets?.find((p) => p.kind === kind);
   return {
     ...base,
@@ -92,7 +96,9 @@ export function presetForKind(
   };
 }
 
-export function inferHarnessKind(h: Pick<HarnessDetectedInfo, "id" | "kind" | "driver_kind">): HarnessKind {
+export function inferHarnessKind(
+  h: Pick<HarnessDetectedInfo, "id" | "kind" | "driver_kind">,
+): HarnessKind {
   if (h.kind) return h.kind;
   const low = h.id.toLowerCase();
   if (low.startsWith("antigravity") || low.startsWith("agy")) return "antigravity";
@@ -119,9 +125,10 @@ export function makeNewHarnessProfile(
 ): HarnessProfile {
   const preset = presetForKind(kind);
   const sameKindCount = existing.filter((h) => inferHarnessKind(h) === kind).length;
-  const baseId = sameKindCount === 0 && !existing.some((h) => h.id === kind)
-    ? kind
-    : `${kind}-${Date.now().toString(36).slice(-4)}${sameKindCount + 1}`;
+  const baseId =
+    sameKindCount === 0 && !existing.some((h) => h.id === kind)
+      ? kind
+      : `${kind}-${Date.now().toString(36).slice(-4)}${sameKindCount + 1}`;
   const defaultName =
     customName?.trim() ||
     (sameKindCount === 0 ? preset.default_name : `${preset.default_name} #${sameKindCount + 1}`);
@@ -139,7 +146,9 @@ export function makeNewHarnessProfile(
 }
 
 /** OpenCode работает и без аккаунта: с бесплатными моделями Zen и локальными серверами. */
-export function worksWithoutLogin(h: Pick<HarnessDetectedInfo, "id" | "kind" | "driver_kind">): boolean {
+export function worksWithoutLogin(
+  h: Pick<HarnessDetectedInfo, "id" | "kind" | "driver_kind">,
+): boolean {
   return inferHarnessKind(h) === "opencode";
 }
 
@@ -151,16 +160,16 @@ export function authStatusBadge(
   cls: "ok" | "warn" | "err" | "";
 } {
   if (loginOptional && status === "unauthenticated") {
-    return { label: "Без входа", cls: "" };
+    return { label: t("Без входа"), cls: "" };
   }
   switch (status) {
     case "authenticated":
-      return { label: "✓ Авторизован", cls: "ok" };
+      return { label: t("✓ Авторизован"), cls: "ok" };
     case "unauthenticated":
-      return { label: "⚠ Требуется вход", cls: "warn" };
+      return { label: t("⚠ Требуется вход"), cls: "warn" };
     case "not_installed":
-      return { label: "✕ Не установлен", cls: "err" };
+      return { label: t("✕ Не установлен"), cls: "err" };
     default:
-      return { label: "Статус не проверен", cls: "" };
+      return { label: t("Статус не проверен"), cls: "" };
   }
 }

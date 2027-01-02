@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../../i18n";
 import type { EntryRow } from "../../api/types";
 import {
   entryToAttachment,
@@ -177,7 +178,7 @@ export function AgentComposer({
             <button
               type="button"
               onClick={() => setAttachment(key, { attachment: null, label: null, dismissed: true })}
-              aria-label="Убрать реплику из сообщения"
+              aria-label={t("Убрать реплику из сообщения")}
               data-testid="agent-ctx-chip-remove"
             >
               <IconClose size={11} />
@@ -188,15 +189,15 @@ export function AgentComposer({
           ref={field}
           id={COMPOSER_ID}
           rows={2}
-          aria-label="Сообщение агенту"
+          aria-label={t("Сообщение агенту")}
           placeholder={
             !project
-              ? "Сначала откройте игру"
+              ? t("Сначала откройте игру")
               : streaming
-                ? "Можно писать, агент не остановится"
+                ? t("Можно писать, агент не остановится")
                 : entry
-                  ? `Спросить о реплике ${entry.order_index + 1}`
-                  : "Что делаем дальше?"
+                  ? t("Спросить о реплике {order_index}", { order_index: entry.order_index + 1 })
+                  : t("Что делаем дальше?")
           }
           value={text}
           disabled={!project}
@@ -221,8 +222,8 @@ export function AgentComposer({
               type="button"
               className="tool"
               onClick={() => void cancelAgentTurn(activeSessionId)}
-              title="Остановить"
-              aria-label="Остановить"
+              title={t("Остановить")}
+              aria-label={t("Остановить")}
             >
               <i className="stop-mark" />
             </button>
@@ -231,8 +232,8 @@ export function AgentComposer({
             <button
               type="button"
               className="ask-send"
-              title="Остановить"
-              aria-label="Остановить"
+              title={t("Остановить")}
+              aria-label={t("Остановить")}
               onClick={() => void cancelAgentTurn(activeSessionId)}
               data-testid="stop-prompt-btn"
             >
@@ -243,8 +244,8 @@ export function AgentComposer({
               type="button"
               className={`ask-send ${hasText ? "is-ready" : ""}`}
               disabled={!project || !hasText}
-              title="Отправить (Enter)"
-              aria-label="Отправить"
+              title={t("Отправить (Enter)")}
+              aria-label={t("Отправить")}
               onClick={() => void send()}
               data-testid="send-prompt-btn"
             >

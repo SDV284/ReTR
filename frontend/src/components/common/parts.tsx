@@ -1,6 +1,7 @@
 /** Общие элементы нового интерфейса: строки настроек, меню, полосы прогресса и ошибок. */
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { type Msg, t } from "../../i18n";
 import type { LineProgress } from "../../api/types";
 import { IconAlert, IconClose, IconMore } from "./Icons";
 
@@ -114,7 +115,7 @@ export function Segmented<T extends string>({
   testId,
 }: {
   label: string;
-  options: ReadonlyArray<{ id: T; label: string }>;
+  options: ReadonlyArray<{ id: T; label: string | Msg }>;
   value: T;
   onChange: (id: T) => void;
   testId?: (id: T) => string;
@@ -129,7 +130,7 @@ export function Segmented<T extends string>({
           onClick={() => onChange(o.id)}
           data-testid={testId?.(o.id)}
         >
-          {o.label}
+          {t(o.label)}
         </button>
       ))}
     </span>
@@ -156,7 +157,7 @@ export function ErrorStrip({
       </span>
       {children}
       {onClose && (
-        <button type="button" className="tool" onClick={onClose} aria-label="Скрыть">
+        <button type="button" className="tool" onClick={onClose} aria-label={t("Скрыть")}>
           <IconClose size={14} />
         </button>
       )}

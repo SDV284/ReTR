@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useRef } from "react";
+import { t } from "../../i18n";
 import { useSlidingMark } from "../../motion/motion";
 import { countDirtyManualDrafts, isStartScreenVisible, useRetrStore } from "../../store/retr";
 import { useUpdateStore } from "../../updates";
@@ -70,8 +71,10 @@ export function TitleBar() {
               className="tb-tool-btn"
               onClick={toggleSidebarCollapsed}
               aria-pressed={sidebarCollapsed}
-              title={sidebarCollapsed ? "Раскрыть левую панель" : "Свернуть левую панель"}
-              aria-label={sidebarCollapsed ? "Раскрыть левую панель" : "Свернуть левую панель"}
+              title={sidebarCollapsed ? t("Раскрыть левую панель") : t("Свернуть левую панель")}
+              aria-label={
+                sidebarCollapsed ? t("Раскрыть левую панель") : t("Свернуть левую панель")
+              }
               data-testid="sidebar-collapse-btn"
             >
               <IconPanelLeft size={16} />
@@ -80,11 +83,7 @@ export function TitleBar() {
               <Wordmark />
             </span>
             {project && sidebarCollapsed && (
-              <span
-                className="tb-collapsed-proj"
-                title={project.game_root}
-                data-tauri-drag-region
-              >
+              <span className="tb-collapsed-proj" title={project.game_root} data-tauri-drag-region>
                 {project.name}
               </span>
             )}
@@ -92,7 +91,7 @@ export function TitleBar() {
         )}
       </div>
 
-      <nav ref={tabs} className="tb-screens" aria-label="Экраны">
+      <nav ref={tabs} className="tb-screens" aria-label={t("Экраны")}>
         <button
           type="button"
           className="tb-screen"
@@ -100,7 +99,7 @@ export function TitleBar() {
           onClick={openStartScreen}
           data-testid="mode-tab-home"
         >
-          Главная
+          {t("Главная")}
         </button>
         <button
           type="button"
@@ -109,18 +108,18 @@ export function TitleBar() {
           onClick={() => openWork("agent")}
           data-testid="mode-tab-agent"
         >
-          Агент
+          {t("Агент")}
         </button>
         <button
           type="button"
           className="tb-screen"
           aria-current={screen === "workbench" ? "page" : undefined}
           disabled={!project}
-          title={project ? undefined : "Сначала откройте игру"}
+          title={project ? undefined : t("Сначала откройте игру")}
           onClick={() => openWork("workbench")}
           data-testid="mode-tab-workbench"
         >
-          Редактор
+          {t("Редактор")}
         </button>
       </nav>
 
@@ -131,14 +130,16 @@ export function TitleBar() {
               type="button"
               className={`tb-tool-btn ${hasUnsyncedWork ? "has-dirty" : ""}`}
               onClick={() => void exportTl(false)}
-              title="Записать перевод в папку игры (Ctrl+S)"
+              title={t("Записать перевод в папку игры (Ctrl+S)")}
               aria-label={
-                dirtyCount > 0 ? `Записать в игру, файлов: ${dirtyCount}` : "Записать в игру"
+                dirtyCount > 0
+                  ? t("Записать в игру, файлов: {dirtyCount}", { dirtyCount })
+                  : t("Записать в игру")
               }
               data-testid="titlebar-sync-btn"
             >
               <IconExport size={16} />
-              <span className="tb-tool-label">Записать в игру</span>
+              <span className="tb-tool-label">{t("Записать в игру")}</span>
               {dirtyCount > 0 && (
                 <strong className="tb-sync-count" data-testid="titlebar-sync-count">
                   {dirtyCount}
@@ -153,8 +154,10 @@ export function TitleBar() {
             type="button"
             className="tb-tool-btn update"
             onClick={() => setSettingsOpen(true, "about")}
-            title={`Вышла версия ${availableUpdate.version}, посмотреть изменения`}
-            aria-label={`Доступно обновление ${availableUpdate.version}`}
+            title={t("Вышла версия {version}, посмотреть изменения", {
+              version: availableUpdate.version,
+            })}
+            aria-label={t("Доступно обновление {version}", { version: availableUpdate.version })}
             data-testid="titlebar-update-badge"
           >
             <IconUpdate size={16} />
@@ -168,8 +171,8 @@ export function TitleBar() {
             className="tb-tool-btn"
             onClick={toggleTools}
             aria-pressed={toolsHidden}
-            title={toolsHidden ? "Показать инструменты" : "Скрыть инструменты"}
-            aria-label={toolsHidden ? "Показать инструменты" : "Скрыть инструменты"}
+            title={toolsHidden ? t("Показать инструменты") : t("Скрыть инструменты")}
+            aria-label={toolsHidden ? t("Показать инструменты") : t("Скрыть инструменты")}
             data-testid="tools-toggle-btn"
           >
             <IconPanelRight size={16} />
@@ -180,8 +183,8 @@ export function TitleBar() {
           <button
             type="button"
             className="win-btn"
-            title="Свернуть"
-            aria-label="Свернуть"
+            title={t("Свернуть")}
+            aria-label={t("Свернуть")}
             onClick={() => safeWindowCall((w) => w.minimize())}
           >
             <IconMinimize size={12} />
@@ -189,8 +192,8 @@ export function TitleBar() {
           <button
             type="button"
             className="win-btn"
-            title="Развернуть"
-            aria-label="Развернуть"
+            title={t("Развернуть")}
+            aria-label={t("Развернуть")}
             onClick={() => safeWindowCall((w) => w.toggleMaximize())}
           >
             <IconMaximize size={12} />
@@ -198,8 +201,8 @@ export function TitleBar() {
           <button
             type="button"
             className="win-btn close"
-            title="Закрыть"
-            aria-label="Закрыть"
+            title={t("Закрыть")}
+            aria-label={t("Закрыть")}
             onClick={() => safeWindowCall((w) => w.close())}
           >
             <IconClose size={12} />

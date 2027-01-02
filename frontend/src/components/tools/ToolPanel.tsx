@@ -1,4 +1,5 @@
 import { type ReactNode, useMemo, useRef } from "react";
+import { type Msg, msg, t } from "../../i18n";
 import { useSlidingMark } from "../../motion/motion";
 import { type AgentTool, type EditorTool, useRetrStore } from "../../store/retr";
 import { partitionSubagents, SubagentsList } from "../agent/SubagentsList";
@@ -20,17 +21,21 @@ import { MapPanel } from "./MapPanel";
 
 type ToolId = AgentTool | EditorTool;
 
-const TOOLS: Record<ToolId, { label: string; icon: ReactNode; panel: () => ReactNode }> = {
-  bible: { label: "Библия", icon: <IconBook size={18} />, panel: () => <BiblePanel /> },
-  map: { label: "Карта", icon: <IconMap size={18} />, panel: () => <MapPanel /> },
+const TOOLS: Record<ToolId, { label: Msg; icon: ReactNode; panel: () => ReactNode }> = {
+  bible: { label: msg("Библия"), icon: <IconBook size={18} />, panel: () => <BiblePanel /> },
+  map: { label: msg("Карта"), icon: <IconMap size={18} />, panel: () => <MapPanel /> },
   subagents: {
-    label: "Субагенты",
+    label: msg("Субагенты"),
     icon: <IconSubagents size={18} />,
     panel: () => <SubagentsPanel />,
   },
-  chat: { label: "Чат", icon: <IconChat size={18} />, panel: () => <ChatPanel /> },
-  issues: { label: "Замечания", icon: <IconAlert size={18} />, panel: () => <IssuesPanel /> },
-  history: { label: "История", icon: <IconHistory size={18} />, panel: () => <HistoryPanel /> },
+  chat: { label: msg("Чат"), icon: <IconChat size={18} />, panel: () => <ChatPanel /> },
+  issues: { label: msg("Замечания"), icon: <IconAlert size={18} />, panel: () => <IssuesPanel /> },
+  history: {
+    label: msg("История"),
+    icon: <IconHistory size={18} />,
+    panel: () => <HistoryPanel />,
+  },
 };
 
 const AGENT_TOOLS: ReadonlyArray<AgentTool> = ["bible", "map", "subagents", "issues"];
@@ -72,8 +77,7 @@ function ToolPanel<T extends ToolId>({
   const sessions = useRetrStore((s) => s.sessions);
   const streams = useRetrStore((s) => s.streamingBySession);
   const issues = useRetrStore(
-    (s) =>
-      (s.project?.overview.qa_error_count ?? 0) + (s.project?.overview.qa_warning_count ?? 0),
+    (s) => (s.project?.overview.qa_error_count ?? 0) + (s.project?.overview.qa_warning_count ?? 0),
   );
   const running = useMemo(
     () => partitionSubagents(sessions, streams).running.length,
@@ -97,18 +101,18 @@ function ToolPanel<T extends ToolId>({
       {current && (
         <aside
           className={`tool-panel is-${shown}`}
-          aria-label={current.label}
+          aria-label={t(current.label)}
           data-testid={`panel-${shown}`}
         >
           <header>
-            <h2>{current.label}</h2>
+            <h2>{t(current.label)}</h2>
             {shown === "bible" && (
               <button
                 type="button"
                 className="tool"
                 onClick={() => openBible(true)}
-                title="Развернуть и править"
-                aria-label="Развернуть и править Библию"
+                title={t("Развернуть и править")}
+                aria-label={t("Развернуть и править Библию")}
                 data-testid="bible-expand-btn"
               >
                 <IconExpand size={16} />
@@ -118,17 +122,19 @@ function ToolPanel<T extends ToolId>({
               type="button"
               className="tool"
               onClick={() => onChange(null)}
-              title="Закрыть"
-              aria-label="Закрыть панель"
+              title={t("Закрыть")}
+              aria-label={t("Закрыть панель")}
               data-testid="tool-panel-close"
             >
               <IconClose size={14} />
             </button>
           </header>
-          <div className="tool-body" key={shown}>{current.panel()}</div>
+          <div className="tool-body" key={shown}>
+            {current.panel()}
+          </div>
         </aside>
       )}
-      <nav ref={rail} className="tool-rail" aria-label="Инструменты">
+      <nav ref={rail} className="tool-rail" aria-label={t("Инструменты")}>
         {tools.map((id) => (
           <button
             key={id}
@@ -138,13 +144,13 @@ function ToolPanel<T extends ToolId>({
             data-testid={`tool-${id}`}
           >
             {TOOLS[id].icon}
-            {TOOLS[id].label}
+            {t(TOOLS[id].label)}
             {id === "issues" && issues > 0 && <b>{issues > 99 ? "99+" : issues}</b>}
             {id === "subagents" && running > 0 && (
               <i
                 className="is-running"
                 role="img"
-                aria-label={`Работают: ${running}`}
+                aria-label={t("Работают: {running}", { running })}
                 data-testid="subagents-running"
               />
             )}

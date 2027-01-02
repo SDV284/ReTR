@@ -1,4 +1,5 @@
 import { type FormEvent, useId, useRef, useState } from "react";
+import { type Msg, msg, t } from "../../i18n";
 import type { ApiEndpoint, ApiEndpointInfo, ApiProtocol } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import {
@@ -11,8 +12,8 @@ import { IconChevronDown } from "../common/Icons";
 import { Segmented } from "../common/parts";
 
 const OTHER = "other";
-const PROTOCOLS: ReadonlyArray<{ id: ApiProtocol; label: string }> = [
-  { id: "open_ai_compat", label: "OpenAI-совместимый" },
+const PROTOCOLS: ReadonlyArray<{ id: ApiProtocol; label: string | Msg }> = [
+  { id: "open_ai_compat", label: msg("OpenAI-совместимый") },
   { id: "gemini_native", label: "Google Gemini" },
   { id: "anthropic", label: "Anthropic Messages" },
 ];
@@ -49,9 +50,7 @@ export function ApiForm({
   const presets = ENDPOINT_PRESETS.filter((p) => isLocalEndpointUrl(p.base_url) === local);
   const [service, setService] = useState(presets[0].label);
   const [name, setName] = useState(editing?.name ?? "");
-  const [protocol, setProtocol] = useState<ApiProtocol>(
-    editing?.protocol ?? presets[0].protocol,
-  );
+  const [protocol, setProtocol] = useState<ApiProtocol>(editing?.protocol ?? presets[0].protocol);
   const [url, setUrl] = useState(editing?.base_url ?? presets[0].base_url);
   const [key, setKey] = useState("");
   const [model, setModel] = useState(editing?.default_model ?? "");
@@ -69,7 +68,7 @@ export function ApiForm({
   const modelId = useId();
 
   const isOther = service === OTHER;
-  const serviceName = isOther ? "Свой сервер" : service;
+  const serviceName = isOther ? t("Свой сервер") : service;
   const resetProbe = () => {
     probeSeq.current++;
     setProbe({ state: "idle" });
@@ -150,7 +149,7 @@ export function ApiForm({
   );
   const urlField = (
     <label className="field">
-      Адрес сервера
+      {t("Адрес сервера")}
       <input
         value={url}
         onChange={(e) => {
@@ -165,7 +164,7 @@ export function ApiForm({
   );
   const keyField = (
     <label className="field">
-      {local ? "Ключ, если нужен" : "Ключ API"}
+      {local ? t("Ключ, если нужен") : t("Ключ API")}
       <input
         type="password"
         value={key}
@@ -174,7 +173,7 @@ export function ApiForm({
           resetProbe();
         }}
         placeholder={
-          editing?.key_present ? "Сохранён, введите новый для замены" : "Хранится в системе"
+          editing?.key_present ? t("Сохранён, введите новый для замены") : t("Хранится в системе")
         }
         autoComplete="off"
         required={!local && !isOther && !editing}
@@ -186,13 +185,16 @@ export function ApiForm({
     <form
       className="connection-panel bracket"
       onSubmit={submit}
-      aria-label={editing ? `Изменить ${editing.name}` : "Новое подключение"}
+      aria-label={editing ? t("Изменить {name}", { name: editing.name }) : t("Новое подключение")}
       data-testid={editing ? `endpoint-form-${editing.id}` : "new-endpoint-form"}
     >
       {!editing && (
         <Segmented
-          label="Сервис"
-          options={[...presets.map((p) => ({ id: p.label, label: p.label })), { id: OTHER, label: "Другой" }]}
+          label={t("Сервис")}
+          options={[
+            ...presets.map((p) => ({ id: p.label, label: p.label })),
+            { id: OTHER, label: t("Другой") },
+          ]}
           value={service}
           onChange={pickService}
         />
@@ -202,14 +204,14 @@ export function ApiForm({
 
       {showModel && (
         <div className="field">
-          <label htmlFor={modelId}>Модель</label>
+          <label htmlFor={modelId}>{t("Модель")}</label>
           <span className="field-line">
             {manualModel ? (
               <input
                 id={modelId}
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder="ID модели"
+                placeholder={t("ID модели")}
                 spellCheck={false}
               />
             ) : (
@@ -229,7 +231,7 @@ export function ApiForm({
               className="btn is-quiet"
               onClick={() => setManualModel((v) => !v)}
             >
-              {manualModel ? "Из списка" : "Вписать"}
+              {manualModel ? t("Из списка") : t("Вписать")}
             </button>
           </span>
         </div>
@@ -241,7 +243,7 @@ export function ApiForm({
         aria-expanded={more}
         onClick={() => setMore((v) => !v)}
       >
-        Дополнительно
+        {t("Дополнительно")}
         <IconChevronDown size={13} />
       </button>
       {more && (
@@ -249,7 +251,7 @@ export function ApiForm({
           {!local && !isOther && urlField}
           <div className="field-pair">
             <label className="field">
-              Название
+              {t("Название")}
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -257,7 +259,7 @@ export function ApiForm({
               />
             </label>
             <label className="field">
-              Окно контекста, токенов
+              {t("Окно контекста, токенов")}
               <input
                 value={contextText}
                 onChange={(e) => {
@@ -265,7 +267,7 @@ export function ApiForm({
                   setContextError(false);
                 }}
                 inputMode="numeric"
-                placeholder="Определить автоматически"
+                placeholder={t("Определить автоматически")}
                 aria-invalid={contextError}
                 data-testid="endpoint-context-limit-input"
               />
@@ -275,14 +277,14 @@ export function ApiForm({
                   role="alert"
                   data-testid="endpoint-context-limit-error"
                 >
-                  Введите целое число больше нуля, например 64000.
+                  {t("Введите целое число больше нуля, например 64000.")}
                 </span>
               )}
             </label>
           </div>
           <div className="field-pair">
             <label className="field">
-              Протокол
+              {t("Протокол")}
               <select
                 value={protocol}
                 onChange={(e) => {
@@ -292,7 +294,7 @@ export function ApiForm({
               >
                 {PROTOCOLS.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.label}
+                    {t(p.label)}
                   </option>
                 ))}
               </select>
@@ -307,24 +309,25 @@ export function ApiForm({
           {probe.state === "loading" && (
             <>
               <i className="state-mark is-running" />
-              Проверяю
+
+              {t("Проверяю")}
             </>
           )}
           {probe.state === "ok" && (
             <>
               <i className="state-mark is-approved" />
-              Связь есть, моделей: {probe.models.length}
+              {t("Связь есть, моделей:")} {probe.models.length}
             </>
           )}
           {probe.state === "error" && (
             <span className="is-warning" title={probe.message} data-testid="endpoint-probe-error">
-              {localizeProbeError(probe.message, "ru")}
+              {localizeProbeError(probe.message)}
             </span>
           )}
         </span>
         <span className="btn-row">
           <button type="button" className="btn is-quiet" onClick={onClose}>
-            Отмена
+            {t("Отмена")}
           </button>
           {editing ? (
             <button
@@ -334,7 +337,7 @@ export function ApiForm({
               onClick={() => void check()}
               data-testid="probe-models-btn"
             >
-              Проверить связь
+              {t("Проверить связь")}
             </button>
           ) : (
             probe.state === "error" && (
@@ -345,7 +348,7 @@ export function ApiForm({
                 onClick={() => void save()}
                 data-testid="save-unchecked-btn"
               >
-                Добавить без проверки
+                {t("Добавить без проверки")}
               </button>
             )
           )}
@@ -355,7 +358,7 @@ export function ApiForm({
             disabled={saving || probe.state === "loading"}
             data-testid={readyToSave ? "endpoint-save-btn" : "probe-models-btn"}
           >
-            {editing ? "Сохранить" : readyToSave ? "Добавить" : "Проверить связь"}
+            {editing ? t("Сохранить") : readyToSave ? t("Добавить") : t("Проверить связь")}
           </button>
         </span>
       </div>

@@ -1,3 +1,4 @@
+import { type Msg, msg, t } from "../../i18n";
 import type { Settings } from "../../api/types";
 import { useSettingsStore } from "../../store/settings";
 import { normalizeTheme, type Theme, THEMES } from "../../theme";
@@ -5,11 +6,11 @@ import { isExplicitLogoVariant, LOGO_VARIANTS } from "../brand/RetrLogo";
 import { Wordmark } from "../brand/Wordmark";
 import { Row, Segmented, SwitchRow } from "../common/parts";
 
-export const THEME_NAMES: Record<Theme, string> = {
+export const THEME_NAMES: Record<Theme, string | Msg> = {
   carbon: "Carbon",
   index: "Index",
   obsidian: "Obsidian",
-  system: "Системная",
+  system: msg("Системная"),
 };
 
 export function AppearanceSection({ settings }: { settings: Settings }) {
@@ -18,9 +19,9 @@ export function AppearanceSection({ settings }: { settings: Settings }) {
   const leftOriginal = settings.editor_original === "left";
   return (
     <>
-      <h1>Интерфейс</h1>
-      <p className="home-intro">Изменения применяются сразу.</p>
-      <div className="theme-cards" role="group" aria-label="Цветовая схема">
+      <h1>{t("Интерфейс")}</h1>
+      <p className="home-intro">{t("Изменения применяются сразу.")}</p>
+      <div className="theme-cards" role="group" aria-label={t("Цветовая схема")}>
         {THEMES.map((id) => (
           <button
             type="button"
@@ -32,28 +33,28 @@ export function AppearanceSection({ settings }: { settings: Settings }) {
             <span className={`theme-sample is-${id}`} aria-hidden="true">
               <Wordmark />
             </span>
-            {THEME_NAMES[id]}
+            {t(THEME_NAMES[id])}
           </button>
         ))}
       </div>
-      <Row title="Плотность">
+      <Row title={t("Плотность")}>
         <Segmented
-          label="Плотность"
+          label={t("Плотность")}
           options={[
-            { id: "comfortable", label: "Обычная" },
-            { id: "compact", label: "Компактная" },
+            { id: "comfortable", label: t("Обычная") },
+            { id: "compact", label: t("Компактная") },
           ]}
           value={settings.ui_density === "compact" ? "compact" : "comfortable"}
           onChange={(id) => void setPatch({ ui_density: id })}
           testId={(id) => `density-opt-${id}`}
         />
       </Row>
-      <Row title="Оригинал в «Редакторе»">
+      <Row title={t("Оригинал в «Редакторе»")}>
         <Segmented
-          label="Оригинал в «Редакторе»"
+          label={t("Оригинал в «Редакторе»")}
           options={[
-            { id: "axis", label: "К оси" },
-            { id: "left", label: "По левому краю" },
+            { id: "axis", label: t("К оси") },
+            { id: "left", label: t("По левому краю") },
           ]}
           value={leftOriginal ? "left" : "axis"}
           onChange={(id) => void setPatch({ editor_original: id })}
@@ -61,12 +62,12 @@ export function AppearanceSection({ settings }: { settings: Settings }) {
         />
       </Row>
       {leftOriginal && (
-        <Row title="Ось в «Редакторе»">
+        <Row title={t("Ось в «Редакторе»")}>
           <Segmented
-            label="Ось в «Редакторе»"
+            label={t("Ось в «Редакторе»")}
             options={[
-              { id: "left", label: "Слева" },
-              { id: "middle", label: "Посередине" },
+              { id: "left", label: t("Слева") },
+              { id: "middle", label: t("Посередине") },
             ]}
             value={settings.editor_axis === "middle" ? "middle" : "left"}
             onChange={(id) => void setPatch({ editor_axis: id })}
@@ -75,32 +76,32 @@ export function AppearanceSection({ settings }: { settings: Settings }) {
         </Row>
       )}
       <SwitchRow
-        title="Анимации"
+        title={t("Анимации")}
         checked={settings.ui_animations !== false}
         onChange={(v) => void setPatch({ ui_animations: v })}
         testId="settings-motion"
       />
-      <Row title="Язык интерфейса">
+      <Row title={t("Язык интерфейса")}>
         <select
           className="input"
-          aria-label="Язык интерфейса"
+          aria-label={t("Язык интерфейса")}
           value={settings.ui_language}
           onChange={(e) => void setPatch({ ui_language: e.target.value })}
         >
-          <option value="system">Системный</option>
-          <option value="ru">Русский</option>
+          <option value="system">{t("Системный")}</option>
+          <option value="ru">{t("Русский")}</option>
           <option value="en">English</option>
         </select>
       </Row>
-      <Row title="Значок приложения">
+      <Row title={t("Значок приложения")}>
         <select
           className="input"
-          aria-label="Значок приложения"
+          aria-label={t("Значок приложения")}
           value={isExplicitLogoVariant(settings.logo_variant) ? settings.logo_variant : "auto"}
           onChange={(e) => void setPatch({ logo_variant: e.target.value })}
           data-testid="logo-select"
         >
-          <option value="auto">По цветовой схеме</option>
+          <option value="auto">{t("По цветовой схеме")}</option>
           {LOGO_VARIANTS.map((v) => (
             <option key={v.id} value={v.id}>
               {v.label}

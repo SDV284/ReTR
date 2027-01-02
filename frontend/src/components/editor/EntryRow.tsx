@@ -1,4 +1,6 @@
 import { memo, useMemo, useState } from "react";
+import { msg, t, useUiLanguage } from "../../i18n";
+import { tb } from "../../i18n/backend";
 import type { EntryRow as Entry, QaIssue } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { computeWordDiff, renderRenpyTokens } from "../../utils/tokens";
@@ -36,6 +38,7 @@ export const EntryRow = memo(function EntryRow({
   directions,
   selected,
 }: Props & { selected: boolean }) {
+  useUiLanguage();
   return (
     <>
       {directions && (
@@ -63,10 +66,13 @@ function Speaker({ entry, speaker, speakerOriginal, full }: LineProps & { full?:
   const name = speakerOriginal ? `${speaker} (${speakerOriginal})` : speaker;
   const tag = entry.speaker_tag;
   return (
-    <span className="line-who" title={tag && tag !== speaker ? `${name}, тег ${tag}` : name}>
+    <span
+      className="line-who"
+      title={tag && tag !== speaker ? t("{name}, тег {tag}", { name, tag }) : name}
+    >
       <span className="who-name">{speaker}</span>
       {full && speakerOriginal && <small>{speakerOriginal}</small>}
-      {entry.bookmarked && <i className="bookmark" role="img" aria-label="Закладка" />}
+      {entry.bookmarked && <i className="bookmark" role="img" aria-label={t("Закладка")} />}
     </span>
   );
 }
@@ -77,7 +83,11 @@ function Line({ entry, ...who }: LineProps) {
   const state = entryState(entry);
   const cand = currentCandidate(entry, candIndex);
   const unsaved = draft !== undefined && draft !== entry.current_text;
-  const text = unsaved ? draft : state === "staged" && cand ? cand.proposed_text : entry.current_text;
+  const text = unsaved
+    ? draft
+    : state === "staged" && cand
+      ? cand.proposed_text
+      : entry.current_text;
   const issue = (cand && state === "staged" ? cand.qa_issues : entry.qa_issues)[0];
 
   return (
@@ -88,15 +98,17 @@ function Line({ entry, ...who }: LineProps) {
         <i className={`state-mark ${MARKS[state]}`} />
       </span>
       <div className="line-text">
-        {text ? renderRenpyTokens(text) : <span className="is-dim">Нет перевода</span>}
+        {text ? renderRenpyTokens(text) : <span className="is-dim">{t("Нет перевода")}</span>}
         {unsaved ? (
-          <small className="is-warning">не сохранено</small>
+          <small className="is-warning">{t("не сохранено")}</small>
         ) : entry.pending_staged.length > 1 ? (
-          <small>вариантов: {entry.pending_staged.length}</small>
+          <small>
+            {t("вариантов:")} {entry.pending_staged.length}
+          </small>
         ) : cand?.is_stale ? (
-          <small className="is-warning">устарело</small>
+          <small className="is-warning">{t("устарело")}</small>
         ) : (
-          issue && <small className="is-warning">{renderRenpyTokens(issue.message)}</small>
+          issue && <small className="is-warning">{renderRenpyTokens(tb(issue.message))}</small>
         )}
       </div>
     </div>
@@ -149,16 +161,16 @@ function SelectedLine({ entry, ...who }: LineProps) {
                 <button
                   type="button"
                   className="tool"
-                  aria-label="Предыдущий вариант"
+                  aria-label={t("Предыдущий вариант")}
                   onClick={() => cycleCandidate(entry.id, total, -1)}
                 >
                   <IconChevronLeft size={13} />
                 </button>
-                Вариант {(candIndex % total) + 1} из {total}
+                {t("Вариант")} {(candIndex % total) + 1} {t("из")} {total}
                 <button
                   type="button"
                   className="tool"
-                  aria-label="Следующий вариант"
+                  aria-label={t("Следующий вариант")}
                   onClick={() => cycleCandidate(entry.id, total)}
                 >
                   <IconChevronRight size={13} />
@@ -179,7 +191,7 @@ function SelectedLine({ entry, ...who }: LineProps) {
             {cand.reason && <p>{cand.reason}</p>}
             {cand.is_stale && (
               <p className="is-warning" data-testid={`staged-stale-${entry.id}`}>
-                Вы изменили текст уже после этого предложения.
+                {t("Вы изменили текст уже после этого предложения.")}
               </p>
             )}
             <Issues entry={entry} issues={cand.qa_issues} />
@@ -187,30 +199,33 @@ function SelectedLine({ entry, ...who }: LineProps) {
         )}
         {editable && (
           <textarea
-            aria-label={`Перевод реплики #${entry.order_index + 1}`}
-            placeholder="Введите перевод"
+            aria-label={t("Перевод реплики #{order_index}", { order_index: entry.order_index + 1 })}
+            placeholder={t("Введите перевод")}
             rows={Math.min(8, Math.max(2, Math.ceil(text.length / 34)))}
             value={text}
             onChange={(e) => setDraft(entry.id, e.target.value)}
             onBlur={() => {
-              if (useRetrStore.getState().drafts[entry.id] !== undefined) void commitDraft(entry.id);
+              if (useRetrStore.getState().drafts[entry.id] !== undefined)
+                void commitDraft(entry.id);
             }}
           />
         )}
         {!showProposal && !editable && renderRenpyTokens(entry.current_text)}
         {unsaved && state === "staged" && (
           <p className="is-warning" data-testid={`staged-stale-${entry.id}`}>
-            Есть предложение агента. Сохраните или отмените свою правку, чтобы его увидеть.
+            {t("Есть предложение агента. Сохраните или отмените свою правку, чтобы его увидеть.")}
           </p>
         )}
         {state === "missing" && (
-          <p>Этой строки больше нет в игре. Перевод сохранён и вернётся вместе с ней.</p>
+          <p>{t("Этой строки больше нет в игре. Перевод сохранён и вернётся вместе с ней.")}</p>
         )}
-        {!showProposal && state !== "missing" && <Issues entry={entry} issues={entry.qa_issues} own />}
+        {!showProposal && state !== "missing" && (
+          <Issues entry={entry} issues={entry.qa_issues} own />
+        )}
         {state === "empty" && !text && tm && (
           <div className="from-memory">
             <span>
-              <small>Так переводили раньше</small>
+              <small>{t("Так переводили раньше")}</small>
               {renderRenpyTokens(tm.translated_text)}
             </span>
             <button
@@ -221,7 +236,7 @@ function SelectedLine({ entry, ...who }: LineProps) {
                 void commitDraft(entry.id);
               }}
             >
-              Взять
+              {t("Взять")}
             </button>
           </div>
         )}
@@ -229,12 +244,12 @@ function SelectedLine({ entry, ...who }: LineProps) {
 
       <div className="line-actions is-left">
         <ActionMenu
-          label="Ещё действия"
+          label={t("Ещё действия")}
           testId={`entry-menu-${entry.id}`}
           items={[
             {
               id: "chat",
-              label: "Обсудить в чате",
+              label: t("Обсудить в чате"),
               run: () => {
                 attachEntry(entry);
                 setEditorTool("chat");
@@ -242,12 +257,12 @@ function SelectedLine({ entry, ...who }: LineProps) {
             },
             {
               id: "bookmark",
-              label: entry.bookmarked ? "Снять закладку" : "Поставить закладку",
+              label: entry.bookmarked ? t("Снять закладку") : t("Поставить закладку"),
               run: () => void toggleBookmark(entry.id, !entry.bookmarked),
             },
             {
               id: "copy",
-              label: "Скопировать оригинал",
+              label: t("Скопировать оригинал"),
               run: () => void navigator.clipboard?.writeText(entry.original_text),
             },
           ]}
@@ -260,7 +275,7 @@ function SelectedLine({ entry, ...who }: LineProps) {
             aria-expanded={askOpen}
             onClick={() => setAskOpen(askOpen ? null : entry.id)}
           >
-            Править с ИИ
+            {t("Править с ИИ")}
           </button>
         )}
         {showProposal && cand && (
@@ -269,7 +284,7 @@ function SelectedLine({ entry, ...who }: LineProps) {
             className="btn is-quiet"
             onClick={() => void rejectScope({ kind: "staged_id", staged_id: cand.id })}
           >
-            Отклонить
+            {t("Отклонить")}
           </button>
         )}
         {unsaved && (
@@ -280,7 +295,7 @@ function SelectedLine({ entry, ...who }: LineProps) {
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => clearDraft(entry.id)}
           >
-            Отменить правку
+            {t("Отменить правку")}
           </button>
         )}
       </div>
@@ -291,7 +306,7 @@ function SelectedLine({ entry, ...who }: LineProps) {
             className="btn"
             onClick={() => void setReviewStatus(entry.id, "draft")}
           >
-            Вернуть в черновик
+            {t("Вернуть в черновик")}
           </button>
         ) : showProposal || text.trim() ? (
           <>
@@ -302,7 +317,7 @@ function SelectedLine({ entry, ...who }: LineProps) {
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => void approveEntry(entry)}
             >
-              Утвердить
+              {t("Утвердить")}
             </button>
             {(showProposal || unsaved) && (
               <button
@@ -312,7 +327,7 @@ function SelectedLine({ entry, ...who }: LineProps) {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void keepAsDraft(entry)}
               >
-                В черновик
+                {t("В черновик")}
               </button>
             )}
           </>
@@ -321,9 +336,9 @@ function SelectedLine({ entry, ...who }: LineProps) {
             type="button"
             className="btn is-primary"
             disabled={askBusy}
-            onClick={() => void askAi([entry.id], "Переведи эту реплику.")}
+            onClick={() => void askAi([entry.id], t("Переведи эту реплику."))}
           >
-            {askBusy ? "Перевожу" : "Перевести с ИИ"}
+            {askBusy ? t("Перевожу") : t("Перевести с ИИ")}
           </button>
         )}
       </div>
@@ -337,20 +352,20 @@ function Issues({ entry, issues, own }: { entry: Entry; issues: QaIssue[]; own?:
   const resolve = useRetrStore((s) => s.resolveQaIssue);
   return issues.map((q, i) => (
     <p key={`${q.code}-${i}`} className="is-warning">
-      {renderRenpyTokens(q.message)}
+      {renderRenpyTokens(tb(q.message))}
       {own && q.severity === "warning" && (
         <button
           type="button"
-          onClick={() => void resolve(entry.id, q.code, "resolved", "Проверено вручную")}
+          onClick={() => void resolve(entry.id, q.code, "resolved", t("Проверено вручную"))}
         >
-          Всё верно
+          {t("Всё верно")}
         </button>
       )}
     </p>
   ));
 }
 
-const QUICK_ASKS = ["Короче", "Мягче", "Разговорнее"];
+const QUICK_ASKS = [msg("Короче"), msg("Мягче"), msg("Разговорнее")];
 
 function AskAi({ entryId }: { entryId: number }) {
   const busy = useRetrStore((s) => s.inlineEditBusy);
@@ -367,7 +382,7 @@ function AskAi({ entryId }: { entryId: number }) {
       <div className="ask-ai" data-testid={`inline-ctrlk-${entryId}`}>
         <p className="work-note">
           <i className="state-mark is-running" />
-          Правлю: {text}
+          {t("Правлю:")} {text}
         </p>
       </div>
     );
@@ -377,8 +392,8 @@ function AskAi({ entryId }: { entryId: number }) {
       <div>
         <input
           autoFocus
-          aria-label="Что изменить"
-          placeholder="Что изменить в этой реплике"
+          aria-label={t("Что изменить")}
+          placeholder={t("Что изменить в этой реплике")}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -388,14 +403,19 @@ function AskAi({ entryId }: { entryId: number }) {
           }}
         />
         <button type="button" className="btn" disabled={!text.trim()} onClick={() => ask(text)}>
-          Править
+          {t("Править")}
         </button>
-        <button type="button" className="tool" onClick={() => close(null)} aria-label="Закрыть">
+        <button
+          type="button"
+          className="tool"
+          onClick={() => close(null)}
+          aria-label={t("Закрыть")}
+        >
           <IconClose size={14} />
         </button>
       </div>
       <div>
-        {QUICK_ASKS.map((q) => (
+        {QUICK_ASKS.map((ask) => t(ask)).map((q) => (
           <button key={q} type="button" className="btn is-quiet" onClick={() => ask(q)}>
             {q}
           </button>

@@ -1,7 +1,8 @@
 import { useEffect } from "react";
+import { t } from "../../i18n";
 import { pickProjectFolder } from "../../api/dialogs";
 import type { ChatSessionRow } from "../../api/types";
-import { useRetrStore } from "../../store/retr";
+import { chatTitle, useRetrStore } from "../../store/retr";
 import {
   IconAlert,
   IconArrowLeft,
@@ -34,13 +35,12 @@ export function AgentView() {
       ) : (
         <>
           {session && !isMain ? (
-            <ChildHead
-              session={session}
-              running={session.status === "running" || chat.streaming}
-            />
+            <ChildHead session={session} running={session.status === "running" || chat.streaming} />
           ) : (
             <header className="chat-head">
-              <h1 key={`${chat.sessionKey}-${session?.title}`}>{session?.title ?? "Новый чат"}</h1>
+              <h1 key={`${chat.sessionKey}-${session?.title}`}>
+                {session ? chatTitle(session.title) : t("Новый чат")}
+              </h1>
             </header>
           )}
           <ChatFeed
@@ -49,7 +49,11 @@ export function AgentView() {
             empty={<Starters sessionKey={chat.sessionKey} />}
             after={<DecisionCard />}
           />
-          {isMain ? <AgentComposer canRetry={chat.canRetry} /> : <ReadOnlyNote kind={session?.kind} />}
+          {isMain ? (
+            <AgentComposer canRetry={chat.canRetry} />
+          ) : (
+            <ReadOnlyNote kind={session?.kind} />
+          )}
         </>
       )}
     </main>
@@ -60,8 +64,8 @@ export function ReadOnlyNote({ kind }: { kind?: string }) {
   return (
     <p className="chat-readonly">
       {kind === "batch_worker"
-        ? "Это ход пакетного перевода. Писать можно в основном чате."
-        : "Это отчёт субагента. Писать можно в основном чате."}
+        ? t("Это ход пакетного перевода. Писать можно в основном чате.")
+        : t("Это отчёт субагента. Писать можно в основном чате.")}
     </p>
   );
 }
@@ -74,7 +78,7 @@ export function ChildHead({ session, running }: { session: ChatSessionRow; runni
   const back =
     sessions.find((s) => s.id === session.parent_session_id) ??
     sessions.find((s) => s.kind === "main");
-  const kind = session.kind === "batch_worker" ? "пакетный перевод" : "субагент";
+  const kind = session.kind === "batch_worker" ? t("пакетный перевод") : t("субагент");
 
   return (
     <header className="chat-head is-child" data-testid="agent-child-strip">
@@ -83,14 +87,14 @@ export function ChildHead({ session, running }: { session: ChatSessionRow; runni
           type="button"
           className="tool"
           onClick={() => void selectSession(back.id)}
-          title={`Назад в чат «${back.title}»`}
-          aria-label={`Назад в чат «${back.title}»`}
+          title={t("Назад в чат «{title}»", { title: chatTitle(back.title) })}
+          aria-label={t("Назад в чат «{title}»", { title: chatTitle(back.title) })}
           data-testid="agent-child-back-btn"
         >
           <IconArrowLeft size={16} />
         </button>
       )}
-      <h1 title={session.title}>{session.title}</h1>
+      <h1 title={chatTitle(session.title)}>{chatTitle(session.title)}</h1>
       <small data-testid="agent-child-model">
         {kind}
         {session.model ? `, ${modelLabel(session.model, session.profile_id)}` : ""}
@@ -102,7 +106,7 @@ export function ChildHead({ session, running }: { session: ChatSessionRow; runni
           onClick={() => void cancelAgentTurn(session.id)}
           data-testid="agent-child-stop-btn"
         >
-          Остановить
+          {t("Остановить")}
         </button>
       )}
     </header>
@@ -113,8 +117,8 @@ function NoProject() {
   const inspectFolderForOpen = useRetrStore((s) => s.inspectFolderForOpen);
   return (
     <section className="no-project bracket" data-testid="agent-no-project-stage">
-      <h1>Проект не открыт</h1>
-      <p>Агент начнёт работу, когда вы откроете игру.</p>
+      <h1>{t("Проект не открыт")}</h1>
+      <p>{t("Агент начнёт работу, когда вы откроете игру.")}</p>
       <button
         type="button"
         className="btn is-primary is-large"
@@ -124,7 +128,7 @@ function NoProject() {
         }}
         data-testid="agent-no-project-open-btn"
       >
-        Выбрать папку
+        {t("Выбрать папку")}
       </button>
     </section>
   );
@@ -135,8 +139,7 @@ function Starters({ sessionKey }: { sessionKey: string | null }) {
   const buildBible = useRetrStore((s) => s.buildBibleWithAgent);
   const setAgentTool = useRetrStore((s) => s.setAgentTool);
   const issues = useRetrStore(
-    (s) =>
-      (s.project?.overview.qa_error_count ?? 0) + (s.project?.overview.qa_warning_count ?? 0),
+    (s) => (s.project?.overview.qa_error_count ?? 0) + (s.project?.overview.qa_warning_count ?? 0),
   );
   // Текст попадает в поле ввода: его можно дополнить до отправки.
   const fill = (text: string) => {
@@ -146,24 +149,24 @@ function Starters({ sessionKey }: { sessionKey: string | null }) {
   const items = [
     {
       icon: <IconLines size={18} />,
-      label: "Перевести первую метку без перевода",
-      run: () => fill("Найди первую метку без перевода и переведи её."),
+      label: t("Перевести первую метку без перевода"),
+      run: () => fill(t("Найди первую метку без перевода и переведи её.")),
     },
     {
       icon: <IconChat size={18} />,
-      label: "Сверить имена и обращения",
-      run: () => fill("Сверь имена персонажей и обращения на «ты» и «вы» с Библией."),
+      label: t("Сверить имена и обращения"),
+      run: () => fill(t("Сверь имена персонажей и обращения на «ты» и «вы» с Библией.")),
     },
     {
       icon: <IconBook size={18} />,
-      label: "Собрать Библию",
+      label: t("Собрать Библию"),
       run: () => void buildBible(),
     },
     ...(issues > 0
       ? [
           {
             icon: <IconAlert size={18} />,
-            label: "Разобрать замечания",
+            label: t("Разобрать замечания"),
             run: () => setAgentTool("issues"),
           },
         ]
@@ -171,7 +174,7 @@ function Starters({ sessionKey }: { sessionKey: string | null }) {
   ];
   return (
     <section className="starters">
-      <h2>С чего начнём?</h2>
+      <h2>{t("С чего начнём?")}</h2>
       {items.map((item) => (
         <button key={item.label} type="button" onClick={item.run}>
           {item.icon}

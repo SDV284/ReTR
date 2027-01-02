@@ -1,7 +1,9 @@
+import { type Msg, msg, t } from "../../i18n";
+
 export interface SlashCommandDef {
   command: string;
   label: string;
-  description: string;
+  description: Msg;
   /** Если true — вставляет команду с пробелом в поле ввода вместо немедленного запуска. */
   needsArg?: boolean;
 }
@@ -10,37 +12,37 @@ export const SLASH_COMMANDS: ReadonlyArray<SlashCommandDef> = [
   {
     command: "/qa",
     label: "/qa",
-    description: "Проверить весь проект",
+    description: msg("Проверить весь проект"),
   },
   {
     command: "/sync",
     label: "/sync",
-    description: "Записать перевод в игру",
+    description: msg("Записать перевод в игру"),
   },
   {
     command: "/bible",
     label: "/bible",
-    description: "Открыть Библию",
+    description: msg("Открыть Библию"),
   },
   {
     command: "/compact",
     label: "/compact",
-    description: "Сжать контекст чата",
+    description: msg("Сжать контекст чата"),
   },
   {
     command: "/batch",
     label: "/batch",
-    description: "Пакетный перевод",
+    description: msg("Пакетный перевод"),
   },
   {
     command: "/workbench",
     label: "/workbench",
-    description: "Открыть «Редактор»",
+    description: msg("Открыть «Редактор»"),
   },
   {
     command: "/search ",
     label: "/search",
-    description: "Найти реплики по проекту",
+    description: msg("Найти реплики по проекту"),
     needsArg: true,
   },
 ];
@@ -55,7 +57,7 @@ export function filterSlashCommands(input: string): SlashCommandDef[] {
     (c) =>
       c.command.toLowerCase().startsWith(q) ||
       c.label.toLowerCase().includes(q.slice(1)) ||
-      c.description.toLowerCase().includes(q.slice(1)),
+      t(c.description).toLowerCase().includes(q.slice(1)),
   );
 }
 
@@ -78,7 +80,7 @@ export function SlashCommandMenu({
     <div
       className="slash-menu bracket"
       role="listbox"
-      aria-label="Команды"
+      aria-label={t("Команды")}
       data-testid="slash-command-menu"
     >
       {items.map((item, idx) => (
@@ -96,7 +98,7 @@ export function SlashCommandMenu({
           data-testid={`slash-opt-${item.command.trim().replace("/", "")}`}
         >
           <span className="slash-cmd">{item.label}</span>
-          <span className="slash-desc">{item.description}</span>
+          <span className="slash-desc">{t(item.description)}</span>
         </button>
       ))}
     </div>

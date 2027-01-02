@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { plural, t } from "../../i18n";
 import { pickProjectFolder } from "../../api/dialogs";
 import type { HarnessKind, RecentProjectSummary } from "../../api/types";
 import { isSameOpenProject, useRetrStore } from "../../store/retr";
-import { formatDay, pluralRu, shortLangCode } from "../../utils/format";
+import { formatDay, shortLangCode } from "../../utils/format";
 import { HARNESS_PRIMARY_PRESETS, presetForKind } from "../../utils/harnessPresets";
 import { IconClose, IconFolder, IconSync } from "../common/Icons";
 import { ActionMenu, ErrorStrip, ProgressBar, WorkBar } from "../common/parts";
@@ -26,13 +27,13 @@ export function HomeStart({ dragging, onConnectCli, onConnectApi }: HomeStartPro
 
   return (
     <>
-      <h1>Начало</h1>
+      <h1>{t("Начало")}</h1>
       <p className="home-intro">
         {firstRun
-          ? "Откройте игру. Подключить ИИ можно сейчас или позже."
+          ? t("Откройте игру. Подключить ИИ можно сейчас или позже.")
           : recent.length > 0
-            ? "Откройте игру или вернитесь к проекту."
-            : "Откройте первую игру."}
+            ? t("Откройте игру или вернитесь к проекту.")
+            : t("Откройте первую игру.")}
       </p>
 
       {homeError && (
@@ -46,7 +47,7 @@ export function HomeStart({ dragging, onConnectCli, onConnectApi }: HomeStartPro
                 void prepareProject(gameRoot, targetLang);
               }}
             >
-              Повторить
+              {t("Повторить")}
             </button>
           )}
         </ErrorStrip>
@@ -63,13 +64,13 @@ export function HomeStart({ dragging, onConnectCli, onConnectApi }: HomeStartPro
       {firstRun ? (
         <FirstConnection onConnectCli={onConnectCli} onConnectApi={onConnectApi} />
       ) : recent.length > 0 ? (
-        <section className="recents" aria-label="Недавние проекты">
+        <section className="recents" aria-label={t("Недавние проекты")}>
           {recent.map((item) => (
             <RecentProject key={`${item.game_root}::${item.target_lang}`} item={item} />
           ))}
         </section>
       ) : (
-        <p className="home-empty">Здесь появятся ваши игры.</p>
+        <p className="home-empty">{t("Здесь появятся ваши игры.")}</p>
       )}
     </>
   );
@@ -84,9 +85,9 @@ function OpenGame({ dragging }: { dragging: boolean }) {
   return (
     <section className={`home-card open-game bracket ${dragging ? "is-dropping" : ""}`}>
       <div>
-        <h2>{dragging ? "Отпустите папку" : "Открыть игру"}</h2>
+        <h2>{dragging ? t("Отпустите папку") : t("Открыть игру")}</h2>
         <p>
-          {dragging ? "ReTR откроет её как проект" : "Перетащите сюда папку игры на Ren’Py"}
+          {dragging ? t("ReTR откроет её как проект") : t("Перетащите сюда папку игры на Ren’Py")}
         </p>
       </div>
       {!dragging && (
@@ -96,7 +97,7 @@ function OpenGame({ dragging }: { dragging: boolean }) {
           onClick={() => void choose()}
           data-testid="home-open-folder"
         >
-          Выбрать папку
+          {t("Выбрать папку")}
         </button>
       )}
     </section>
@@ -120,11 +121,12 @@ function PreparePrompt() {
     >
       <h2>{prompt.name}</h2>
       <p>
-        В игре ещё нет папки перевода. ReTR достанет скрипты в отдельный кэш и создаст{" "}
-        <code>game/tl/{lang || "…"}</code>. Исходные скрипты не изменятся.
+        {t("В игре ещё нет папки перевода. ReTR достанет скрипты в отдельный кэш и создаст")}{" "}
+        <code>game/tl/{lang || "…"}</code>
+        {t(". Исходные скрипты не изменятся.")}
       </p>
       <label className="field">
-        Папка языка
+        {t("Папка языка")}
         <input
           value={lang}
           onChange={(e) => setLang(e.target.value.replace(/[^\w-]/g, ""))}
@@ -134,10 +136,10 @@ function PreparePrompt() {
       </label>
       <div className="btn-row is-end">
         <button type="button" className="btn is-quiet" onClick={dismiss}>
-          Отмена
+          {t("Отмена")}
         </button>
         <button type="submit" className="btn is-primary" disabled={!lang}>
-          Подготовить
+          {t("Подготовить")}
         </button>
       </div>
     </form>
@@ -153,10 +155,12 @@ function PreparingCard() {
   return (
     <section className="home-card bracket" data-testid="preparing-card">
       <div className="card-head">
-        <h2>Готовлю {name}</h2>
+        <h2>
+          {t("Готовлю")} {name}
+        </h2>
         {percent !== null && <strong className="big-number">{percent}%</strong>}
       </div>
-      <WorkBar percent={percent} label={`Подготовка ${name}`} />
+      <WorkBar percent={percent} label={t("Подготовка {name}", { name })} />
       <div className="card-foot">
         <code title={preparing.message ?? undefined}>{preparing.message}</code>
         <button
@@ -165,7 +169,7 @@ function PreparingCard() {
           onClick={() => void cancelPrepare()}
           data-testid="prepare-cancel-btn"
         >
-          Отменить
+          {t("Отменить")}
         </button>
       </div>
     </section>
@@ -188,15 +192,15 @@ function RecentProject({ item }: { item: RecentProjectSummary }) {
       <div className="recent is-missing">
         <h2>{item.name}</h2>
         <small>
-          <span className="is-warning">Папка не найдена</span> {item.game_root}
+          <span className="is-warning">{t("Папка не найдена")}</span> {item.game_root}
         </small>
         <button
           type="button"
           className="btn is-quiet"
-          aria-label={`Убрать ${item.name} из списка`}
+          aria-label={t("Убрать {name} из списка", { name: item.name })}
           onClick={() => void remove(item.game_root)}
         >
-          Убрать
+          {t("Убрать")}
         </button>
       </div>
     );
@@ -222,9 +226,9 @@ function RecentProject({ item }: { item: RecentProjectSummary }) {
         <strong>{item.name}</strong>
         <small className={waiting > 0 ? "is-accent" : ""}>
           {waiting > 0
-            ? `${waiting} ${pluralRu(waiting, "ждёт", "ждут", "ждут")} решения`
+            ? plural(waiting, "ждёт решения|ждут решения|ждут решения")
             : isOpen
-              ? "открыт"
+              ? t("открыт")
               : formatDay(item.last_opened_at)}
         </small>
         <small className="recent-path">{item.game_root}</small>
@@ -235,11 +239,11 @@ function RecentProject({ item }: { item: RecentProjectSummary }) {
         {overview && total > 0 && <ProgressBar progress={overview.progress} />}
       </button>
       <ActionMenu
-        label={`Действия: ${item.name}`}
+        label={t("Действия: {name}", { name: item.name })}
         items={[
           {
             id: "folder",
-            label: "Открыть папку",
+            label: t("Открыть папку"),
             icon: <IconFolder size={15} />,
             run: () => void openInExplorer(item.game_root),
           },
@@ -247,7 +251,7 @@ function RecentProject({ item }: { item: RecentProjectSummary }) {
             ? [
                 {
                   id: "refresh",
-                  label: "Обновить из игры",
+                  label: t("Обновить из игры"),
                   icon: <IconSync size={15} />,
                   run: () => void refreshFromGame(),
                 },
@@ -255,7 +259,7 @@ function RecentProject({ item }: { item: RecentProjectSummary }) {
             : []),
           {
             id: "remove",
-            label: "Убрать из списка",
+            label: t("Убрать из списка"),
             icon: <IconClose size={15} />,
             separated: true,
             run: () => void remove(item.game_root),
@@ -273,11 +277,12 @@ function FirstConnection({
   const presets = useRetrStore((s) => s.harnessPresets);
   const found = HARNESS_PRIMARY_PRESETS.filter((p) => presetForKind(p.kind, presets).installed);
   return (
-    <section className="first-connection" aria-label="Подключить ИИ">
-      <h2>Подключить ИИ</h2>
+    <section className="first-connection" aria-label={t("Подключить ИИ")}>
+      <h2>{t("Подключить ИИ")}</h2>
       <p>
-        {found.length > 0 ? "Нашлись на этом компьютере. " : ""}
-        Переводить вручную можно и без ИИ.
+        {found.length > 0 ? t("Нашлись на этом компьютере. ") : ""}
+
+        {t("Переводить вручную можно и без ИИ.")}
       </p>
       {found.map((p) => (
         <div className="simple-row" key={p.kind}>
@@ -285,11 +290,11 @@ function FirstConnection({
           <button
             type="button"
             className="btn"
-            aria-label={`Подключить ${p.default_name}`}
+            aria-label={t("Подключить {default_name}", { default_name: p.default_name })}
             onClick={() => onConnectCli(p.kind)}
             data-testid={`first-connect-${p.kind}`}
           >
-            Подключить
+            {t("Подключить")}
           </button>
         </div>
       ))}
@@ -299,7 +304,7 @@ function FirstConnection({
         onClick={onConnectApi}
         data-testid="first-connect-api"
       >
-        Ключ API или свой сервер
+        {t("Ключ API или свой сервер")}
       </button>
     </section>
   );

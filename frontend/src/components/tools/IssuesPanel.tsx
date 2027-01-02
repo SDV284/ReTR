@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { type Msg, msg, quoted, t } from "../../i18n";
+import { tb } from "../../i18n/backend";
 import type { EntryRow, QaIssue, QaSuppressionRuleRow } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { renderRenpyTokens } from "../../utils/tokens";
@@ -6,12 +8,12 @@ import { renderRenpyTokens } from "../../utils/tokens";
 /** Список больше не читается целиком, остальное удобнее разбирать в «Редакторе». */
 const SHOWN = 100;
 
-const CHECK_NAMES: Record<string, string> = {
-  QA_LENGTH_OVERFLOW: "Длина строки",
-  QA_GLOSSARY_MISS: "Термин из глоссария",
-  QA_UNTRANSLATED: "Текст не переведён",
-  QA_LLM_ARTIFACT: "Лишний текст от модели",
-  "*": "Все предупреждения",
+const CHECK_NAMES: Record<string, Msg> = {
+  QA_LENGTH_OVERFLOW: msg("Длина строки"),
+  QA_GLOSSARY_MISS: msg("Термин из глоссария"),
+  QA_UNTRANSLATED: msg("Текст не переведён"),
+  QA_LLM_ARTIFACT: msg("Лишний текст от модели"),
+  "*": msg("Все предупреждения"),
 };
 
 export function IssuesPanel() {
@@ -42,7 +44,7 @@ export function IssuesPanel() {
 
   return (
     <>
-      {items.length === 0 && <p className="tool-note">Замечаний нет.</p>}
+      {items.length === 0 && <p className="tool-note">{t("Замечаний нет.")}</p>}
       {items.slice(0, SHOWN).map(({ row, issue }) => {
         const key = `${row.id}-${issue.code}`;
         return (
@@ -69,22 +71,22 @@ export function IssuesPanel() {
           }}
           data-testid="issues-recompute"
         >
-          {busy ? "Проверяю" : "Проверить заново"}
+          {busy ? t("Проверяю") : t("Проверить заново")}
         </button>
         {items.length > SHOWN && (
           <button type="button" className="btn is-quiet" onClick={() => void openReview()}>
-            Все в Редакторе
+            {t("Все в Редакторе")}
           </button>
         )}
       </div>
       {rules.length > 0 && (
         <section className="muted-checks">
-          <h3>Не проверяется</h3>
+          <h3>{t("Не проверяется")}</h3>
           {rules.map((r) => (
             <div key={r.id}>
               <span title={r.reason}>{ruleText(r)}</span>
               <button type="button" onClick={() => void deleteRule(r.id)}>
-                Включить
+                {t("Включить")}
               </button>
             </div>
           ))}
@@ -96,9 +98,9 @@ export function IssuesPanel() {
 
 function ruleText(r: QaSuppressionRuleRow): string {
   const where =
-    r.scope === "project" ? "весь проект" : (r.scope_value ?? "").trim() || "весь проект";
-  const what = r.pattern_type === "always" ? "" : `, «${r.pattern_value}»`;
-  return `${CHECK_NAMES[r.qa_code] ?? r.qa_code}${what}, ${where}`;
+    r.scope === "project" ? t("весь проект") : (r.scope_value ?? "").trim() || t("весь проект");
+  const what = r.pattern_type === "always" ? "" : `, ${quoted(r.pattern_value)}`;
+  return `${CHECK_NAMES[r.qa_code] ? t(CHECK_NAMES[r.qa_code]) : r.qa_code}${what}, ${where}`;
 }
 
 function IssueItem({
@@ -124,7 +126,7 @@ function IssueItem({
       scope_value: scope === "file" ? file : null,
       pattern_type: "always",
       pattern_value: "",
-      reason: "Отключено в разборе замечаний",
+      reason: t("Отключено в разборе замечаний"),
       enabled: true,
     });
 
@@ -134,7 +136,7 @@ function IssueItem({
         <small>
           {row.scene_label ?? file}, {row.order_index + 1}
         </small>
-        <span className={issue.severity === "error" ? "is-warning" : ""}>{issue.message}</span>
+        <span className={issue.severity === "error" ? "is-warning" : ""}>{tb(issue.message)}</span>
       </button>
       {open && (
         <div>
@@ -144,7 +146,7 @@ function IssueItem({
             className="btn"
             onClick={() => void jump(row.file_id, row.id, "all")}
           >
-            Открыть реплику
+            {t("Открыть реплику")}
           </button>
           {/* Ошибки ломают игру, поэтому их только исправляют. */}
           {issue.severity === "warning" && (
@@ -152,17 +154,17 @@ function IssueItem({
               <button
                 type="button"
                 className="btn is-quiet"
-                onClick={() => void resolve(row.id, issue.code, "resolved", "Проверено вручную")}
+                onClick={() => void resolve(row.id, issue.code, "resolved", t("Проверено вручную"))}
               >
-                Всё верно
+                {t("Всё верно")}
               </button>
-              <small>Больше не проверять</small>
+              <small>{t("Больше не проверять")}</small>
               <div className="btn-row">
                 <button type="button" className="btn is-quiet" onClick={() => mute("file")}>
-                  В этом файле
+                  {t("В этом файле")}
                 </button>
                 <button type="button" className="btn is-quiet" onClick={() => mute("project")}>
-                  Во всём проекте
+                  {t("Во всём проекте")}
                 </button>
               </div>
             </>

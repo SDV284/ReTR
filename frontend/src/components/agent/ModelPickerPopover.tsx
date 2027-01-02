@@ -1,18 +1,7 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type {
-  ApiProtocol,
-  DriverKind,
-  HarnessModelInfo,
-  ReasoningMode,
-} from "../../api/types";
+import { type Msg, decimal, msg, t, useUiLanguage } from "../../i18n";
+import type { ApiProtocol, DriverKind, HarnessModelInfo, ReasoningMode } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { IconSearch, IconSettings, IconSync } from "../common/Icons";
 import { type PanelPlace, placePanel } from "../common/placePanel";
@@ -27,21 +16,46 @@ export interface ModelPickerPopoverProps {
 
 interface ReasoningMeta {
   value: ReasoningMode;
-  label: string;
-  shortLabel: string;
-  desc: string;
+  label: Msg;
+  shortLabel: Msg;
+  desc: Msg;
 }
 
 const REASONING_META: Record<ReasoningMode, ReasoningMeta> = {
-  auto: { value: "auto", label: "Авто", shortLabel: "Авто", desc: "Решает модель" },
-  off: { value: "off", label: "Выкл", shortLabel: "Выкл", desc: "Отвечает сразу" },
-  minimal: { value: "minimal", label: "Минимум", shortLabel: "Мин.", desc: "Почти не думает" },
-  low: { value: "low", label: "Мало", shortLabel: "Мало", desc: "Думает недолго" },
-  medium: { value: "medium", label: "Средне", shortLabel: "Средне", desc: "Качество и скорость поровну" },
-  high: { value: "high", label: "Много", shortLabel: "Много", desc: "Думает долго" },
-  xhigh: { value: "xhigh", label: "Очень много", shortLabel: "Больше", desc: "Думает очень долго" },
-  max: { value: "max", label: "Максимум", shortLabel: "Макс.", desc: "Без ограничений" },
-  ultra: { value: "ultra", label: "Ультра", shortLabel: "Ультра", desc: "Делит работу между помощниками" },
+  auto: { value: "auto", label: msg("Авто"), shortLabel: msg("Авто"), desc: msg("Решает модель") },
+  off: { value: "off", label: msg("Выкл"), shortLabel: msg("Выкл"), desc: msg("Отвечает сразу") },
+  minimal: {
+    value: "minimal",
+    label: msg("Минимум"),
+    shortLabel: msg("Мин."),
+    desc: msg("Почти не думает"),
+  },
+  low: { value: "low", label: msg("Мало"), shortLabel: msg("Мало"), desc: msg("Думает недолго") },
+  medium: {
+    value: "medium",
+    label: msg("Средне"),
+    shortLabel: msg("Средне"),
+    desc: msg("Качество и скорость поровну"),
+  },
+  high: { value: "high", label: msg("Много"), shortLabel: msg("Много"), desc: msg("Думает долго") },
+  xhigh: {
+    value: "xhigh",
+    label: msg("Очень много"),
+    shortLabel: msg("Больше"),
+    desc: msg("Думает очень долго"),
+  },
+  max: {
+    value: "max",
+    label: msg("Максимум"),
+    shortLabel: msg("Макс."),
+    desc: msg("Без ограничений"),
+  },
+  ultra: {
+    value: "ultra",
+    label: msg("Ультра"),
+    shortLabel: msg("Ультра"),
+    desc: msg("Делит работу между помощниками"),
+  },
 };
 
 interface DisplayReasoningOption {
@@ -53,7 +67,7 @@ interface DisplayReasoningOption {
 }
 
 export function reasoningLabel(mode: ReasoningMode): string {
-  return REASONING_META[mode]?.label ?? mode;
+  return REASONING_META[mode] ? t(REASONING_META[mode].label) : mode;
 }
 
 function protocolReasoningModes(protocol: ApiProtocol): ReasoningMode[] {
@@ -85,9 +99,9 @@ function defaultDriverReasoningModes(kind: DriverKind): ReasoningMode[] {
 function fmtCtx(limit: number | undefined | null): string | null {
   if (!limit || limit <= 0) return null;
   if (limit >= 1_000_000) {
-    return `${(limit / 1_000_000).toFixed(limit % 1_000_000 === 0 ? 0 : 1).replace(".", ",")} млн`;
+    return t("{millions} млн", { millions: decimal(limit / 1_000_000) });
   }
-  return `${Math.round(limit / 1000)} тыс.`;
+  return t("{thousands} тыс.", { thousands: Math.round(limit / 1000) });
 }
 
 function findMatchingHarnessModel(
@@ -157,7 +171,8 @@ export function ModelPickerPopover({
   const didPointerCommitRef = useRef(false);
 
   const activeSession = useMemo(
-    () => (activeSessionId !== null ? (sessions.find((s) => s.id === activeSessionId) ?? null) : null),
+    () =>
+      activeSessionId !== null ? (sessions.find((s) => s.id === activeSessionId) ?? null) : null,
     [sessions, activeSessionId],
   );
   const isChildSession = Boolean(activeSession && activeSession.kind !== "main");
@@ -201,8 +216,7 @@ export function ModelPickerPopover({
     [activeHarness, harnessModelList, currentModel],
   );
 
-  const effectiveReasoning: ReasoningMode =
-    matchedHarness?.matchedReasoning ?? currentReasoning;
+  const effectiveReasoning: ReasoningMode = matchedHarness?.matchedReasoning ?? currentReasoning;
 
   const endpointModelList = useMemo(() => {
     if (activeHarness || !activeEp) return [];
@@ -225,6 +239,7 @@ export function ModelPickerPopover({
     );
   }, [harnessModelList, search]);
 
+  const language = useUiLanguage();
   const filteredEndpointModels = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return endpointModelList;
@@ -237,7 +252,10 @@ export function ModelPickerPopover({
   }>(() => {
     if (activeHarness) {
       const m = matchedHarness?.model ?? null;
-      if (m?.supports_reasoning === false || (activeHarness.kind === "opencode" && !m?.reasoning_levels?.length)) {
+      if (
+        m?.supports_reasoning === false ||
+        (activeHarness.kind === "opencode" && !m?.reasoning_levels?.length)
+      ) {
         return {
           reasoningSupported: false,
           reasoningOptions: [] as DisplayReasoningOption[],
@@ -248,8 +266,8 @@ export function ModelPickerPopover({
           const meta = REASONING_META[lvl.value] ?? REASONING_META.medium;
           return {
             value: lvl.value,
-            label: meta.label,
-            desc: lvl.description?.trim() || meta.desc,
+            label: t(meta.label),
+            desc: lvl.description?.trim() || t(meta.desc),
             isDefault: m.default_reasoning === lvl.value,
             modelIdOverride: lvl.model_id_override ?? null,
           };
@@ -264,8 +282,8 @@ export function ModelPickerPopover({
         reasoningSupported: true,
         reasoningOptions: fallbackModes.map((v) => ({
           value: v,
-          label: REASONING_META[v].label,
-          desc: REASONING_META[v].desc,
+          label: t(REASONING_META[v].label),
+          desc: t(REASONING_META[v].desc),
         })),
       };
     }
@@ -276,19 +294,19 @@ export function ModelPickerPopover({
       reasoningSupported: true,
       reasoningOptions: modes.map((v) => ({
         value: v,
-        label: REASONING_META[v].label,
-        desc: REASONING_META[v].desc,
+        label: t(REASONING_META[v].label),
+        desc: t(REASONING_META[v].desc),
       })),
     };
-  }, [activeHarness, matchedHarness, activeEp]);
+    // Подписи уже переведены, поэтому зависят и от языка.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeHarness, matchedHarness, activeEp, language]);
 
   // Уникальный ключ текущей модели и её набора рассуждений — защищает от переноса индекса и drag между моделями
   const modelKey = useMemo(() => {
     const srcKey = activeHarness ? `h:${activeHarness.id}` : `e:${activeEp?.id ?? ""}`;
     const baseModel = activeHarness ? (matchedHarness?.model.id ?? currentModel) : currentModel;
-    const optsSig = reasoningOptions
-      .map((o) => `${o.value}:${o.modelIdOverride ?? ""}`)
-      .join(",");
+    const optsSig = reasoningOptions.map((o) => `${o.value}:${o.modelIdOverride ?? ""}`).join(",");
     return `${srcKey}|${baseModel}|${optsSig}`;
   }, [activeHarness, activeEp, matchedHarness, currentModel, reasoningOptions]);
 
@@ -504,7 +522,7 @@ export function ModelPickerPopover({
         onClick={() => setSettingsOpen(true, "connections")}
         data-testid={`${testIdPrefix}-setup-btn`}
       >
-        Подключить ИИ
+        {t("Подключить ИИ")}
       </button>
     );
   }
@@ -529,7 +547,8 @@ export function ModelPickerPopover({
             m.id.toLowerCase() === trimmedSearch.toLowerCase() ||
             (m.reasoning_levels?.some(
               (r) => r.model_id_override?.toLowerCase() === trimmedSearch.toLowerCase(),
-            ) ?? false),
+            ) ??
+              false),
         )
       : endpointModelList.some((m) => m.toLowerCase() === trimmedSearch.toLowerCase()));
 
@@ -537,14 +556,14 @@ export function ModelPickerPopover({
     ? activeHarness.name
     : activeEp
       ? activeEp.name
-      : "Программа";
+      : t("Программа");
   const triggerModelName = activeHarness
     ? matchedHarness
       ? matchedHarness.model.display_name || matchedHarness.model.id
-      : currentModel || "По умолчанию"
+      : currentModel || t("По умолчанию")
     : activeEp
-      ? currentModel || "Выбрать модель"
-      : "Выбрать программу";
+      ? currentModel || t("Выбрать модель")
+      : t("Выбрать программу");
 
   const displayedReasoning: ReasoningMode = activeReasoningOpt?.value ?? effectiveReasoning;
   const triggerReasonLabel = reasoningSupported ? reasoningLabel(displayedReasoning) : "—";
@@ -571,15 +590,18 @@ export function ModelPickerPopover({
       : null;
     const childModelDisplay = childMatchedModel
       ? childMatchedModel.model.display_name || childMatchedModel.model.id
-      : childRawModel || "По умолчанию";
-    const childKindBadge = activeSession.kind === "batch_worker" ? "Воркер" : "Субагент";
+      : childRawModel || t("По умолчанию");
+    const childKindBadge = activeSession.kind === "batch_worker" ? t("Воркер") : t("Субагент");
 
     return (
       <button
         type="button"
         disabled
         className={`model-picker-trigger subagent-readonly ${compact ? "compact" : ""}`}
-        aria-label={`Модель сессии: ${childSourceName} · ${childModelDisplay}`}
+        aria-label={t("Модель сессии: {childSourceName} · {childModelDisplay}", {
+          childSourceName,
+          childModelDisplay,
+        })}
         title={`${childKindBadge}: ${childSourceName} · ${childRawModel || childModelDisplay}`}
         data-testid={`${testIdPrefix}-subagent-display`}
       >
@@ -601,8 +623,8 @@ export function ModelPickerPopover({
         className={`model-picker-trigger ${compact ? "compact" : ""} ${open ? "open" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Выбрать источник, модель и уровень рассуждений"
-        title={`${triggerSourceName} · ${currentModel || triggerModelName}${reasoningSupported ? ` · Рассуждения: ${triggerReasonLabel}` : ""}`}
+        aria-label={t("Выбрать источник, модель и уровень рассуждений")}
+        title={`${triggerSourceName} · ${currentModel || triggerModelName}${reasoningSupported ? t(" · Рассуждения: {triggerReasonLabel}", { triggerReasonLabel }) : ""}`}
         onClick={() => {
           setOpen((v) => !v);
           setSearch("");
@@ -626,7 +648,7 @@ export function ModelPickerPopover({
             ref={panelRef}
             className="model-picker-popover bracket"
             role="dialog"
-            aria-label="Выбор подключения, модели и уровня рассуждений"
+            aria-label={t("Выбор подключения, модели и уровня рассуждений")}
             data-testid={`${testIdPrefix}-popover`}
             style={coords ?? undefined}
           >
@@ -635,12 +657,12 @@ export function ModelPickerPopover({
               {/* Left column: API Endpoints + External CLI Harnesses (~170px) */}
               <div className="mp-col mp-col-endpoints">
                 <div className="mp-col-head">
-                  <span>Подключение</span>
+                  <span>{t("Подключение")}</span>
                   <button
                     type="button"
                     className="tool"
-                    title="Настроить подключения"
-                    aria-label="Настроить подключения"
+                    title={t("Настроить подключения")}
+                    aria-label={t("Настроить подключения")}
                     onClick={() => {
                       setOpen(false);
                       setSettingsOpen(true, "connections");
@@ -649,32 +671,30 @@ export function ModelPickerPopover({
                     <IconSettings size={15} />
                   </button>
                 </div>
-                <div className="mp-col-list" role="listbox" aria-label="Подключения">
-                  {endpoints.length === 0 ? (
-                    null
-                  ) : (
-                    endpoints.map((ep) => {
-                      const isActive = !activeHarness && ep.id === activeEp?.id;
-                      return (
-                        <button
-                          key={ep.id}
-                          type="button"
-                          role="option"
-                          aria-selected={isActive}
-                          className={`mp-item ${isActive ? "active" : ""}`}
-                          onClick={() => {
-                            setSearch("");
-                            void setActiveEndpoint(ep.id);
-                          }}
-                          data-testid={`mp-endpoint-${ep.id}`}
-                        >
-                          <span className="mp-item-main">
-                            <span className="mp-item-title">{ep.name}</span>
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
+                <div className="mp-col-list" role="listbox" aria-label={t("Подключения")}>
+                  {endpoints.length === 0
+                    ? null
+                    : endpoints.map((ep) => {
+                        const isActive = !activeHarness && ep.id === activeEp?.id;
+                        return (
+                          <button
+                            key={ep.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isActive}
+                            className={`mp-item ${isActive ? "active" : ""}`}
+                            onClick={() => {
+                              setSearch("");
+                              void setActiveEndpoint(ep.id);
+                            }}
+                            data-testid={`mp-endpoint-${ep.id}`}
+                          >
+                            <span className="mp-item-main">
+                              <span className="mp-item-title">{ep.name}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
 
                   {harnesses.length > 0 && (
                     <>
@@ -694,9 +714,9 @@ export function ModelPickerPopover({
                             className={`mp-item ${isActive ? "active" : ""} ${h.installed ? "" : "disabled"}`}
                             title={
                               !h.installed
-                                ? `${h.name}: не найдена на этом компьютере`
+                                ? t("{name}: не найдена на этом компьютере", { name: h.name })
                                 : unauth
-                                  ? `${h.name}: нужен вход`
+                                  ? t("{name}: нужен вход", { name: h.name })
                                   : h.name
                             }
                             onClick={() => {
@@ -710,7 +730,7 @@ export function ModelPickerPopover({
                               <span className="mp-item-title">{h.name}</span>
                             </span>
                             <span className="mp-item-meta">
-                              {!h.installed ? "нет" : unauth ? "вход" : ""}
+                              {!h.installed ? t("нет") : unauth ? t("вход") : ""}
                             </span>
                           </button>
                         );
@@ -723,15 +743,15 @@ export function ModelPickerPopover({
               {/* Right column: Search + Models list with context window */}
               <div className="mp-col mp-col-models">
                 <div className="mp-col-head">
-                  <span>Модель</span>
+                  <span>{t("Модель")}</span>
                   {activeHarness ? (
                     activeHarness.supports_model_listing && activeHarness.installed ? (
                       <button
                         type="button"
                         className="tool"
                         disabled={isLoading}
-                        title="Запросить список моделей у CLI"
-                        aria-label="Обновить список моделей"
+                        title={t("Запросить список моделей у CLI")}
+                        aria-label={t("Обновить список моделей")}
                         onClick={() => void fetchHarnessModels(activeHarness.id)}
                         data-testid="mp-refresh-models-btn"
                       >
@@ -743,8 +763,8 @@ export function ModelPickerPopover({
                       type="button"
                       className="tool"
                       disabled={isLoading}
-                      title="Обновить список моделей с API"
-                      aria-label="Обновить список моделей"
+                      title={t("Обновить список моделей с API")}
+                      aria-label={t("Обновить список моделей")}
                       onClick={() => void fetchEndpointModels(activeEp.id)}
                       data-testid="mp-refresh-models-btn"
                     >
@@ -758,8 +778,8 @@ export function ModelPickerPopover({
                   <input
                     type="text"
                     className="mp-search-input"
-                    placeholder="Найти или вписать свою"
-                    aria-label="Найти модель"
+                    placeholder={t("Найти или вписать свою")}
+                    aria-label={t("Найти модель")}
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     onKeyDown={(e) => {
@@ -782,9 +802,7 @@ export function ModelPickerPopover({
                 </div>
 
                 {activeHarness && !activeHarness.installed && (
-                  <div className="mp-err-hint">
-                    Программа не найдена на этом компьютере
-                  </div>
+                  <div className="mp-err-hint">{t("Программа не найдена на этом компьютере")}</div>
                 )}
                 {modelsErr && (
                   <div className="mp-err-hint" title={modelsErr}>
@@ -792,7 +810,7 @@ export function ModelPickerPopover({
                   </div>
                 )}
 
-                <div className="mp-col-list" role="listbox" aria-label="Список моделей">
+                <div className="mp-col-list" role="listbox" aria-label={t("Список моделей")}>
                   {activeHarness && !trimmedSearch && (
                     <button
                       type="button"
@@ -802,7 +820,7 @@ export function ModelPickerPopover({
                       onClick={() => handleSelectRawModel("")}
                       data-testid="mp-model-cli-default"
                     >
-                      <span className="mp-item-title">По умолчанию</span>
+                      <span className="mp-item-title">{t("По умолчанию")}</span>
                     </button>
                   )}
                   {trimmedSearch && !hasExactMatch && (
@@ -812,8 +830,10 @@ export function ModelPickerPopover({
                       onClick={() => handleSelectRawModel(trimmedSearch)}
                       data-testid="mp-model-custom"
                     >
-                      <span className="mp-item-title">Взять «{trimmedSearch}»</span>
-                                          </button>
+                      <span className="mp-item-title">
+                        {t("Взять «{model}»", { model: trimmedSearch })}
+                      </span>
+                    </button>
                   )}
 
                   {activeHarness
@@ -823,7 +843,10 @@ export function ModelPickerPopover({
                         const isDisabled = Boolean(m.disabled);
                         const label = m.display_name || m.id;
                         const titleText = isDisabled
-                          ? `${m.id} — недоступно на текущем тарифе${m.badge ? ` (${m.badge})` : ""}`
+                          ? t("{id} — недоступно на текущем тарифе{rest}", {
+                              id: m.id,
+                              rest: m.badge ? ` (${m.badge})` : "",
+                            })
                           : m.display_name
                             ? `${m.display_name} (${m.id})`
                             : m.id;
@@ -840,9 +863,7 @@ export function ModelPickerPopover({
                             onClick={() => handleSelectHarnessModel(m)}
                             data-testid={`mp-model-${m.id}`}
                           >
-                            <span
-                              className={`mp-item-title ${m.display_name ? "" : "mp-mono"}`}
-                            >
+                            <span className={`mp-item-title ${m.display_name ? "" : "mp-mono"}`}>
                               {label}
                             </span>
                             <span className="mp-item-right">
@@ -880,12 +901,12 @@ export function ModelPickerPopover({
                   {visibleCount === 0 && !trimmedSearch && !activeHarness && (
                     <div className="mp-empty">
                       {activeEp
-                        ? "Список моделей ещё не загружен"
-                        : "Выберите подключение слева"}
+                        ? t("Список моделей ещё не загружен")
+                        : t("Выберите подключение слева")}
                     </div>
                   )}
                   {visibleCount === 0 && trimmedSearch && (
-                    <div className="mp-empty">Такой модели в списке нет</div>
+                    <div className="mp-empty">{t("Такой модели в списке нет")}</div>
                   )}
                 </div>
               </div>
@@ -898,7 +919,7 @@ export function ModelPickerPopover({
                 data-testid="mp-reasoning-bar"
                 title={`${activeReasoningOpt.label}. ${activeReasoningOpt.desc}`}
               >
-                <span className="mp-reasoning-label">Рассуждения</span>
+                <span className="mp-reasoning-label">{t("Рассуждения")}</span>
 
                 {reasoningOptions.length > 1 ? (
                   <div
@@ -906,11 +927,11 @@ export function ModelPickerPopover({
                     className="mp-slider"
                     role="slider"
                     tabIndex={0}
-                    aria-label="Уровень рассуждений"
+                    aria-label={t("Уровень рассуждений")}
                     aria-valuemin={0}
                     aria-valuemax={reasoningOptions.length - 1}
                     aria-valuenow={activeReasoningIdx}
-                    aria-valuetext={`${activeReasoningOpt.label}${activeReasoningOpt.isDefault ? " (по умолчанию)" : ""}`}
+                    aria-valuetext={`${activeReasoningOpt.label}${activeReasoningOpt.isDefault ? t(" (по умолчанию)") : ""}`}
                     data-testid="mp-reasoning-slider"
                     onPointerDown={(e) => {
                       if (e.button !== 0) return;
@@ -950,9 +971,9 @@ export function ModelPickerPopover({
                             type="button"
                             tabIndex={-1}
                             data-tick-idx={idx}
-                            aria-label={`Рассуждения: ${opt.label}`}
+                            aria-label={t("Рассуждения: {label}", { label: opt.label })}
                             aria-pressed={isCur}
-                            title={`${opt.desc}${opt.isDefault ? ", так по умолчанию" : ""}`}
+                            title={`${opt.desc}${opt.isDefault ? t(", так по умолчанию") : ""}`}
                             className={`mp-slider-tick ${isCur ? "active" : ""}`}
                             style={{ left: `${pct}%` }}
                             data-testid={`mp-reasoning-${opt.value}`}
@@ -972,7 +993,7 @@ export function ModelPickerPopover({
                             }}
                           >
                             {reasoningOptions.length > 5
-                              ? REASONING_META[opt.value].shortLabel
+                              ? t(REASONING_META[opt.value].shortLabel)
                               : opt.label}
                           </button>
                         );

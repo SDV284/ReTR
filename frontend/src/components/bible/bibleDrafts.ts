@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { CharacterCard, GlossaryTermInput } from "../../api/types";
 
 export type BibleTab = "characters" | "glossary" | "rules";
@@ -164,10 +165,7 @@ export function isCharModified(draft: CharDraft, orig?: CharacterCard): boolean 
   return false;
 }
 
-export function isGlossaryModified(
-  draft: GlossaryDraft,
-  orig?: GlossaryTermInput,
-): boolean {
+export function isGlossaryModified(draft: GlossaryDraft, orig?: GlossaryTermInput): boolean {
   if (draft.isNew || !orig) return true;
   if (draft.source_term.trim() !== orig.source_term) return true;
   if (draft.target_term.trim() !== orig.target_term) return true;
@@ -190,7 +188,7 @@ export function charTitle(draft: CharDraft): string {
     draft.translated_name.trim() ||
     draft.original_name.trim() ||
     draft.tag.trim() ||
-    "Новый персонаж"
+    t("Новый персонаж")
   );
 }
 
@@ -203,7 +201,9 @@ const GENDER_WORDS: Record<string, string[]> = {
 /** Агент пишет пол как умеет: «female», «ж», «она». Всё это один и тот же вариант. */
 export function genderId(value: string): string {
   const word = value.trim().toLowerCase();
-  const known = Object.entries(GENDER_WORDS).find(([id, words]) => id === word || words.includes(word));
+  const known = Object.entries(GENDER_WORDS).find(
+    ([id, words]) => id === word || words.includes(word),
+  );
   return known ? known[0] : value;
 }
 
@@ -219,7 +219,11 @@ export function parseAddress(form: string): Address | null {
   return bare === "ты" || bare === "вы" ? bare : null;
 }
 
-export function withAddress(pairs: AddressingPair[], target: string, form: string): AddressingPair[] {
+export function withAddress(
+  pairs: AddressingPair[],
+  target: string,
+  form: string,
+): AddressingPair[] {
   const at = pairs.findIndex((p) => p.target === target);
   if (at < 0) return form ? [...pairs, { id: pairSeq++, target, form }] : pairs;
   if (!form) return pairs.filter((_, i) => i !== at);

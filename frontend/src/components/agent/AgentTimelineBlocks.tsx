@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { decimal, t, uiLanguage } from "../../i18n";
+import { tb, tbNotices } from "../../i18n/backend";
 import { type StreamBlock, useRetrStore } from "../../store/retr";
 import { IconCheck, IconChevronDown, IconCopy } from "../common/Icons";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -40,7 +42,12 @@ export function parseMessageTimeline(
   if (toolCallsJson) {
     try {
       const parsed = JSON.parse(toolCallsJson);
-      if (parsed && typeof parsed === "object" && parsed.version === 2 && Array.isArray(parsed.blocks)) {
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        parsed.version === 2 &&
+        Array.isArray(parsed.blocks)
+      ) {
         segments = groupStreamBlocks(parsed.blocks as StreamBlock[]);
         if (typeof parsed.duration_ms === "number" && Number.isFinite(parsed.duration_ms)) {
           durationMs = parsed.duration_ms;
@@ -116,22 +123,22 @@ export function groupStreamBlocks(blocks: StreamBlock[]): RenderSegment[] {
 export function formatDurationMs(ms: number | null | undefined): string | null {
   if (ms === null || ms === undefined || ms < 0) return null;
   const totalSec = Math.max(1, Math.round(ms / 1000));
-  if (totalSec < 60) return `${totalSec} с`;
+  if (totalSec < 60) return t("{totalSec} с", { totalSec });
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
-  return secs > 0 ? `${mins} мин ${secs} с` : `${mins} мин`;
+  return secs > 0 ? t("{mins} мин {secs} с", { mins, secs }) : t("{mins} мин", { mins });
 }
 
 /** Сколько длился шаг. Мгновенные шаги временем не подписываем. */
 export function formatStepMs(ms: number | undefined): string | null {
   if (!ms || ms < 100) return null;
-  if (ms < 950) return `${(ms / 1000).toFixed(1).replace(".", ",")} с`;
+  if (ms < 950) return t("{seconds} с", { seconds: decimal(ms / 1000) });
   return formatDurationMs(ms);
 }
 
 export function formatTimestamp(unixSeconds: number | null | undefined): string | null {
   if (!unixSeconds || unixSeconds <= 0) return null;
-  return new Date(unixSeconds * 1000).toLocaleTimeString([], {
+  return new Date(unixSeconds * 1000).toLocaleTimeString(uiLanguage(), {
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -281,7 +288,7 @@ function ToolStepRow({
   // У сообщений из прошлых версий подробностей нет, раскрывать там нечего.
   if (!step.info) {
     return (
-      <div className={cls} title={failed ? step.summary : undefined}>
+      <div className={cls} title={failed && step.summary ? tb(step.summary) : undefined}>
         {body}
       </div>
     );
@@ -302,7 +309,7 @@ function liveTitle(steps: RenderSegment[], files: ReadonlyMap<number, string>): 
     const running = last.tools.filter((t) => t.ok === undefined).pop();
     if (running) return stepTitle(running, true, files);
   }
-  return "Думаю";
+  return t("Думаю");
 }
 
 function WorkLog({
@@ -335,7 +342,7 @@ function WorkLog({
         data-testid="agent-steps-summary"
       >
         {live && <i className="work-stripe is-running" />}
-        <strong>{live ? liveTitle(steps, files) : "Работал"}</strong>
+        <strong>{live ? liveTitle(steps, files) : t("Работал")}</strong>
         {live ? (
           <LiveSeconds startedAt={startedAt} />
         ) : (
@@ -344,7 +351,9 @@ function WorkLog({
         {!live && totals.text && <small>{totals.text}</small>}
         {totals.failed > 0 && (
           <small className="is-warning">
-            {totals.failed === 1 ? "один шаг не удался" : `не удалось шагов: ${totals.failed}`}
+            {totals.failed === 1
+              ? t("один шаг не удался")
+              : t("не удалось шагов: {failed}", { failed: totals.failed })}
           </small>
         )}
         <IconChevronDown size={13} className="work-caret" />
@@ -433,7 +442,7 @@ export function AgentTimeline({
       )}
       {answer && (
         <div className="agent-text">
-          <MarkdownMessage content={answer} compact={compact} />
+          <MarkdownMessage content={tbNotices(answer)} compact={compact} />
         </div>
       )}
       {!isStreaming && toCopy && (
@@ -448,7 +457,7 @@ export function AgentTimeline({
             data-testid="msg-copy-btn"
           >
             {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
-            {copied ? "Скопировано" : "Копировать"}
+            {copied ? t("Скопировано") : t("Копировать")}
           </button>
           {time && <span data-testid="msg-timestamp">{time}</span>}
           {model && (

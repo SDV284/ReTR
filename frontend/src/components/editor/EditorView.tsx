@@ -1,5 +1,6 @@
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type Msg, msg, plural, t } from "../../i18n";
 import type { EntryRow as Entry, LineProgress } from "../../api/types";
 import { useSlidingMark } from "../../motion/motion";
 import { useListMotion } from "../../motion/useListMotion";
@@ -12,7 +13,6 @@ import {
 } from "../../store/retr";
 import { useSettingsStore } from "../../store/settings";
 import { useUiStore } from "../../store/ui";
-import { formatPlural } from "../../utils/format";
 import { speakerLabel, speakerOriginal } from "../../utils/speaker";
 import { IconArrowRight, IconChevronDown, IconClose, IconSearch } from "../common/Icons";
 import { ActionMenu, ErrorStrip, Rolling } from "../common/parts";
@@ -59,13 +59,13 @@ export function EditorView() {
     <main className="editor" data-testid="workbench-view">
       <header className="editor-head">
         <h1 title={file?.rel_tl_path} data-testid="editor-scope">
-          {query ? "Поиск по проекту" : (file?.rel_tl_path ?? "Весь проект")}
+          {query ? t("Поиск по проекту") : (file?.rel_tl_path ?? t("Весь проект"))}
         </h1>
         {query && scope.synced && (
           <small>
             {entries.length >= SEARCH_LIMIT
-              ? `первые ${SEARCH_LIMIT}`
-              : `найдено ${entries.length}`}
+              ? t("первые {limit}", { limit: SEARCH_LIMIT })
+              : t("найдено {entries}", { entries: entries.length })}
           </small>
         )}
         <SearchField />
@@ -78,8 +78,8 @@ export function EditorView() {
       {scope.synced && <BulkBar ready={scope.ready} />}
       <footer className="editor-foot" data-testid="wb-status-bar">
         <span>{at >= 0 ? position(entries[at], at, entries.length) : ""}</span>
-        <span>Ctrl+Enter в черновик</span>
-        <span>Ctrl+Shift+Enter утвердить</span>
+        <span>{t("Ctrl+Enter в черновик")}</span>
+        <span>{t("Ctrl+Shift+Enter утвердить")}</span>
       </footer>
     </main>
   );
@@ -88,7 +88,7 @@ export function EditorView() {
 function position(entry: Entry, at: number, total: number): string {
   const c = entry.context;
   const source = c?.source_file ? `, ${c.source_file}${c.line ? `:${c.line}` : ""}` : "";
-  return `Реплика ${at + 1} из ${total}${source}`;
+  return t("Реплика {at} из {total}{source}", { at: at + 1, total, source });
 }
 
 function SearchField() {
@@ -108,8 +108,8 @@ function SearchField() {
       <IconSearch size={15} />
       <input
         type="text"
-        aria-label="Найти в проекте"
-        placeholder="Найти в проекте"
+        aria-label={t("Найти в проекте")}
+        placeholder={t("Найти в проекте")}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -121,7 +121,7 @@ function SearchField() {
         data-testid="wb-search-input"
       />
       {text && (
-        <button type="button" aria-label="Сбросить поиск" onClick={() => void setQuery("")}>
+        <button type="button" aria-label={t("Сбросить поиск")} onClick={() => void setQuery("")}>
           <IconClose size={12} />
         </button>
       )}
@@ -131,20 +131,20 @@ function SearchField() {
 
 const STATE_FILTERS: ReadonlyArray<{
   id: FilterPreset;
-  label: string;
+  label: Msg;
   mark: string;
   count: (p: LineProgress) => number;
 }> = [
-  { id: "staged", label: "Ждут", mark: "is-staged", count: (p) => p.staged },
-  { id: "untranslated", label: "Пустые", mark: "", count: (p) => p.untranslated },
-  { id: "draft", label: "Черновики", mark: "is-draft", count: (p) => p.draft },
-  { id: "approved", label: "Готово", mark: "is-approved", count: (p) => p.approved },
+  { id: "staged", label: msg("Ждут"), mark: "is-staged", count: (p) => p.staged },
+  { id: "untranslated", label: msg("Пустые"), mark: "", count: (p) => p.untranslated },
+  { id: "draft", label: msg("Черновики"), mark: "is-draft", count: (p) => p.draft },
+  { id: "approved", label: msg("Готово"), mark: "is-approved", count: (p) => p.approved },
 ];
 
-const MORE_FILTERS: ReadonlyArray<{ id: FilterPreset; label: string }> = [
-  { id: "qa", label: "Замечания" },
-  { id: "conflicts", label: "Конфликты" },
-  { id: "bookmarked", label: "Закладки" },
+const MORE_FILTERS: ReadonlyArray<{ id: FilterPreset; label: Msg }> = [
+  { id: "qa", label: msg("Замечания") },
+  { id: "conflicts", label: msg("Конфликты") },
+  { id: "bookmarked", label: msg("Закладки") },
 ];
 
 /** Счётчики открытой метки, файла или всего проекта. */
@@ -170,8 +170,8 @@ function NextGap() {
     <button
       type="button"
       className="next-gap"
-      title="К следующей пустой"
-      aria-label="К следующей пустой"
+      title={t("К следующей пустой")}
+      aria-label={t("К следующей пустой")}
       onClick={() => void selectEntry(gap)}
     >
       <IconArrowRight size={14} />
@@ -190,14 +190,14 @@ function Filters() {
   useSlidingMark(root, ':scope > [aria-pressed="true"]', searching ? null : preset);
 
   return (
-    <div ref={root} className="filters" role="group" aria-label="Фильтр">
+    <div ref={root} className="filters" role="group" aria-label={t("Фильтр")}>
       <button
         type="button"
         aria-pressed={active("all")}
         onClick={() => void setPreset("all")}
         data-testid="wb-filter-all"
       >
-        Все
+        {t("Все")}
       </button>
       {STATE_FILTERS.map((f) => (
         <Fragment key={f.id}>
@@ -208,24 +208,28 @@ function Filters() {
             data-testid={`wb-filter-${f.id}`}
           >
             <i className={`state-mark ${f.mark}`} />
-            {f.label}
-            {progress && <small><Rolling value={f.count(progress)} /></small>}
+            {t(f.label)}
+            {progress && (
+              <small>
+                <Rolling value={f.count(progress)} />
+              </small>
+            )}
           </button>
           {f.id === "untranslated" && <NextGap />}
         </Fragment>
       ))}
       <ActionMenu
-        label="Другие фильтры"
+        label={t("Другие фильтры")}
         testId="wb-filter-more"
         trigger={
           <span className="filter-more" data-active={more ? "" : undefined}>
-            {more?.label ?? "Ещё"}
+            {t(more?.label ?? msg("Ещё"))}
             <IconChevronDown size={12} />
           </span>
         }
         items={MORE_FILTERS.map((f) => ({
           id: f.id,
-          label: f.label,
+          label: t(f.label),
           run: () => void setPreset(f.id),
         }))}
       />
@@ -244,12 +248,14 @@ function ExternalChanges() {
   if (hiddenFor === key) return null;
   // Перезапись нужна, только если в тех же файлах есть незаписанные правки.
   const conflict = files?.some((f) => f.dirty_export && changed.includes(f.rel_tl_path));
-  const more = changed.length > 2 ? ` и ещё ${changed.length - 2}` : "";
+  const more = changed.length > 2 ? t(" и ещё {changed}", { changed: changed.length - 2 }) : "";
 
   return (
     <div className="editor-strip" data-testid="external-modified-banner">
       <ErrorStrip
-        title={changed.length === 1 ? "Файл изменился не в ReTR" : "Файлы изменились не в ReTR"}
+        title={
+          changed.length === 1 ? t("Файл изменился не в ReTR") : t("Файлы изменились не в ReTR")
+        }
         detail={`${changed.slice(0, 2).join(", ")}${more}`}
         onClose={() => setHiddenFor(key)}
       >
@@ -257,21 +263,21 @@ function ExternalChanges() {
           <button
             type="button"
             className="btn is-quiet"
-            title="Записать ваши правки поверх изменений в файлах"
+            title={t("Записать ваши правки поверх изменений в файлах")}
             onClick={() => void exportTl(true)}
             data-testid="external-overwrite-btn"
           >
-            Записать поверх
+            {t("Записать поверх")}
           </button>
         )}
         <button
           type="button"
           className="btn"
-          title="Файлы с вашими незаписанными правками останутся как есть"
+          title={t("Файлы с вашими незаписанными правками останутся как есть")}
           onClick={() => void refreshFromGame()}
           data-testid="external-refresh-btn"
         >
-          Обновить из игры
+          {t("Обновить из игры")}
         </button>
       </ErrorStrip>
     </div>
@@ -288,8 +294,10 @@ function SkippedOnExport() {
   return (
     <div className="editor-strip" data-testid="export-skipped-banner">
       <ErrorStrip
-        title={`Не записалось: ${formatPlural(skipped.length, "ru", "реплика", "реплики", "реплик")}`}
-        detail="Остальное уже в игре"
+        title={t("Не записалось: {count}", {
+          count: plural(skipped.length, "реплика|реплики|реплик"),
+        })}
+        detail={t("Остальное уже в игре")}
         onClose={clear}
       >
         <button
@@ -298,7 +306,7 @@ function SkippedOnExport() {
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          {open ? "Свернуть" : "Показать"}
+          {open ? t("Свернуть") : t("Показать")}
         </button>
       </ErrorStrip>
       {open && (
@@ -310,10 +318,13 @@ function SkippedOnExport() {
               onClick={() => void jump(s.file_id, s.entry_id, "all")}
             >
               <span>
-                {s.rel_tl_path}, реплика {s.order_index + 1}
+                {s.rel_tl_path}
+                {t(", реплика")} {s.order_index + 1}
               </span>
               <small>
-                {s.reason === "ambiguous" ? "в файле несколько таких строк" : "нет такой строки в файле"}
+                {s.reason === "ambiguous"
+                  ? t("в файле несколько таких строк")
+                  : t("нет такой строки в файле")}
               </small>
             </button>
           ))}
@@ -372,7 +383,11 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
   useEffect(() => {
     const prev = prevId.current;
     prevId.current = selectedId;
-    if (prev !== null && prev !== selectedId && useRetrStore.getState().drafts[prev] !== undefined) {
+    if (
+      prev !== null &&
+      prev !== selectedId &&
+      useRetrStore.getState().drafts[prev] !== undefined
+    ) {
       void commitDraft(prev);
     }
   }, [selectedId, commitDraft]);
@@ -420,9 +435,11 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
   if (scope.error) {
     return (
       <div className="editor-list is-empty" data-testid="wb-error-state">
-        <p>Не удалось прочитать реплики. {scope.error}</p>
+        <p>
+          {t("Не удалось прочитать реплики.")} {scope.error}
+        </p>
         <button type="button" className="btn" onClick={() => void reloadEntries()}>
-          Повторить
+          {t("Повторить")}
         </button>
       </div>
     );
@@ -432,7 +449,8 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
       <div className="editor-list is-empty" data-testid="wb-loading-state">
         <p className="work-note">
           <i className="state-mark is-running" />
-          Читаю реплики
+
+          {t("Читаю реплики")}
         </p>
       </div>
     );
@@ -440,10 +458,16 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
   if (entries.length === 0) {
     return (
       <div className="editor-list is-empty">
-        <p>{scope.query ? "Ничего не нашлось." : narrowed ? "Здесь всё разобрано." : "Реплик нет."}</p>
+        <p>
+          {scope.query
+            ? t("Ничего не нашлось.")
+            : narrowed
+              ? t("Здесь всё разобрано.")
+              : t("Реплик нет.")}
+        </p>
         {narrowed && (
           <button type="button" className="btn" onClick={() => void resetFilters()}>
-            Показать весь проект
+            {t("Показать весь проект")}
           </button>
         )}
       </div>
@@ -457,7 +481,7 @@ function EntryList({ scope }: { scope: ReturnType<typeof useScope> }) {
         className="editor-list"
         tabIndex={0}
         role="region"
-        aria-label="Реплики"
+        aria-label={t("Реплики")}
         onKeyDown={onKeyDown}
         onClick={onClick}
       >
@@ -519,8 +543,8 @@ function GapRail({
           key={m.index}
           type="button"
           tabIndex={-1}
-          title={m.count === 1 ? "Нет перевода" : `Нет перевода: ${m.count}`}
-          aria-label={`Нет перевода, реплика ${m.index + 1}`}
+          title={m.count === 1 ? t("Нет перевода") : t("Нет перевода: {count}", { count: m.count })}
+          aria-label={t("Нет перевода, реплика {index}", { index: m.index + 1 })}
           style={{ top: m.top, height: m.height + 8 }}
           onClick={() => void selectEntry(entries[m.index].id)}
         />
@@ -618,31 +642,34 @@ function BulkBar({ ready }: { ready: boolean }) {
     once(async () => {
       const ids = waiting.flatMap((e) => e.pending_staged.map((c) => c.id));
       const choice = await useUiStore.getState().confirm({
-        title: "Отклонить предложения?",
-        message: "Нынешние переводы останутся как есть. Вернуть предложения нельзя.",
-        details: [["Предложений", String(ids.length)]],
+        title: t("Отклонить предложения?"),
+        message: t("Нынешние переводы останутся как есть. Вернуть предложения нельзя."),
+        details: [[t("Предложений"), String(ids.length)]],
         buttons: [
-          { id: "reject", label: "Отклонить", variant: "danger" },
-          { id: "cancel", label: "Отмена" },
+          { id: "reject", label: t("Отклонить"), variant: "danger" },
+          { id: "cancel", label: t("Отмена") },
         ],
       });
       if (choice === "reject") await rejectScope({ kind: "staged_ids", staged_ids: ids });
     });
 
   return (
-    <section className="bulk-bar" aria-label="Все предложения" data-testid="wb-bulk-bar">
+    <section className="bulk-bar" aria-label={t("Все предложения")} data-testid="wb-bulk-bar">
       <span data-testid="wb-bulk-scope">
-        {waiting.length} {waiting.length % 10 === 1 && waiting.length % 100 !== 11 ? "ждёт" : "ждут"}{" "}
-        решения
-        {waiting.length > clear.length && <small>конфликтов: {waiting.length - clear.length}</small>}
+        {plural(waiting.length, "ждёт решения|ждут решения|ждут решения")}
+        {waiting.length > clear.length && (
+          <small>
+            {t("конфликтов:")} {waiting.length - clear.length}
+          </small>
+        )}
       </span>
       <ActionMenu
-        label="Ещё действия с предложениями"
+        label={t("Ещё действия с предложениями")}
         testId="wb-bulk-menu"
         items={[
           {
             id: "reject",
-            label: "Отклонить все",
+            label: t("Отклонить все"),
             danger: true,
             disabled: off,
             run: () => void rejectAll(),
@@ -657,18 +684,18 @@ function BulkBar({ ready }: { ready: boolean }) {
           onClick={() => void once(() => accept(waiting, true))}
           data-testid="wb-accept-clean-btn"
         >
-          Только без замечаний, {clean.length}
+          {t("Только без замечаний,")} {clean.length}
         </button>
       )}
       <button
         type="button"
         className="btn"
-        title="В черновики"
+        title={t("В черновики")}
         disabled={off || clear.length === 0}
         onClick={() => void once(() => accept(waiting, false))}
         data-testid="wb-accept-all-btn"
       >
-        Принять все, {clear.length}
+        {t("Принять все,")} {clear.length}
       </button>
     </section>
   );

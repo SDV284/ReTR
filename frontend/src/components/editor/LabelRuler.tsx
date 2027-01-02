@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { plural, t } from "../../i18n";
 import type { SceneSummary } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
-import { formatPlural } from "../../utils/format";
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from "../common/Icons";
 import { ProgressBar } from "../common/parts";
 
-const labelName = (s: SceneSummary) => s.scene_label ?? "Вне меток";
-const lines = (n: number) => formatPlural(n, "ru", "реплика", "реплики", "реплик");
+const labelName = (s: SceneSummary) => s.scene_label ?? t("Вне меток");
+const lines = (n: number) => plural(n, "реплика|реплики|реплик");
 
 /** Подпись помещается, если метка занимает хотя бы такую долю файла. */
 const MIN_SHARE = 0.07;
@@ -39,8 +39,10 @@ export function LabelRuler({ fileId }: { fileId: number }) {
     return (
       <div className="ruler is-dense">
         <div className="ruler-head">
-          <strong>Весь файл</strong>
-          <small>меток нет, {lines(file.total_entries)}</small>
+          <strong>{t("Весь файл")}</strong>
+          <small>
+            {t("меток нет,")} {lines(file.total_entries)}
+          </small>
         </div>
         <div className="ruler-bars">
           <span aria-current="true">
@@ -56,7 +58,7 @@ export function LabelRuler({ fileId }: { fileId: number }) {
 
   if (roomy) {
     return (
-      <nav className="ruler" aria-label="Метки файла">
+      <nav className="ruler" aria-label={t("Метки файла")}>
         {labels.map((s) => (
           <button
             key={labelName(s)}
@@ -84,7 +86,7 @@ export function LabelRuler({ fileId }: { fileId: number }) {
   };
 
   return (
-    <nav className="ruler is-dense" aria-label="Метки файла">
+    <nav className="ruler is-dense" aria-label={t("Метки файла")}>
       <div className="ruler-head">
         <LabelPicker
           labels={labels}
@@ -93,15 +95,22 @@ export function LabelRuler({ fileId }: { fileId: number }) {
         />
         <small>
           {at < 0
-            ? `меток ${labels.length}, ${lines(file.total_entries)}`
-            : `метка ${at + 1} из ${labels.length}, ${lines(labels[at].total_entries)}`}
+            ? t("меток {labels}, {lines}", {
+                labels: labels.length,
+                lines: lines(file.total_entries),
+              })
+            : t("метка {at} из {labels}, {lines}", {
+                at: at + 1,
+                labels: labels.length,
+                lines: lines(labels[at].total_entries),
+              })}
         </small>
         <button
           type="button"
           className="tool"
           disabled={at === 0}
           onClick={() => step(-1)}
-          aria-label="Предыдущая метка"
+          aria-label={t("Предыдущая метка")}
         >
           <IconChevronLeft size={14} />
         </button>
@@ -110,7 +119,7 @@ export function LabelRuler({ fileId }: { fileId: number }) {
           className="tool"
           disabled={at === labels.length - 1}
           onClick={() => step(1)}
-          aria-label="Следующая метка"
+          aria-label={t("Следующая метка")}
         >
           <IconChevronRight size={14} />
         </button>
@@ -177,15 +186,15 @@ function LabelPicker({
       }}
     >
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <strong>{current < 0 ? "Весь файл" : labelName(labels[current])}</strong>
+        <strong>{current < 0 ? t("Весь файл") : labelName(labels[current])}</strong>
         <IconChevronDown size={13} />
       </button>
       {open && (
         <div className="label-list">
           <input
             autoFocus
-            aria-label="Найти метку"
-            placeholder="Найти метку"
+            aria-label={t("Найти метку")}
+            placeholder={t("Найти метку")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -199,7 +208,7 @@ function LabelPicker({
                 aria-current={current < 0 || undefined}
                 onClick={() => pick(null)}
               >
-                <span>Весь файл</span>
+                <span>{t("Весь файл")}</span>
               </button>
             )}
             {found.map((s) => (
@@ -214,7 +223,7 @@ function LabelPicker({
                 <ProgressBar progress={s.progress} />
               </button>
             ))}
-            {found.length === 0 && <p className="tool-note">Такой метки нет.</p>}
+            {found.length === 0 && <p className="tool-note">{t("Такой метки нет.")}</p>}
           </div>
         </div>
       )}

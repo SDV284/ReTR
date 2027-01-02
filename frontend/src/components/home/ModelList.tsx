@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t } from "../../i18n";
 import { IconCheck, IconSync } from "../common/Icons";
 
 export interface ModelOption {
@@ -36,25 +37,29 @@ export function ModelList({
   const q = query.trim().toLowerCase();
   const found = options.filter((o) => !q || `${o.id} ${o.label}`.toLowerCase().includes(q));
   return (
-    <section className="connection-panel bracket" aria-label="Выбор модели" data-testid={testId}>
+    <section
+      className="connection-panel bracket"
+      aria-label={t("Выбор модели")}
+      data-testid={testId}
+    >
       <div className="card-head">
-        <h3>Модель</h3>
+        <h3>{t("Модель")}</h3>
         <button
           type="button"
           className="tool"
           disabled={loading}
           onClick={onRefresh}
-          title="Загрузить список заново"
-          aria-label="Загрузить список заново"
+          title={t("Загрузить список заново")}
+          aria-label={t("Загрузить список заново")}
         >
           <IconSync size={15} className={loading ? "is-spinning" : ""} />
         </button>
         <button type="button" className="btn is-quiet" onClick={onClose}>
-          Закрыть
+          {t("Закрыть")}
         </button>
       </div>
       <label className="field">
-        Найти модель
+        {t("Найти модель")}
         <input value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
       </label>
       {error && (
@@ -65,10 +70,11 @@ export function ModelList({
       {loading && options.length === 0 ? (
         <p className="work-note" role="status">
           <i className="state-mark is-running" />
-          Загружаю список
+
+          {t("Загружаю список")}
         </p>
       ) : found.length === 0 ? (
-        <p>{options.length === 0 ? emptyText : "Такой модели нет в списке."}</p>
+        <p>{options.length === 0 ? emptyText : t("Такой модели нет в списке.")}</p>
       ) : (
         <div className="model-options">
           {found.slice(0, SHOWN).map((o) => (
@@ -87,7 +93,8 @@ export function ModelList({
           ))}
           {found.length > SHOWN && (
             <p>
-              Показано {SHOWN} из {found.length}. Уточните поиск.
+              {t("Показано")} {SHOWN} {t("из")} {found.length}
+              {t(". Уточните поиск.")}
             </p>
           )}
         </div>

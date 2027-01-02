@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { decimal, t } from "../../i18n";
 import { useRetrStore } from "../../store/retr";
 import { type PanelPlace, placePanel } from "../common/placePanel";
 import { QuotaLimits } from "../common/QuotaLimits";
 
 /** 108 000 → «108 тыс.», 1 200 000 → «1,2 млн». */
 function tokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "").replace(".", ",")} млн`;
-  return n >= 1000 ? `${Math.round(n / 1000)} тыс.` : String(n);
+  if (n >= 1_000_000) return t("{millions} млн", { millions: decimal(n / 1_000_000) });
+  return n >= 1000 ? t("{thousands} тыс.", { thousands: Math.round(n / 1000) }) : String(n);
 }
 
 export interface ContextQuotaPopoverProps {
@@ -55,7 +56,8 @@ export function ContextQuotaPopover({
     [activeHarness, endpoints, activeEndpointId],
   );
   const activeSess = useMemo(
-    () => (activeSessionId !== null ? (sessions.find((s) => s.id === activeSessionId) ?? null) : null),
+    () =>
+      activeSessionId !== null ? (sessions.find((s) => s.id === activeSessionId) ?? null) : null,
     [sessions, activeSessionId],
   );
 
@@ -84,9 +86,8 @@ export function ContextQuotaPopover({
       : null;
 
   const ctxUsed = activeSess?.context_used ?? 0;
-  const sessCtxLimit = activeSess?.context_limit && activeSess.context_limit > 0
-    ? activeSess.context_limit
-    : null;
+  const sessCtxLimit =
+    activeSess?.context_limit && activeSess.context_limit > 0 ? activeSess.context_limit : null;
 
   // При неизвестном лимите НЕ подставляем фиктивный 200k — показываем прочерк «—».
   const ctxLimit: number | null =
@@ -145,7 +146,7 @@ export function ContextQuotaPopover({
   }, [open, updatePosition]);
 
   const activeQuota = activeHarness
-    ? harnessQuotas.find((q) => q.harness_id === activeHarness.id) ?? null
+    ? (harnessQuotas.find((q) => q.harness_id === activeHarness.id) ?? null)
     : null;
 
   return (
@@ -156,12 +157,14 @@ export function ContextQuotaPopover({
         className={`ctx-trigger ${ctxPct !== null && ctxPct >= 80 ? "is-high" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={ctxPct === null ? "Контекст чата" : `Контекст чата: ${ctxPct}%`}
-        title="Контекст чата и лимиты подписки"
+        aria-label={
+          ctxPct === null ? t("Контекст чата") : t("Контекст чата: {ctxPct}%", { ctxPct })
+        }
+        title={t("Контекст чата и лимиты подписки")}
         onClick={() => setOpen((v) => !v)}
         data-testid={`${testIdPrefix}-trigger`}
       >
-        {!compact && "контекст "}
+        {!compact && t("контекст ")}
         <span data-testid={`${testIdPrefix}-pct`}>{ctxPct !== null ? `${ctxPct}%` : "—"}</span>
       </button>
 
@@ -171,7 +174,7 @@ export function ContextQuotaPopover({
             ref={panelRef}
             className="ctx-popover bracket"
             role="dialog"
-            aria-label="Контекст чата и лимиты подписки"
+            aria-label={t("Контекст чата и лимиты подписки")}
             data-testid={`${testIdPrefix}-popover`}
             style={coords ?? undefined}
           >
@@ -179,8 +182,13 @@ export function ContextQuotaPopover({
               {ctxPct !== null && <b>{ctxPct}%</b>}
               <span data-testid={`${testIdPrefix}-value`}>
                 {ctxLimit !== null
-                  ? `${tokens(ctxUsed)} из ${tokens(ctxLimit)} токенов`
-                  : `${tokens(ctxUsed)} токенов, размер контекста модели неизвестен`}
+                  ? t("{tokens} из {tokens2} токенов", {
+                      tokens: tokens(ctxUsed),
+                      tokens2: tokens(ctxLimit),
+                    })
+                  : t("{tokens} токенов, размер контекста модели неизвестен", {
+                      tokens: tokens(ctxUsed),
+                    })}
               </span>
             </div>
             {ctxPct !== null && (
@@ -189,7 +197,7 @@ export function ContextQuotaPopover({
               </span>
             )}
             {activeHarness ? (
-              <p>Программа сжимает контекст сама</p>
+              <p>{t("Программа сжимает контекст сама")}</p>
             ) : (
               activeSess && (
                 <button
@@ -199,7 +207,7 @@ export function ContextQuotaPopover({
                   onClick={() => void compactSession(activeSess.id)}
                   data-testid={`${testIdPrefix}-compact-btn`}
                 >
-                  {compactingSessionId === activeSess.id ? "Сжимаю" : "Сжать контекст"}
+                  {compactingSessionId === activeSess.id ? t("Сжимаю") : t("Сжать контекст")}
                 </button>
               )
             )}
@@ -208,7 +216,7 @@ export function ContextQuotaPopover({
               <section data-testid={`${testIdPrefix}-quotas-section`}>
                 <header>
                   <strong>
-                    Лимиты {activeHarness.name}
+                    {t("Лимиты")} {activeHarness.name}
                     {activeQuota?.plan ? `, ${activeQuota.plan}` : ""}
                   </strong>
                   <button
@@ -220,7 +228,7 @@ export function ContextQuotaPopover({
                     }}
                     data-testid={`${testIdPrefix}-quotas-all-btn`}
                   >
-                    Все
+                    {t("Все")}
                   </button>
                 </header>
                 {activeQuota ? (
@@ -231,10 +239,10 @@ export function ContextQuotaPopover({
                 ) : (
                   <p data-testid={`${testIdPrefix}-quota-empty`}>
                     {harnessQuotasLoading
-                      ? "Узнаю лимиты"
+                      ? t("Узнаю лимиты")
                       : activeHarness.kind === "opencode" || activeHarness.kind === "pi"
-                        ? "Эта программа не сообщает лимиты"
-                        : "Появятся после входа или первого ответа"}
+                        ? t("Эта программа не сообщает лимиты")
+                        : t("Появятся после входа или первого ответа")}
                   </p>
                 )}
               </section>

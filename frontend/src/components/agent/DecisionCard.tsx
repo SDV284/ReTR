@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from "react";
+import { plural, quoted, t } from "../../i18n";
+import { tb } from "../../i18n/backend";
 import type { EntryRow, QaIssue } from "../../api/types";
 import { motionOn, useFlip } from "../../motion/motion";
 import { useRetrStore } from "../../store/retr";
-import { pluralRu } from "../../utils/format";
 import { speakerLabel } from "../../utils/speaker";
 import { computeWordDiff, renderRenpyTokens } from "../../utils/tokens";
 import { lines } from "./workSteps";
@@ -19,8 +20,10 @@ const isClean = (row: EntryRow) => {
 };
 
 function issueText(issue: QaIssue) {
-  const text = issue.message.replace(/`([^`]+)`/g, "«$1»");
-  return issue.severity === "error" ? `Ошибка: ${text[0].toLowerCase()}${text.slice(1)}` : text;
+  const text = tb(issue.message).replace(/`([^`]+)`/g, (_, code: string) => quoted(code));
+  return issue.severity === "error"
+    ? t("Ошибка: {message}", { message: text[0].toLowerCase() + text.slice(1) })
+    : text;
 }
 
 /** Предложения агента, которые ждут решения: первые прямо в чате, остальные в «Редакторе». */
@@ -56,7 +59,7 @@ export function DecisionCard() {
     <section ref={card} className="decision" data-testid="agent-staged-card">
       <header>
         <strong data-testid="staged-total-count">
-          {lines(total)} {pluralRu(total, "ждёт", "ждут", "ждут")} решения
+          {plural(total, "реплика ждёт решения|реплики ждут решения|реплик ждут решения")}
         </strong>
         {clean.length > 0 && (
           <button
@@ -67,10 +70,10 @@ export function DecisionCard() {
             data-testid="agent-approve-all-btn"
           >
             {clean.length < rows.length
-              ? `Утвердить без замечаний, ${clean.length}`
+              ? t("Утвердить без замечаний, {clean}", { clean: clean.length })
               : hidden > 0
-                ? `Утвердить эти ${rows.length}`
-                : "Утвердить все"}
+                ? t("Утвердить эти {rows}", { rows: rows.length })
+                : t("Утвердить все")}
           </button>
         )}
         <button
@@ -79,7 +82,7 @@ export function DecisionCard() {
           onClick={() => void openReview()}
           data-testid="agent-review-staged-btn"
         >
-          В Редактор
+          {t("В Редактор")}
         </button>
       </header>
       {rows.map((row) =>
@@ -99,7 +102,9 @@ export function DecisionCard() {
             data-flip={row.id}
             onClick={() => setSelectedId(row.id)}
           >
-            <i className={`state-mark is-staged ${closingAll && isClean(row) ? "is-closing" : ""}`} />
+            <i
+              className={`state-mark is-staged ${closingAll && isClean(row) ? "is-closing" : ""}`}
+            />
             <span className="decision-who">{speakerLabel(row, characters)}</span>
             <span>
               {renderRenpyTokens(row.pending_staged[0].proposed_text)}
@@ -110,7 +115,7 @@ export function DecisionCard() {
       )}
       {hidden > 0 && (
         <button type="button" className="decision-more" onClick={() => void openReview()}>
-          Ещё {lines(hidden)}
+          {t("Ещё")} {lines(hidden)}
         </button>
       )}
     </section>
@@ -120,8 +125,13 @@ export function DecisionCard() {
 /** Почему свёрнутую реплику стоит открыть. */
 function RowNote({ row }: { row: EntryRow }) {
   const [cand, ...others] = row.pending_staged;
-  if (others.length > 0) return <small>вариантов: {others.length + 1}</small>;
-  if (cand.is_stale) return <small className="is-warning">устарело</small>;
+  if (others.length > 0)
+    return (
+      <small>
+        {t("вариантов:")} {others.length + 1}
+      </small>
+    );
+  if (cand.is_stale) return <small className="is-warning">{t("устарело")}</small>;
   return cand.qa_issues.map((q, i) => (
     <small key={`${q.code}-${i}`} className="is-warning">
       {renderRenpyTokens(issueText(q))}
@@ -182,7 +192,8 @@ function SelectedRow({
               setDraft(null);
             }}
           >
-            Вариант {Math.min(variant, count - 1) + 1} из {count}, показать другой
+            {t("Вариант")} {Math.min(variant, count - 1) + 1} {t("из")} {count}
+            {t(", показать другой")}
           </button>
         )}
         {draft === null ? (
@@ -200,7 +211,7 @@ function SelectedRow({
         ) : (
           <textarea
             autoFocus
-            aria-label="Перевод"
+            aria-label={t("Перевод")}
             rows={2}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -212,7 +223,7 @@ function SelectedRow({
         )}
         <p className="decision-original">{renderRenpyTokens(row.original_text)}</p>
         {cand.is_stale && (
-          <p className="is-warning">Реплика изменилась после этого предложения.</p>
+          <p className="is-warning">{t("Реплика изменилась после этого предложения.")}</p>
         )}
         {cand.qa_issues.map((q, i) => (
           <p key={`${q.code}-${i}`} className="is-warning">
@@ -226,7 +237,7 @@ function SelectedRow({
             disabled={busy || saving || draft?.trim() === ""}
             onClick={approve}
           >
-            Утвердить
+            {t("Утвердить")}
           </button>
           {draft === null ? (
             <>
@@ -238,19 +249,19 @@ function SelectedRow({
                   void run(() => rejectScope({ kind: "staged_id", staged_id: cand.id }))
                 }
               >
-                Отклонить
+                {t("Отклонить")}
               </button>
               <button
                 type="button"
                 className="btn is-quiet"
                 onClick={() => setDraft(cand.proposed_text)}
               >
-                Изменить
+                {t("Изменить")}
               </button>
             </>
           ) : (
             <button type="button" className="btn is-quiet" onClick={() => setDraft(null)}>
-              Отмена
+              {t("Отмена")}
             </button>
           )}
         </div>

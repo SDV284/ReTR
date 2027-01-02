@@ -1,4 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type Msg, msg, t } from "../../i18n";
+import { tb } from "../../i18n/backend";
 import type { ApiEndpointInfo, HarnessDetectedInfo } from "../../api/types";
 import { useRetrStore } from "../../store/retr";
 import { useUiStore } from "../../store/ui";
@@ -29,22 +31,22 @@ export interface ConnectionsIntent {
 
 type Panel = { id: string; view: "login" | "models" | "edit" } | null;
 
-const NEW_KINDS: ReadonlyArray<{ id: NewKind; title: string; hint: string; icon: string }> = [
+const NEW_KINDS: ReadonlyArray<{ id: NewKind; title: Msg; hint: string; icon: string }> = [
   {
     id: "api",
-    title: "По ключу API",
+    title: msg("По ключу API"),
     hint: "Gemini, OpenRouter, Anthropic",
     icon: "M10.5 2a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM8 8l-5.500 5.500M4.500 11.500l2 2",
   },
   {
     id: "local",
-    title: "Локально",
+    title: msg("Локально"),
     hint: "Ollama, LM Studio",
     icon: "M2 2.500h12v4.500H2zM2 9h12v4.500H2zM4.500 4.800h1M4.500 11.300h1",
   },
   {
     id: "cli",
-    title: "Программа",
+    title: msg("Программа"),
     hint: "Codex, Claude Code, OpenCode",
     icon: "M2 3h12v10H2zM4.500 6l2 2-2 2M8.500 10.500h3",
   },
@@ -103,12 +105,12 @@ export function Connections({
 
   return (
     <>
-      <h1>Подключения</h1>
+      <h1>{t("Подключения")}</h1>
       <p className="home-intro">
-        Куда отправлять текст для перевода. Переводить вручную можно и без них.
+        {t("Куда отправлять текст для перевода. Переводить вручную можно и без них.")}
       </p>
       {endpoints.length + harnesses.length > 0 && (
-        <div className="connections" role="group" aria-label="Подключение">
+        <div className="connections" role="group" aria-label={t("Подключение")}>
           {endpoints.map((ep) => (
             <EndpointItem
               key={ep.id}
@@ -134,7 +136,7 @@ export function Connections({
         </div>
       )}
       <section className="new-connection">
-        <h2>Новое подключение</h2>
+        <h2>{t("Новое подключение")}</h2>
         <div className="kind-buttons">
           {NEW_KINDS.map((k) => (
             <button
@@ -147,7 +149,7 @@ export function Connections({
               <svg viewBox="0 0 16 16" width={18} height={18} aria-hidden="true">
                 <path d={k.icon} />
               </svg>
-              <strong>{k.title}</strong>
+              <strong>{t(k.title)}</strong>
               <small>{k.hint}</small>
             </button>
           ))}
@@ -221,7 +223,7 @@ function ConnectionRow({
           {note}
         </small>
       </button>
-      <ActionMenu label={`Действия: ${name}`} items={menu} testId={menuTestId} />
+      <ActionMenu label={t("Действия: {name}", { name })} items={menu} testId={menuTestId} />
       {limits}
     </div>
   );
@@ -257,22 +259,24 @@ function EndpointItem({
     <div className="connection-item" data-testid={`endpoint-card-${ep.id}`}>
       <ConnectionRow
         name={ep.name}
-        detail={[ep.default_model, context && `контекст ${context}`].filter(Boolean).join(", ")}
-        note={noKey ? "нет ключа" : active ? "выбрано" : local ? "сервер" : "API"}
+        detail={[ep.default_model, context && t("контекст {context}", { context })]
+          .filter(Boolean)
+          .join(", ")}
+        note={noKey ? t("нет ключа") : active ? t("выбрано") : local ? t("сервер") : "API"}
         warning={noKey}
         active={active}
         selectTestId={`endpoint-activate-${ep.id}`}
         onSelect={() => void setActive(ep.id)}
         menuTestId={`endpoint-menu-${ep.id}`}
         menu={[
-          { id: "models", label: "Выбрать модель", run: showModels },
-          { id: "check", label: "Проверить связь", run: () => void fetchModels(ep.id) },
-          { id: "edit", label: "Изменить", run: () => onOpen(ep.id, "edit") },
+          { id: "models", label: t("Выбрать модель"), run: showModels },
+          { id: "check", label: t("Проверить связь"), run: () => void fetchModels(ep.id) },
+          { id: "edit", label: t("Изменить"), run: () => onOpen(ep.id, "edit") },
           ...(ep.key_present
             ? [
                 {
                   id: "delete-key",
-                  label: "Удалить ключ",
+                  label: t("Удалить ключ"),
                   separated: true,
                   run: async () => {
                     if (await confirmDeleteApiKey(ep.name)) await deleteKey(ep.id);
@@ -282,7 +286,7 @@ function EndpointItem({
             : []),
           {
             id: "delete",
-            label: "Удалить подключение",
+            label: t("Удалить подключение"),
             danger: true,
             separated: !ep.key_present,
             run: async () => {
@@ -303,8 +307,8 @@ function EndpointItem({
                 selected: m === ep.default_model,
               }))}
               loading={loading}
-              error={error ? localizeProbeError(error, "ru") : null}
-              emptyText="Сервер не вернул список моделей."
+              error={error ? localizeProbeError(error) : null}
+              emptyText={t("Сервер не вернул список моделей.")}
               onPick={(id) => {
                 void setDefaultModel(ep.id, id);
                 onClose();
@@ -345,19 +349,21 @@ function HarnessItem({
   const preset = presetForKind(kind);
   const login = needsLogin(h);
   const signedIn = h.auth_status === "authenticated";
-  const outdated = h.version_warning ?? undefined;
+  const outdated = h.version_warning ? tb(h.version_warning) : undefined;
   const detail = h.installed
-    ? [h.default_model ? modelLabel(h.default_model, h.id) : "модель программы", h.auth_account]
+    ? [h.default_model ? modelLabel(h.default_model, h.id) : t("модель программы"), h.auth_account]
         .filter(Boolean)
         .join(", ")
-    : `Установка: ${h.install_hint || preset.install_hint}`;
+    : t("Установка: {install_hint}", {
+        install_hint: h.install_hint ? tb(h.install_hint) : t(preset.install_hint),
+      });
 
   const menu: MenuItem[] = [
     ...(h.installed && h.supports_model_listing
       ? [
           {
             id: "models",
-            label: "Выбрать модель",
+            label: t("Выбрать модель"),
             run: () => {
               onOpen(h.id, "models");
               if (view !== "models") void fetchModels(h.id);
@@ -365,40 +371,41 @@ function HarnessItem({
           },
         ]
       : []),
-    { id: "edit", label: "Изменить", run: () => onOpen(h.id, "edit") },
+    { id: "edit", label: t("Изменить"), run: () => onOpen(h.id, "edit") },
     ...(h.installed
       ? [
           {
             id: "login",
-            label: signedIn ? "Сменить аккаунт" : "Войти",
+            label: signedIn ? t("Сменить аккаунт") : t("Войти"),
             separated: true,
             run: () => onOpen(h.id, "login"),
           },
           {
             id: "check-auth",
-            label: "Проверить вход",
+            label: t("Проверить вход"),
             run: async () => {
               const auth = await checkAuth(h.id);
               if (!auth) return;
               const ok = auth.status === "authenticated";
-              useUiStore
-                .getState()
-                .pushToast(
-                  "info",
-                  ok
-                    ? `${h.name}: вход выполнен${auth.account ? `, ${auth.account}` : ""}`
-                    : `${h.name}: аккаунт не подключён`,
-                );
+              useUiStore.getState().pushToast(
+                "info",
+                ok
+                  ? t("{name}: вход выполнен{rest}", {
+                      name: h.name,
+                      rest: auth.account ? `, ${auth.account}` : "",
+                    })
+                  : t("{name}: аккаунт не подключён", { name: h.name }),
+              );
             },
           },
         ]
       : []),
     ...(signedIn
-      ? [{ id: "logout", label: "Выйти из аккаунта", run: () => void logout(h.id) }]
+      ? [{ id: "logout", label: t("Выйти из аккаунта"), run: () => void logout(h.id) }]
       : []),
     {
       id: "delete",
-      label: "Удалить подключение",
+      label: t("Удалить подключение"),
       danger: true,
       separated: true,
       run: async () => {
@@ -417,14 +424,14 @@ function HarnessItem({
         detail={detail}
         note={
           !h.installed
-            ? "не установлена"
+            ? t("не установлена")
             : login
-              ? "нужен вход"
+              ? t("нужен вход")
               : outdated
-                ? "старая версия"
+                ? t("старая версия")
                 : active
-                  ? "выбрано"
-                  : "программа"
+                  ? t("выбрано")
+                  : t("программа")
         }
         noteTitle={outdated}
         warning={login || !h.installed || Boolean(outdated)}
@@ -455,7 +462,7 @@ function HarnessItem({
                   label: m.display_name || m.id,
                   hint: m.badge,
                   disabled: Boolean(m.disabled),
-                  title: m.disabled ? `${m.id}: недоступна на вашем тарифе` : m.id,
+                  title: m.disabled ? t("{id}: недоступна на вашем тарифе", { id: m.id }) : m.id,
                   selected:
                     m.id === h.default_model ||
                     levels.some((r) => r.model_id_override === h.default_model),
@@ -464,7 +471,7 @@ function HarnessItem({
               loading={loading}
               error={error}
               emptyText={
-                login ? "Сначала войдите в аккаунт." : "Программа не вернула список моделей."
+                login ? t("Сначала войдите в аккаунт.") : t("Программа не вернула список моделей.")
               }
               onPick={(id) => {
                 void setDefaultModel(h.id, id);
@@ -494,9 +501,13 @@ function CliPrograms({
 
   const status = (p: (typeof HARNESS_STATIC_PRESETS)[number]): ReactNode => {
     const live = presetForKind(p.kind, presets);
-    const version = live.version ? `, версия ${live.version}` : "";
-    if (!live.installed) return `Не найдена. Установка: ${p.install_hint}`;
-    return `${p.experimental ? "Экспериментально. " : ""}Найдена на этом компьютере${version}`;
+    const version = live.version ? t(", версия {version}", { version: live.version }) : "";
+    if (!live.installed)
+      return t("Не найдена. Установка: {install_hint}", { install_hint: t(p.install_hint) });
+    return t("{rest}Найдена на этом компьютере{version}", {
+      rest: p.experimental ? t("Экспериментально. ") : "",
+      version,
+    });
   };
 
   return (
@@ -513,7 +524,7 @@ function CliPrograms({
               type="button"
               className="btn"
               disabled={busy}
-              aria-label={`Добавить ${p.default_name}`}
+              aria-label={t("Добавить {default_name}", { default_name: p.default_name })}
               onClick={async () => {
                 setBusy(true);
                 const res = await addCliProfile(p.kind);
@@ -522,13 +533,15 @@ function CliPrograms({
               }}
               data-testid={`add-harness-preset-${p.kind}`}
             >
-              {added ? "Ещё аккаунт" : "Добавить"}
+              {added ? t("Ещё аккаунт") : t("Добавить")}
             </button>
           </div>
         );
       })}
       <div className="panel-foot">
-        <span className="work-note">У каждого подключения свой вход, отдельный от программы.</span>
+        <span className="work-note">
+          {t("У каждого подключения свой вход, отдельный от программы.")}
+        </span>
         <button
           type="button"
           className="btn is-quiet"
@@ -536,7 +549,7 @@ function CliPrograms({
           onClick={() => void loadHarnesses()}
           data-testid="harnesses-redetect-btn"
         >
-          {scanning ? "Ищу" : "Найти снова"}
+          {scanning ? t("Ищу") : t("Найти снова")}
         </button>
       </div>
     </div>
