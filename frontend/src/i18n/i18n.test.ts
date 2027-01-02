@@ -177,7 +177,7 @@ describe("backend messages", () => {
     applyUiLanguage("en");
     expect(tb("Agent: персонаж `e`")).toBe("Agent: character `e`");
     expect(tb("Ход агента: Библия (3 изм.: 2 перс., 1 терм.)")).toBe(
-      "Agent turn: Bible (3 changes: 2 char., 1 terms)",
+      "Agent turn: Bible (3 changes: 2 char., 1 term.)",
     );
     expect(tb("Утверждено: метка начало")).toBe("Approved: label начало");
     expect(tb("Несовпадение тегов Ren'Py (потеряны: {i}; лишние: {b})")).toBe(
