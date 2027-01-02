@@ -84,7 +84,7 @@ export function useScreenMotion(
     }
     const grown = now.panel + now.rail - was.panel - was.rail;
     if (grown > 0) {
-      // Панель выезжает из-под столбика кнопок; если скрыт был и он, выезжают вместе.
+      // Панель выезжает из-под столбика кнопок; с открытием игры появляется и он, тогда вместе.
       const edge = was.rail === 0 ? rail : (panel ?? rail);
       animate(edge, { marginRight: [`${-grown}px`, "0px"] }, 200);
     } else if (grown < 0) {

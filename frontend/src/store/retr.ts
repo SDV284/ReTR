@@ -50,6 +50,7 @@ import type {
 } from "../api/types";
 import { useUiStore } from "./ui";
 import { settingsRef } from "./settings";
+import { type AgentTool, type EditorTool, loadPanels, type Panels, savePanels } from "./panels";
 import { sameLanguage, usualTarget } from "../utils/languages";
 import { canAutoFetchModels } from "../utils/endpointModels";
 
@@ -63,10 +64,7 @@ export type ExportTlOutcome =
 export type UiMode = "agent" | "workbench";
 export type StartScreenMode = "auto" | "open" | "closed";
 export type SettingsTab = "connections" | "project" | "agent" | "appearance" | "about";
-/** Инструмент в панели справа от чата «Агента». */
-export type AgentTool = "bible" | "map" | "subagents" | "issues";
-/** Инструмент справа от реплик «Редактора». */
-export type EditorTool = "bible" | "chat" | "issues" | "history";
+export type { AgentTool, EditorTool } from "./panels";
 
 export type FilterPreset =
   "all" | "untranslated" | "draft" | "approved" | "staged" | "conflicts" | "qa" | "bookmarked";
@@ -415,14 +413,9 @@ export function makeSessionStorageKey(
   return `${project.game_root.toLowerCase()}::${project.target_lang.toLowerCase()}::${sessionId}`;
 }
 
-interface RetrState {
+interface RetrState extends Panels {
   uiMode: UiMode;
   startScreenMode: StartScreenMode;
-  sidebarCollapsed: boolean;
-  agentTool: AgentTool | null;
-  editorTool: EditorTool | null;
-  /** Панель инструментов справа убрана целиком. */
-  toolsHidden: boolean;
   /** В центре «Агента» вместо чата открыт пакетный перевод. */
   batchOpen: boolean;
   bibleDrawerOpen: boolean;
@@ -527,7 +520,8 @@ interface RetrState {
   toggleSidebarCollapsed: () => void;
   setAgentTool: (tool: AgentTool | null) => void;
   setEditorTool: (tool: EditorTool | null) => void;
-  toggleTools: () => void;
+  /** Закрывает панель текущего экрана или возвращает ту, что была открыта последней. */
+  toggleToolPanel: () => void;
   setBatchOpen: (open: boolean) => void;
   setBibleDrawerOpen: (open: boolean, speakerTag?: string | null) => void;
   /** Закрыть Библию, предложив сохранить правки. `false`, если остались в ней. */
@@ -730,10 +724,7 @@ interface RetrState {
 export const useRetrStore = create<RetrState>()((set, get) => ({
   uiMode: "agent",
   startScreenMode: "auto",
-  sidebarCollapsed: false,
-  agentTool: "bible",
-  editorTool: "bible",
-  toolsHidden: false,
+  ...loadPanels(),
   batchOpen: false,
   bibleDrawerOpen: false,
   bibleInitialSpeaker: null,
@@ -864,12 +855,32 @@ export const useRetrStore = create<RetrState>()((set, get) => ({
     });
   },
 
-  setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
-  toggleSidebarCollapsed: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-  setAgentTool: (tool) => set(tool ? { agentTool: tool, toolsHidden: false } : { agentTool: null }),
-  setEditorTool: (tool) =>
-    set(tool ? { editorTool: tool, toolsHidden: false } : { editorTool: null }),
-  toggleTools: () => set((s) => ({ toolsHidden: !s.toolsHidden })),
+  setSidebarCollapsed: (collapsed) => {
+    set({ sidebarCollapsed: collapsed });
+    savePanels(get());
+  },
+  toggleSidebarCollapsed: () => get().setSidebarCollapsed(!get().sidebarCollapsed),
+  setAgentTool: (tool) => {
+    set(tool ? { agentTool: tool, lastAgentTool: tool } : { agentTool: null });
+    savePanels(get());
+  },
+  setEditorTool: (tool) => {
+    set(tool ? { editorTool: tool, lastEditorTool: tool } : { editorTool: null });
+    savePanels(get());
+  },
+  toggleToolPanel: () => {
+    const open = () => {
+      const s = get();
+      if (s.uiMode === "agent") s.setAgentTool(s.lastAgentTool);
+      else s.setEditorTool(s.lastEditorTool);
+    };
+    const s = get();
+    // Развёрнутая Библия занимает место панели: сначала выходим из неё.
+    if (s.bibleDrawerOpen) void s.leaveBible().then((left) => left && open());
+    else if (s.uiMode === "agent" ? s.agentTool : s.editorTool)
+      (s.uiMode === "agent" ? s.setAgentTool : s.setEditorTool)(null);
+    else open();
+  },
   setBatchOpen: (open) => {
     const show = () => set(open ? { batchOpen: true, uiMode: "agent" } : { batchOpen: false });
     if (!open || !get().bibleDrawerOpen) show();

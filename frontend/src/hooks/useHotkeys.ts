@@ -61,7 +61,7 @@ export function useHotkeys(): void {
             });
             return;
           }
-          const next = current === "bible" && !state.toolsHidden ? null : "bible";
+          const next = current === "bible" ? null : "bible";
           if (agent) state.setAgentTool(next);
           else state.setEditorTool(next);
         }
@@ -72,8 +72,7 @@ export function useHotkeys(): void {
       if (!e.shiftKey && code === "KeyL") {
         if (state.project && state.uiMode === "workbench") {
           e.preventDefault();
-          const shown =
-            state.editorTool === "chat" && !state.toolsHidden && !state.bibleDrawerOpen;
+          const shown = state.editorTool === "chat" && !state.bibleDrawerOpen;
           const toggle = () => state.setEditorTool(shown ? null : "chat");
           if (state.bibleDrawerOpen) void state.leaveBible().then((left) => left && toggle());
           else toggle();

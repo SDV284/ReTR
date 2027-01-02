@@ -39,8 +39,10 @@ export function TitleBar() {
   const enterWithoutProject = useRetrStore((s) => s.enterWithoutProject);
   const toggleSidebarCollapsed = useRetrStore((s) => s.toggleSidebarCollapsed);
   const setSettingsOpen = useRetrStore((s) => s.setSettingsOpen);
-  const toolsHidden = useRetrStore((s) => s.toolsHidden);
-  const toggleTools = useRetrStore((s) => s.toggleTools);
+  const panelOpen = useRetrStore(
+    (s) => !s.bibleDrawerOpen && (s.uiMode === "agent" ? s.agentTool : s.editorTool) !== null,
+  );
+  const toggleToolPanel = useRetrStore((s) => s.toggleToolPanel);
   const exportTl = useRetrStore((s) => s.exportTl);
 
   const availableUpdate = useUpdateStore((s) => s.available);
@@ -169,11 +171,11 @@ export function TitleBar() {
           <button
             type="button"
             className="tb-tool-btn"
-            onClick={toggleTools}
-            aria-pressed={toolsHidden}
-            title={toolsHidden ? t("Показать инструменты") : t("Скрыть инструменты")}
-            aria-label={toolsHidden ? t("Показать инструменты") : t("Скрыть инструменты")}
-            data-testid="tools-toggle-btn"
+            onClick={toggleToolPanel}
+            aria-pressed={!panelOpen}
+            title={panelOpen ? t("Свернуть правую панель") : t("Раскрыть правую панель")}
+            aria-label={panelOpen ? t("Свернуть правую панель") : t("Раскрыть правую панель")}
+            data-testid="tool-panel-toggle"
           >
             <IconPanelRight size={16} />
           </button>

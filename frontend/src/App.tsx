@@ -39,13 +39,10 @@ export default function App() {
   const project = useRetrStore((s) => s.project);
   const bibleOpen = useRetrStore((s) => s.bibleDrawerOpen);
   const batchOpen = useRetrStore((s) => s.batchOpen);
-  const toolsHidden = useRetrStore((s) => s.toolsHidden);
   const atStart = useRetrStore(isStartScreenVisible);
   const hasWorkspace = useRetrStore((s) => Boolean(s.project) || s.startScreenMode === "closed");
   const tools = useRetrStore((s) =>
-    s.toolsHidden || s.bibleDrawerOpen
-      ? `none-${s.toolsHidden}`
-      : `${s.uiMode === "agent" ? s.agentTool : s.editorTool}`,
+    s.bibleDrawerOpen ? "none" : `${s.uiMode === "agent" ? s.agentTool : s.editorTool}`,
   );
   const shellRef = useRef<HTMLDivElement>(null);
   useScreenMotion(
@@ -282,7 +279,7 @@ export default function App() {
             {project && uiMode === "workbench" ? (
               <>
                 {bibleOpen ? <BiblePage key={makeProjectKey(project)} /> : <EditorView />}
-                {!toolsHidden && <EditorTools />}
+                <EditorTools />
               </>
             ) : (
               <>
@@ -293,7 +290,7 @@ export default function App() {
                 ) : (
                   <AgentView />
                 )}
-                {project && !toolsHidden && <AgentTools />}
+                {project && <AgentTools />}
               </>
             )}
           </div>

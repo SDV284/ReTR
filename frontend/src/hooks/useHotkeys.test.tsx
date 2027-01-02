@@ -113,7 +113,7 @@ describe("useHotkeys (layout-independent via e.code)", () => {
   });
 
   it("Ctrl+L toggles the Workbench right chat panel in RU layout", () => {
-    useRetrStore.setState({ uiMode: "workbench", editorTool: "chat", toolsHidden: false });
+    useRetrStore.setState({ uiMode: "workbench", editorTool: "chat" });
     render(<Harness />);
     pressKey({ ctrlKey: true, code: "KeyL", key: "д" });
     expect(useRetrStore.getState().editorTool).toBeNull();

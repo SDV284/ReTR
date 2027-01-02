@@ -318,7 +318,6 @@ beforeEach(() => {
     startScreenMode: "auto",
     sidebarCollapsed: false,
     agentTool: "bible",
-    toolsHidden: false,
     batchOpen: false,
     bibleDrawerOpen: false,
     bibleInitialSpeaker: null,
@@ -604,6 +603,13 @@ describe("Studio 03: Start navigation, Subagents, CLI Wizard, and App Icon", () 
 
     fireEvent.click(screen.getByTestId("tool-panel-close"));
     expect(screen.queryByTestId("panel-subagents")).toBeNull();
+
+    // The title bar button brings the panel back, the column of tools never goes away
+    fireEvent.click(screen.getByTestId("tool-panel-toggle"));
+    expect(screen.getByTestId("panel-subagents")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tool-panel-toggle"));
+    expect(screen.queryByTestId("panel-subagents")).toBeNull();
+    expect(screen.getByTestId("tool-subagents")).toBeInTheDocument();
 
     // The same chat is open in the editor, where a subagent's report cannot be answered either
     fireEvent.click(screen.getByTestId("mode-tab-workbench"));

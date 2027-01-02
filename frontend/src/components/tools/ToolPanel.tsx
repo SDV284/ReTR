@@ -1,7 +1,8 @@
 import { type ReactNode, useMemo, useRef } from "react";
 import { type Msg, msg, t } from "../../i18n";
 import { useSlidingMark } from "../../motion/motion";
-import { type AgentTool, type EditorTool, useRetrStore } from "../../store/retr";
+import { useRetrStore } from "../../store/retr";
+import { AGENT_TOOLS, type AgentTool, EDITOR_TOOLS, type EditorTool } from "../../store/panels";
 import { partitionSubagents, SubagentsList } from "../agent/SubagentsList";
 import {
   IconAlert,
@@ -37,9 +38,6 @@ const TOOLS: Record<ToolId, { label: Msg; icon: ReactNode; panel: () => ReactNod
     panel: () => <HistoryPanel />,
   },
 };
-
-const AGENT_TOOLS: ReadonlyArray<AgentTool> = ["bible", "map", "subagents", "issues"];
-const EDITOR_TOOLS: ReadonlyArray<EditorTool> = ["bible", "chat", "issues", "history"];
 
 function SubagentsPanel() {
   const selectSession = useRetrStore((s) => s.selectSession);

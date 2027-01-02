@@ -432,7 +432,6 @@ beforeEach(() => {
     startScreenMode: "auto",
     sidebarCollapsed: false,
     agentTool: "bible",
-    toolsHidden: false,
     batchOpen: false,
     bibleDrawerOpen: false,
     bibleInitialSpeaker: null,
