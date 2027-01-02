@@ -18,7 +18,8 @@
         "minWidth": 920,
         "minHeight": 600,
         "decorations": false,
-        "shadow": true
+        "shadow": true,
+        "create": false
       }
     ],
     "security": {

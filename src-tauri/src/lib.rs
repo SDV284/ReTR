@@ -162,6 +162,60 @@ fn init_tracing(log_dir: Option<&Path>) {
     }
 }
 
+/// Сколько ждать начала загрузки страницы, прежде чем показать окно без неё.
+const SHOW_WINDOW_ANYWAY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Фон окна до первой отрисовки страницы: `--s-dim` выбранной темы из `global.css`.
+/// Без него WebView показывает белый экран, пока страница загружается.
+fn startup_background(theme: &str, system_is_light: bool) -> tauri::window::Color {
+    use icon::IconVariant as Variant;
+    match icon::resolve_icon_variant("auto", theme, system_is_light) {
+        Variant::Carbon => tauri::window::Color(0x10, 0x11, 0x13, 0xff),
+        Variant::Obsidian => tauri::window::Color(0x07, 0x08, 0x0a, 0xff),
+        Variant::Index => tauri::window::Color(0xf3, 0xf3, 0xee, 0xff),
+    }
+}
+
+/// Создаёт главное окно из `tauri.conf.json` (там `create: false`). Фон нужен WebView сразу:
+/// если задать его готовому окну, при холодном запуске успевает мелькнуть фон самого Edge.
+/// Показываем окно, когда у него есть размер и страница начала загружаться: до этого Edge
+/// закрашивает его по-своему, на светлой системе белым.
+fn create_main_window<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+    let theme = lock(&app.state::<AppState>().settings).get().theme.clone();
+    let config = app
+        .config()
+        .app
+        .windows
+        .first()
+        .ok_or(tauri::Error::WindowNotFound)?;
+    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+        .background_color(startup_background(&theme, false))
+        .visible(false)
+        .on_page_load(|window, _| show_once(&window))
+        .build()?;
+    // Какая тема в системе, известно только готовому окну.
+    if matches!(window.theme(), Ok(tauri::Theme::Light)) {
+        window.set_background_color(Some(startup_background(&theme, true)))?;
+    }
+    apply_window_settings(app);
+    // Страница может и не открыться, но невидимое окно хуже пустого.
+    std::thread::spawn(move || {
+        std::thread::sleep(SHOW_WINDOW_ANYWAY);
+        show_once(&window);
+    });
+    Ok(())
+}
+
+fn show_once<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    // Страница загружается и при обновлении, а свёрнутое окно трогать не нужно.
+    if window.is_visible().unwrap_or(false) {
+        return;
+    }
+    if let Err(e) = window.show().and_then(|()| window.set_focus()) {
+        tracing::error!("failed to show the main window: {e}");
+    }
+}
+
 fn apply_window_settings<R: tauri::Runtime>(app: &tauri::App<R>) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -280,7 +334,7 @@ pub fn run() {
                     install_crash_hook(dir.clone());
                 }
             }
-            apply_window_settings(app);
+            create_main_window(app)?;
             {
                 let settings = lock(&app.state::<AppState>().settings).get().clone();
                 icon::apply_window_icon_from_settings(app.handle(), &settings);
@@ -412,4 +466,36 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::startup_background;
+
+    /// Цвета повторяют CSS, иначе при запуске будет заметна смена фона.
+    #[test]
+    fn startup_background_matches_theme_css() {
+        let css = include_str!("../../frontend/src/styles/global.css");
+        for theme in ["carbon", "obsidian", "index"] {
+            let block = css
+                .split_once(&format!(":root[data-theme=\"{theme}\"]"))
+                .expect("theme block")
+                .1;
+            let value = block.split_once("--s-dim: #").expect("--s-dim").1;
+            let c = startup_background(theme, false);
+            assert_eq!(
+                value[..6],
+                format!("{:02x}{:02x}{:02x}", c.0, c.1, c.2),
+                "{theme}"
+            );
+        }
+        assert_eq!(
+            startup_background("system", true),
+            startup_background("index", false)
+        );
+        assert_eq!(
+            startup_background("system", false),
+            startup_background("carbon", false)
+        );
+    }
 }
